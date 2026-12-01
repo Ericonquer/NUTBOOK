@@ -1,0 +1,324 @@
+use std::{fs, io::{BufRead, BufReader, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Mutex, OnceLock}};
+use rusqlite::{params, OptionalExtension};
+use serde::Serialize;
+use serde_json::{json, Value};
+use super::{open, Result};
+
+pub(super) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS nuts_agent_sessions(issue_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS nuts_agent_workspaces(issue_id TEXT PRIMARY KEY,path TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS nuts_agent_runs(issue_id TEXT PRIMARY KEY,token TEXT NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');";
+struct Active { key: String, pid: Option<u32> }
+static ACTIVE: OnceLock<Mutex<Option<Active>>> = OnceLock::new();
+fn active() -> &'static Mutex<Option<Active>> { ACTIVE.get_or_init(|| Mutex::new(None)) }
+struct Reservation;
+impl Drop for Reservation { fn drop(&mut self) { if let Ok(mut slot) = active().lock() { *slot = None; } } }
+fn reserve(key: &str) -> Result<Reservation> {
+    let mut slot = active().lock().map_err(|e| e.to_string())?;
+    if slot.is_some() { return Err("WorkBuddy is busy. Finish or cancel the current task first".into()); }
+    *slot = Some(Active { key: key.into(), pid: None }); Ok(Reservation)
+}
+
+#[derive(Serialize)]
+pub struct Status { available: bool, connected: bool, active_issue: Option<String> }
+
+fn runtime() -> Result<(PathBuf, PathBuf)> {
+    if !cfg!(target_os = "macos") { return Err("WorkBuddy execution is currently available on macOS".into()); }
+    let home = crate::core::cli::home_dir().map_err(|e| e.message)?;
+    let bundle = [PathBuf::from("/Applications/WorkBuddy.app"), home.join("Applications/WorkBuddy.app")]
+        .into_iter().find(|p| p.join("Contents/Resources/app.asar.unpacked/cli/dist/codebuddy-lite-wb.mjs").is_file())
+        .ok_or("Install WorkBuddy before connecting it")?;
+    let versions = home.join(".workbuddy/binaries/node/versions");
+    let mut nodes: Vec<_> = fs::read_dir(versions).into_iter().flatten().flatten().map(|e| e.path().join("bin/node"))
+        .filter(|p| p.is_file()).collect();
+    nodes.sort(); nodes.reverse();
+    nodes.extend([PathBuf::from("/opt/homebrew/opt/node@22/bin/node"), PathBuf::from("/opt/homebrew/bin/node"), PathBuf::from("/usr/local/bin/node")]);
+    if let Some(path) = std::env::var_os("PATH") { nodes.extend(std::env::split_paths(&path).map(|p| p.join("node"))); }
+    // WorkBuddy manages this runtime already. Never download a duplicate runtime.
+    let node = nodes.into_iter().find(|p| Command::new(p).arg("--version").output().ok().is_some_and(|o| {
+        o.status.success() && String::from_utf8_lossy(&o.stdout).trim_start_matches('v').split('.').next()
+            .and_then(|v| v.parse::<u32>().ok()).is_some_and(|v| v >= 22)
+    })).ok_or("Open WorkBuddy once to prepare its existing Node runtime")?;
+    Ok((node, bundle.join("Contents/Resources/app.asar.unpacked/cli")))
+}
+
+fn root(dir: &Path) -> PathBuf { dir.join("nuts-agent").join("workbuddy") }
+fn private_dir(path: &Path) -> Result<()> {
+    fs::create_dir_all(path).map_err(|e| e.to_string())?;
+    #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?; }
+    Ok(())
+}
+
+fn session_workspace(dir: &Path, db: &rusqlite::Connection, id: &str, session: Option<&str>) -> Result<PathBuf> {
+    let root = root(dir); private_dir(&root)?;
+    let root = root.canonicalize().map_err(|e|e.to_string())?;
+    let saved: Option<String> = db.query_row("SELECT path FROM nuts_agent_workspaces WHERE issue_id=?1",[id],|r|r.get(0)).optional().map_err(|e|e.to_string())?;
+    let path = if let Some(saved) = saved { PathBuf::from(saved) }
+    else if let Some(sid) = session {
+        // Older builds changed cwd every round. Recover the most recent existing
+        // transcript's real cwd once, then bind it permanently to the issue.
+        uuid::Uuid::parse_str(sid).map_err(|_|"WorkBuddy session ID is invalid")?;
+        let mut candidates = Vec::new();
+        for entry in fs::read_dir(root.join("profile/projects")).into_iter().flatten().flatten() {
+            let transcript = entry.path().join(format!("{sid}.jsonl"));
+            let Ok(file) = fs::File::open(&transcript) else { continue; };
+            let modified = file.metadata().and_then(|m|m.modified()).ok();
+            for line in BufReader::new(std::io::Read::take(file,4 * 1024 * 1024)).lines().take(128).flatten() {
+                let Ok(value) = serde_json::from_str::<Value>(&line) else { continue; };
+                let Some(cwd) = value["cwd"].as_str() else { continue; };
+                if let Ok(path) = Path::new(cwd).canonicalize() {
+                    if path.is_dir() && path.starts_with(&root) { candidates.push((modified,path)); break; }
+                }
+            }
+        }
+        candidates.sort();
+        candidates.pop().map(|(_,path)|path).ok_or("WORKBUDDY_SESSION_WORKSPACE_MISSING")?
+    } else {
+        let id = uuid::Uuid::parse_str(id).map_err(|_|"Invalid issue ID")?;
+        root.join("workspaces").join(id.to_string())
+    };
+    if !path.starts_with(&root) { return Err("WorkBuddy workspace is outside the application directory".into()); }
+    private_dir(&path)?;
+    let path = path.canonicalize().map_err(|e|e.to_string())?;
+    if !path.starts_with(&root) { return Err("WorkBuddy workspace is outside the application directory".into()); }
+    db.execute("INSERT INTO nuts_agent_workspaces VALUES(?1,?2) ON CONFLICT(issue_id) DO UPDATE SET path=excluded.path",params![id,path.to_string_lossy()]).map_err(|e|e.to_string())?;
+    Ok(path)
+}
+
+pub fn recover_interrupted(dir: &Path) -> Result<()> {
+    let slot = active().lock().map_err(|e| e.to_string())?;
+    let current = slot.as_ref().map(|a| a.key.clone());
+    // An app crash must not leave its own issue claimed forever. The token guard
+    // protects work subsequently claimed by an external agent.
+    if current.is_none() {
+        let db = open(dir)?;
+        let stale: Vec<(String,String)> = {
+            let mut q = db.prepare("SELECT issue_id,token FROM nuts_agent_runs WHERE state='running'").map_err(|e| e.to_string())?;
+            let rows = q.query_map([], |r| Ok((r.get(0)?,r.get(1)?))).map_err(|e| e.to_string())?;
+            rows.collect::<rusqlite::Result<_>>().map_err(|e| e.to_string())?
+        };
+        for (id,token) in stale { release(dir,&id,&token,"Interrupted. Retry this issue")?; }
+    }
+    Ok(())
+}
+
+pub fn status(dir: &Path) -> Result<Status> {
+    recover_interrupted(dir)?;
+    let current = active().lock().map_err(|e| e.to_string())?.as_ref().map(|a| a.key.clone());
+    Ok(Status { available: runtime().is_ok(), connected: root(dir).join("connected").is_file(), active_issue: current })
+}
+
+fn terminate(pid: u32) {
+    #[cfg(unix)] unsafe { libc::kill(-(pid as i32), libc::SIGTERM); }
+    #[cfg(not(unix))] { let _ = Command::new("taskkill").args(["/PID",&pid.to_string(),"/T","/F"]).status(); }
+}
+pub fn cancel(key: &str) -> Result<()> {
+    let slot = active().lock().map_err(|e| e.to_string())?;
+    let task = slot.as_ref().filter(|a| a.key == key).ok_or("This task is no longer running")?;
+    if let Some(pid) = task.pid { terminate(pid); Ok(()) } else { Err("WorkBuddy is still starting. Try again shortly".into()) }
+}
+pub fn shutdown() { if let Ok(slot) = active().lock() { if let Some(pid) = slot.as_ref().and_then(|a| a.pid) { terminate(pid); } } }
+
+fn bridge(dir: &Path, mut config: Value, mut event: impl FnMut(&Value) -> Result<()>) -> Result<()> {
+    let (node, cli) = runtime()?;
+    let root = root(dir); private_dir(&root)?;
+    let script = root.join("bridge.mjs");
+    fs::write(&script, include_str!("agent_bridge.mjs")).map_err(|e| e.to_string())?;
+    config["module"] = json!(cli.join("dist/codebuddy-lite-wb.mjs"));
+    config["product"] = json!(cli.join("product.json"));
+    config["profile"] = json!(root.join("profile")); config["home"] = json!(root.join("home"));
+    let mut command = Command::new(node);
+    command.arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    #[cfg(unix)] { use std::os::unix::process::CommandExt; unsafe { command.pre_exec(|| { if libc::setsid() < 0 { return Err(std::io::Error::last_os_error()); } Ok(()) }); } }
+    let mut child = command.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    if let Some(task) = active().lock().map_err(|e| e.to_string())?.as_mut() { task.pid = Some(pid); }
+    let result: Result<()> = (|| {
+        let mut input = child.stdin.take().ok_or("WorkBuddy input unavailable")?;
+        writeln!(input,"{}",config).map_err(|e| e.to_string())?; drop(input);
+        let output = child.stdout.take().ok_or("WorkBuddy output unavailable")?;
+        let mut finished = false;
+        for line in BufReader::new(output).lines() {
+            let value: Value = serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            match value["type"].as_str() {
+                Some("error") => return Err(value["message"].as_str().unwrap_or("WorkBuddy failed").to_string()),
+                Some("connected" | "complete") => finished = true,
+                _ => (),
+            }
+            event(&value)?;
+        }
+        if !finished { return Err("WorkBuddy stopped or the task was cancelled. You can retry".into()); }
+        Ok(())
+    })();
+    terminate(pid); let _ = child.wait(); result
+}
+
+pub fn connect(dir: &Path, mut progress: impl FnMut(Value)) -> Result<()> {
+    let _reservation = reserve("connect")?;
+    let workspace = root(dir).join("connect"); private_dir(&workspace)?;
+    bridge(dir,json!({"mode":"connect","workspace":workspace}), |value| { progress(value.clone()); Ok(()) })?;
+    fs::write(root(dir).join("connected"), b"WorkBuddy login verified\n").map_err(|e| e.to_string())
+}
+
+fn release(dir: &Path, id: &str, token: &str, error: &str) -> Result<()> {
+    let mut db = open(dir)?;
+    let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let changed = tx.execute("UPDATE issues SET status='open',token=NULL WHERE id=?1 AND token=?2 AND status='claimed'",params![id,token]).map_err(|e| e.to_string())?;
+    if changed == 1 { super::enqueue_open(&tx,id)?; }
+    tx.execute("UPDATE nuts_agent_runs SET state='failed',error=?3 WHERE issue_id=?1 AND token=?2",params![id,token,error]).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+pub fn dispatch(dir: &Path, id: &str, mut progress: impl FnMut(Value)) -> Result<i64> {
+    let _reservation = reserve(id)?;
+    let claim = {
+        let mut db = open(dir)?;
+        let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        let claim = super::claim_in(dir,&tx,id,None)?;
+        tx.execute("INSERT INTO nuts_agent_runs(issue_id,token,state,error) VALUES(?1,?2,'running','') ON CONFLICT(issue_id) DO UPDATE SET token=excluded.token,state='running',error=''",params![id,claim.token]).map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        claim
+    };
+    let token = claim.token.clone();
+    let result: Result<i64> = (|| {
+        let db = open(dir)?;
+        let session: Option<String> = db.query_row("SELECT session_id FROM nuts_agent_sessions WHERE issue_id=?1",[id],|r|r.get(0)).optional().map_err(|e| e.to_string())?;
+        let workspace = session_workspace(dir,&db,id,session.as_deref())?;
+        let round = workspace.join("rounds").join(uuid::Uuid::new_v4().to_string()); private_dir(&round)?;
+        let context = round.join("context.json"); let output = round.join("draft.md");
+        let mut snapshot = serde_json::to_value(&claim).map_err(|e|e.to_string())?;
+        snapshot.as_object_mut().ok_or("Invalid claim")?.remove("token");
+        fs::write(&context,serde_json::to_vec_pretty(&snapshot).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+        let mut readable: Vec<_> = snapshot["library_references"].as_array().into_iter().flatten()
+            .chain(snapshot["images"].as_array().into_iter().flatten())
+            .filter_map(|r| r["path"].as_str().map(String::from)).collect();
+        let card_ids: Vec<String> = {
+            let mut query = db.prepare("SELECT id FROM board_cards WHERE issue_id=?1").map_err(|e|e.to_string())?;
+            let rows = query.query_map([id],|r|r.get(0)).map_err(|e|e.to_string())?;
+            rows.collect::<rusqlite::Result<_>>().map_err(|e|e.to_string())?
+        };
+        for card_id in card_ids {
+            // Resolve only explicit issue attachments through the existing
+            // ownership/existence validators, never by scraping paths from prose.
+            if let Ok(path) = super::materials::system_path(dir,&claim.issue.board_id,&card_id,Some(id)) {
+                readable.push(path.to_string_lossy().into_owned());
+            } else if let Ok(path) = super::materials::markdown_path(dir,&claim.issue.board_id,&card_id,Some(id)) {
+                readable.push(path.to_string_lossy().into_owned());
+            }
+        }
+        progress(json!({"type":"stage","stage":"claimed"}));
+        bridge(dir,json!({"mode":"dispatch","workspace":workspace,"context":context,"output":output,"readable":readable,"session_id":session}), |value| {
+            if let Some(sid) = value["session_id"].as_str() {
+                db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,?2) ON CONFLICT(issue_id) DO UPDATE SET session_id=excluded.session_id",params![id,sid]).map_err(|e|e.to_string())?;
+            }
+            progress(value.clone()); Ok(())
+        })?;
+        let metadata = fs::symlink_metadata(&output).map_err(|_|"WorkBuddy did not create a draft. Retry this issue")?;
+        if !metadata.is_file() || metadata.file_type().is_symlink() { return Err("WorkBuddy output is not a regular Markdown file".into()); }
+        let version = super::submit_file(dir,id,&token,&output)?;
+        db.execute("UPDATE nuts_agent_runs SET state='complete' WHERE issue_id=?1 AND token=?2",params![id,token]).map_err(|e|e.to_string())?;
+        Ok(version)
+    })();
+    if let Err(error) = &result { let _ = release(dir,id,&token,error); }
+    result
+}
+
+#[cfg(test)] mod tests {
+    use super::*;
+    #[test] fn workspace_is_stable_and_legacy_transcripts_are_recovered() {
+        let temp = tempfile::tempdir().unwrap(); let dir = temp.path(); let db = open(dir).unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let path = session_workspace(dir,&db,&id,None).unwrap();
+        assert_eq!(path,session_workspace(dir,&db,&id,Some(&uuid::Uuid::new_v4().to_string())).unwrap());
+        let legacy_id = uuid::Uuid::new_v4().to_string(); let sid = uuid::Uuid::new_v4().to_string();
+        let legacy = root(dir).join("runs/legacy"); private_dir(&legacy).unwrap();
+        let project = root(dir).join("profile/projects/old-key"); private_dir(&project).unwrap();
+        fs::write(project.join(format!("{sid}.jsonl")),format!("{}\n{}\n",json!({"type":"session-meta"}),json!({"cwd":legacy,"type":"message"}))).unwrap();
+        assert_eq!(legacy.canonicalize().unwrap(), session_workspace(dir,&db,&legacy_id,Some(&sid)).unwrap());
+        assert_eq!(legacy.canonicalize().unwrap(), session_workspace(dir,&db,&legacy_id,Some(&sid)).unwrap());
+    }
+    #[test] fn release_never_reopens_a_new_claim_or_submitted_draft() {
+        let temp = tempfile::tempdir().unwrap(); let dir = temp.path();
+        let id = super::super::create(dir,"Test","source.md","Source").unwrap();
+        let claim = super::super::claim(dir,&id,None).unwrap();
+        release(dir,&id,"stale","failed").unwrap();
+        assert_eq!(super::super::list(dir).unwrap()[0].status,"claimed");
+        release(dir,&id,&claim.token,"cancelled").unwrap();
+        assert_eq!(super::super::list(dir).unwrap()[0].status,"open");
+        let next = super::super::claim(dir,&id,None).unwrap();
+        super::super::submit(dir,&id,&next.token,"Draft").unwrap();
+        release(dir,&id,&next.token,"late error").unwrap();
+        assert_eq!(super::super::list(dir).unwrap()[0].status,"review");
+    }
+
+    #[test] fn interrupted_runs_recover_without_stealing_external_claims() {
+        let temp = tempfile::tempdir().unwrap(); let dir = temp.path();
+        let id = super::super::create(dir,"Recovery","source.md","Source").unwrap();
+        let old = super::super::claim(dir,&id,None).unwrap();
+        open(dir).unwrap().execute("INSERT INTO nuts_agent_runs(issue_id,token,state) VALUES(?1,?2,'running')",params![id,old.token]).unwrap();
+        status(dir).unwrap();
+        assert_eq!(super::super::list(dir).unwrap()[0].status,"open");
+        let external = super::super::claim(dir,&id,None).unwrap();
+        open(dir).unwrap().execute("UPDATE nuts_agent_runs SET state='running' WHERE issue_id=?1",[&id]).unwrap();
+        status(dir).unwrap();
+        assert_eq!(super::super::list(dir).unwrap()[0].status,"claimed");
+        super::super::submit(dir,&id,&external.token,"External draft").unwrap();
+    }
+
+    // Explicit opt-in: uses the already authenticated temporary test profile,
+    // and sends only the synthetic source below to the real WorkBuddy service.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn live_cancel_releases_own_claim() {
+        let profile = std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE").expect("Set the isolated test profile");
+        let temp = tempfile::tempdir().unwrap(); let dir = temp.path(); let root = root(dir);
+        private_dir(&root).unwrap();
+        std::os::unix::fs::symlink(Path::new(&profile).join("login-profile"), root.join("profile")).unwrap();
+        std::os::unix::fs::symlink(Path::new(&profile).join("login-home"), root.join("home")).unwrap();
+        let id = super::super::create(dir,"取消验收","source.md","虚构验收资料：课末反馈卡。请据此写一句建议。").unwrap();
+        let mut cancelled = false;
+        let result = dispatch(dir,&id, |event| {
+            if event["stage"] == "draft_written" && !cancelled { cancel(&id).unwrap(); cancelled = true; }
+        });
+        assert!(cancelled && result.is_err());
+        assert_eq!(super::super::list(dir).unwrap()[0].status,"open");
+        assert!(super::super::drafts(dir,&id).unwrap().is_empty());
+        assert!(active().lock().unwrap().is_none());
+        let sid: String = open(dir).unwrap().query_row("SELECT session_id FROM nuts_agent_sessions WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
+        let cwd: String = open(dir).unwrap().query_row("SELECT path FROM nuts_agent_workspaces WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
+        assert_eq!(dispatch(dir,&id, |_|{}).unwrap(),1);
+        let after: (String,String) = open(dir).unwrap().query_row("SELECT session_id,path FROM nuts_agent_sessions JOIN nuts_agent_workspaces USING(issue_id) WHERE issue_id=?1",[&id],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
+        assert_eq!(after,(sid,cwd));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn live_dispatch_submits_and_revises_same_session() {
+        let Some(profile) = std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE") else { panic!("Set NUTBOOK_AGENT_TEST_PROFILE to the isolated test profile"); };
+        let temp = tempfile::tempdir().unwrap(); let dir = temp.path(); let root = root(dir);
+        private_dir(&root).unwrap();
+        std::os::unix::fs::symlink(Path::new(&profile).join("login-profile"), root.join("profile")).unwrap();
+        std::os::unix::fs::symlink(Path::new(&profile).join("login-home"), root.join("home")).unwrap();
+        let id = super::super::create(dir,"虚构课堂验收","source.md","虚构验收资料：课末学生写一个已理解概念和一个疑问。只据此写一段课堂反馈卡建议，不声称真实实验效果。").unwrap();
+        assert_eq!(dispatch(dir,&id, |_|{}).unwrap(),1);
+        let sid: String = open(dir).unwrap().query_row("SELECT session_id FROM nuts_agent_sessions WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
+        let cwd: String = open(dir).unwrap().query_row("SELECT path FROM nuts_agent_workspaces WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
+        assert!(!super::super::drafts(dir,&id).unwrap()[0].markdown.is_empty());
+        assert!(dispatch(dir,&id, |_|{}).is_err()); // A review draft cannot be claimed again.
+        super::super::review::queue(dir,&id,1,&[super::super::review::Comment {start:None,end:None,quote:None,text:"稿件第一行改为 # 验收修订版，仍明确资料是虚构样本。".into()}]).unwrap();
+        assert_eq!(dispatch(dir,&id, |_|{}).unwrap(),2);
+        let next: String = open(dir).unwrap().query_row("SELECT session_id FROM nuts_agent_sessions WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
+        assert_eq!(sid,next);
+        let transcript = fs::read_dir(root.join("profile/projects")).unwrap().flatten()
+            .map(|entry|entry.path().join(format!("{sid}.jsonl"))).find(|p|p.is_file()).unwrap();
+        let records: Vec<Value> = fs::read_to_string(transcript).unwrap().lines().filter_map(|l|serde_json::from_str(l).ok()).collect();
+        assert!(records.iter().filter(|r|r["type"]=="message" && r["role"]=="user").count() >= 2,"Both user turns must exist in one transcript, not merely share an ID");
+        let current_cwd: String = open(dir).unwrap().query_row("SELECT path FROM nuts_agent_workspaces WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
+        assert_eq!(cwd,current_cwd);
+        let drafts = super::super::drafts(dir,&id).unwrap();
+        assert_eq!(drafts.len(),2);
+        assert!(drafts.iter().any(|d|d.version==2 && d.markdown.contains("验收修订版")));
+    }
+}

@@ -9102,6 +9102,18 @@
         </div>
       </dialog>
 
+      <dialog id="nutsFormPanel" aria-labelledby="nutsBoardInputLabel">
+        <form id="nutsBoardForm">
+          <label><span class="nuts-capture-heading"><img class="nuts-mascot" src="./assets/nuts/nut-icon-v7.png" alt="" draggable="false"><span id="nutsBoardInputLabel"></span></span><textarea id="nutsBoardInput" required></textarea></label>
+          <div id="nutsCaptureDestination" hidden><span id="nutsCaptureDestinationLabel"></span><div class="nuts-picker" id="nutsCaptureBoard"></div></div>
+          <div id="nutsIssueTemplateFields" hidden>
+            <div class="nuts-picker-field"><span id="nutsIssueTemplateLabel">议题模板</span><div class="nuts-picker" id="nutsIssueTemplate"></div></div>
+            <label><span id="nutsIssueGoalLabel">这次想做成什么？</span><textarea id="nutsIssueGoal" rows="3"></textarea></label>
+            <p id="nutsIssueRuleHint"></p>
+          </div>
+          <p id="nutsCaptureError" role="status"></p><div class="nuts-capture-actions"><kbd id="nutsCaptureShortcut" hidden></kbd><button id="nutsBoardCancel" type="button">取消</button><button id="nutsBoardSubmit" type="submit"></button></div>
+        </form>
+      </dialog>
           <section id="nutsBoardPage" aria-label="NUTS">
       <header class="nuts-board-toolbar">
         <h1>NUTS</h1>
@@ -9163,18 +9175,7 @@
         </form>
       </dialog>
       <p id="nutsBoardMessage" role="status"></p>
-      <dialog id="nutsFormPanel" aria-labelledby="nutsBoardInputLabel">
-        <form id="nutsBoardForm">
-          <label><span class="nuts-capture-heading"><img class="nuts-mascot" src="./assets/nuts/nut-icon-v7.png" alt="" draggable="false"><span id="nutsBoardInputLabel"></span></span><textarea id="nutsBoardInput" required></textarea></label>
-          <div id="nutsCaptureDestination" hidden><span id="nutsCaptureDestinationLabel"></span><div class="nuts-picker" id="nutsCaptureBoard"></div></div>
-          <div id="nutsIssueTemplateFields" hidden>
-            <div class="nuts-picker-field"><span id="nutsIssueTemplateLabel">议题模板</span><div class="nuts-picker" id="nutsIssueTemplate"></div></div>
-            <label><span id="nutsIssueGoalLabel">这次想做成什么？</span><textarea id="nutsIssueGoal" rows="3"></textarea></label>
-            <p id="nutsIssueRuleHint"></p>
-          </div>
-          <p id="nutsCaptureError" role="status"></p><div class="nuts-capture-actions"><kbd id="nutsCaptureShortcut" hidden></kbd><button id="nutsBoardCancel" type="button">取消</button><button id="nutsBoardSubmit" type="submit"></button></div>
-        </form>
-      </dialog>
+
       <div id="nutsBoardArea">
       <div id="nutsBoardViewport" tabindex="0">
         <div id="nutsBoard"><div id="nutsGroupLayer"></div><div id="nutsCardLayer"></div><div id="nutsMarquee" hidden></div></div>
@@ -9228,7 +9229,7 @@
                 </div>
               </aside>
             </div>
-            <footer><span role="status"></span><button type="button"></button><span role="status"></span></footer>
+            <footer><div class="nuts-review-feedback"><span role="status"></span><span role="status"></span></div><button type="button"></button></footer>
           </dialog>
           <section id="nutsManagementPage" hidden>
             <header class="nuts-management-toolbar">
@@ -9246,6 +9247,7 @@
             <p role="status"></p>
             <div class="nuts-management-results"></div>
           </section>
+          <section id="nutsCandidatePage" hidden></section>
           <section id="nutsIssuePage" tabindex="-1" hidden>
             <div class="nuts-issue-content">
               <p id="nutsIssueMessage" role="status"></p>
@@ -9400,6 +9402,12 @@
               </div>
             </div>
             <div id="settingsNbskillInstallFeedback" class="nbskill-install-feedback" role="status"></div>
+            <div class="settings-subsection settings-subsection-card nuts-agent-connection" data-i18n-skip>
+              <div class="settings-artifact-header"><h3 id="nutsAgentConnectionTitle" class="settings-section-title" data-i18n-key="settings.workbuddyExecution">议题执行 · WorkBuddy</h3>
+                <button id="nutsAgentConnect" class="nbskill-icon-button" type="button" aria-label="连接 WorkBuddy" data-i18n-aria-label="settings.workbuddyConnect" data-tooltip="连接 WorkBuddy"></button>
+              </div>
+              <p id="nutsAgentConnectionDescription"></p><p id="nutsAgentConnectionStatus" role="status"></p>
+            </div>
             <div id="settingsProjectArtifactsSubsection" class="settings-subsection settings-subsection-card" role="tabpanel" aria-labelledby="settingsArtifactTabProjects">
               <div class="settings-artifact-header">
                 <h3 class="settings-section-title" data-i18n-key="settings.projectArtifacts">项目产物接入</h3>
@@ -9558,6 +9566,8 @@
     <script src="./nuts-board.js"></script>
     <script src="./nuts-skills.js"></script>
     <script src="./nuts-drawers.js"></script>
+    <script src="./nuts-candidate-reader.js"></script>
+    <script src="./nuts-agent.js"></script>
     <script src="./nuts-review.js"></script>
     <script>
       const i18n = window.NutbookI18n;
@@ -19114,6 +19124,7 @@
         return `<span class="source-manager-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">${kind==="file"?(htmlFile?'<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M10 12l-3 3 3 3M14 12l3 3-3 3"/>':'<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M8 12h8M8 16h6"/>'):'<path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7z"/>'}</svg></span>`;
       }
       function renderSettingsPanel() {
+        if (appState.isSettingsOpen) window.nutbookNutsAgent?.refresh();
         document.getElementById('sourceScanTooltip')?.remove();
         els.settingsScrim.classList.toggle("open", appState.isSettingsOpen);
         els.settingsScrim.setAttribute("aria-hidden", appState.isSettingsOpen ? "false" : "true");
@@ -26873,6 +26884,11 @@ if (!chipTipController) {
       const nutsIssuePage = document.getElementById("nutsIssuePage");
       const nutsBoardMessage = document.getElementById("nutsBoardMessage");
       const nutsMessage = document.getElementById("nutsIssueMessage");
+      const nutsAgent = window.createNutsAgent({ invoke, listen: listenRaw, copy: nutsCopy, setIcon: setNutsIssueIcon,
+        refreshIssues: () => { nutsEpoch += 1; return loadNutsIssues(); },
+        report: (id, text, detail) => { if (getActiveTab()?.nutsIssueId === id) { nutsMessage.textContent = text; nutsMessage.title = detail || text; } },
+      });
+      window.nutbookNutsAgent = nutsAgent;
       const nutsBoardId = "nuts:board";
       const nutsManagementId = "nuts:management";
       const nutsManagement = document.getElementById("nutsManagementPage");
@@ -27258,6 +27274,8 @@ if (!chipTipController) {
       }
 
       const nutsIssueIcons = {
+        createIssue: '<path d="M5 3.5h10a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2Z"/><path d="M10 6v5m-2.5-2.5h5"/>',
+        issue: '<rect x="4" y="3" width="12" height="14" rx="2"/><path d="M7 7h6M7 10h6M7 13h3"/>',
         download: '<path d="M10 3v9m-4-4 4 4 4-4M4 13v3h12v-3"/>',
         board: '<rect x="3.5" y="4.5" width="13" height="11" rx="2"/>',
         boards: '<rect x="3" y="3.5" width="11" height="10" rx="1.5"/><path d="M6 16.5h9.5A1.5 1.5 0 0 0 17 15V7"/>',
@@ -27275,7 +27293,8 @@ if (!chipTipController) {
         attach: '<path d="M4 5h7m-7 5h5m-5 5h5m5-6v8m-4-4h8"/>',
         withdraw: '<path d="m7 5-4 4 4 4M3 9h9a4 4 0 0 1 0 8h-2"/>',
         send: '<path d="m3 3 14 7-14 7 3-7zM6 10h11"/>',
-        reopen: '<path d="M5 7a6 6 0 1 1-1 6M5 3v4H1"/>',
+        close: '<path d="m5 5 10 10M15 5 5 15"/>',
+        reopen: '<path d="M17 8a7 7 0 1 0 .3 4"/><path d="M17 3v5h-5"/>',
         revise: '<path d="m4 13 9-9a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2l-9 9-4 1 1-4ZM11.8 5.2l3 3"/>',
         review: '<path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z"/><circle cx="10" cy="10" r="2"/>',
       };
@@ -27672,12 +27691,12 @@ if (!chipTipController) {
       }
 
       function isNutsTab(tab) {
-        return ["nuts-board", "nuts-issue", "nuts-management"].includes(tab?.preview?.fileType);
+        return ["nuts-board", "nuts-issue", "nuts-management", "nuts-candidate"].includes(tab?.preview?.fileType);
       }
 
-      async function activateNutsTab(issue, management = false) {
+      async function activateNutsTab(issue, management = false, candidate = null) {
         if (!appState.isTauri) return;
-        const id = management ? nutsManagementId : issue ? `nuts:issue:${issue.id}` : nutsBoardId;
+        const id = candidate ? `nuts:candidate:${candidate.id}` : management ? nutsManagementId : issue ? `nuts:issue:${issue.id}` : nutsBoardId;
         const previous = appState.activeTabId;
         if (id === previous) return;
         cancelExternalOpenPromptForNavigation();
@@ -27688,9 +27707,11 @@ if (!chipTipController) {
           captureActiveMarkdownDraft();
           if (!getOpenTab(id)) {
             appState.tabs.push({
-              id, item: { fileName: management ? nutsCopy("全部议题", "Issues") : issue?.title || "NUTS" },
-              preview: { fileType: management ? "nuts-management" : issue ? "nuts-issue" : "nuts-board" },
+              id, item: { fileName: candidate ? candidate.title : management ? nutsCopy("全部议题", "Issues") : issue?.title || "NUTS" },
+              preview: { fileType: candidate ? "nuts-candidate" : management ? "nuts-management" : issue ? "nuts-issue" : "nuts-board" },
               nutsIssueId: issue?.id,
+              nutsCandidateId: candidate?.id,
+              nutsCandidateBoard: candidate ? nutsBoard.current() : undefined,
             });
           }
           appState.activeTabId = id;
@@ -27707,7 +27728,7 @@ if (!chipTipController) {
       async function openNutsIssue(id) {
         const issue = (await invoke("nuts_list")).find(entry => entry.id === id);
         if (!issue) throw new Error(nutsCopy("找不到该议题", "Issue not found"));
-        if (!nutsBoardPage.hidden) await activateNutsTab(issue);
+        if (!nutsBoardPage.hidden || getActiveTab()?.preview?.fileType === "nuts-candidate") await activateNutsTab(issue);
       }
 
       const nutsSkills = window.createNutbookNutsSkills({ copy: nutsCopy, invoke });
@@ -27737,15 +27758,37 @@ if (!chipTipController) {
       const nutsDrawers = window.NutbookNutsDrawers({
         copy: nutsCopy,
         openIssue: openNutsIssue,
+        openCandidate: candidate => activateNutsTab(null, false, candidate),
         locateCard: id => nutsBoard.locate(id),
         openManagement: openNutsManagement,
         report: error => { nutsBoardMessage.textContent = normalizeError(error); },
+      });
+
+      const nutsCandidateReader = window.createNutsCandidateReader({
+        invoke, copy: nutsCopy,
+        isActive: tab => getActiveTab()?.id === tab.id,
+        async back(tab) {
+          await activateNutsTab();
+          await nutsBoard.switchBoard(tab.nutsCandidateBoard);
+          await loadNutsIssues();
+          nutsDrawers.openInbox();
+        },
+        async locate(tab, cardId) {
+          await activateNutsTab();
+          await nutsBoard.switchBoard(tab.nutsCandidateBoard);
+          await nutsBoard.locate(cardId, tab.nutsCandidateBoard);
+        },
+        renderMarkdown: markdownToHtml,
+        setIcon: setNutsIssueIcon,
+        createIssue: (entry, destination) => nutsBoard.createCandidateIssue(entry, destination),
+        openIssue: openNutsIssue,
       });
 
       function syncNutsWorkspace(tab) {
         const id = isNutsTab(tab) ? tab.id : null;
         if (id === nutsSurfaceId) return;
         nutsSkills.close();
+        nutsCandidateReader.close();
         const boardWasVisible = !nutsBoardPage.hidden && !nutsWorkspace.hidden;
         nutsSurfaceId = id;
         nutsEpoch += 1;
@@ -27753,7 +27796,9 @@ if (!chipTipController) {
         nutsWorkspace.hidden = !id;
         nutsBoardPage.hidden = !boardVisible;
         nutsManagement.hidden = id !== nutsManagementId;
-        nutsIssuePage.hidden = !id || boardVisible || !nutsManagement.hidden;
+        const candidateVisible = tab?.preview?.fileType === "nuts-candidate";
+        document.getElementById("nutsCandidatePage").hidden = !candidateVisible;
+        nutsIssuePage.hidden = !id || boardVisible || !nutsManagement.hidden || candidateVisible;
         document.getElementById("nutsEntry").classList.toggle("active", Boolean(id));
         renderNavState();
         if (boardWasVisible && !boardVisible) {
@@ -27845,10 +27890,16 @@ if (!chipTipController) {
           }
           if (active.id === nutsBoardId) {
             const boardId = nutsBoard.current();
-            const cards = await invoke("nuts_board_cards", { boardId });
+            const [cards, candidates] = await Promise.all([
+              invoke("nuts_board_cards", { boardId }), invoke("nuts_candidate_batches", { boardId }),
+            ]);
             if (epoch === nutsEpoch && boardId === nutsBoard.current()) {
-              nutsDrawers.update(issues.filter(issue => !issue.archived_at && (issue.board_id || "default") === boardId), cards.filter(card => !card.issue_id));
+              nutsDrawers.update(issues.filter(issue => !issue.archived_at && (issue.board_id || "default") === boardId), cards.filter(card => !card.issue_id), candidates);
             }
+            return;
+          }
+          if (active.preview?.fileType === "nuts-candidate") {
+            await nutsCandidateReader.show(active);
             return;
           }
           const issue = issues.find(entry => entry.id === active.nutsIssueId);
@@ -27862,6 +27913,7 @@ if (!chipTipController) {
                   <button type="button" class="nuts-issue-action" hidden></button>
                   <button type="button" class="nuts-review-action" hidden></button>
                   <button type="button" class="nuts-archive-action" hidden></button>
+                  <button type="button" class="nuts-workbuddy-action" hidden></button>
                   <button type="button" class="nuts-issue-delete"></button>
                 </div>
               </div>
@@ -27911,8 +27963,10 @@ if (!chipTipController) {
               nutsIssues.append(row);
             }
             const [toolbar, header, contextPane, agentPane, resultPane, references, footer] = row.children;
-            const [back, actions] = toolbar.children;
-            const [statusLine, reopen, reviewAction, archiveAction, deleteIssue] = actions.children;
+            const back = toolbar.querySelector(".nuts-issue-back");
+            const actions = toolbar.querySelector(".nuts-agent-actions");
+            if (nutsMessage.parentElement !== toolbar) toolbar.insertBefore(nutsMessage, actions);
+            const [statusLine, reopen, reviewAction, archiveAction, workbuddyAction, deleteIssue] = actions.children;
             const [rulesPane, metadata] = footer.children;
             const [metadataTitle, identifier] = metadata.children;
             const [agentTitle, versions] = agentPane.children;
@@ -27926,6 +27980,7 @@ if (!chipTipController) {
             summary.textContent = issue.title;
             nutsIssuePage.setAttribute("aria-label", issue.title);
             statusLine.textContent = issue.archived_at ? nutsCopy("已归档", "Archived") : nutsIssueStatus(issue);
+            nutsAgent.bind(issue, workbuddyAction, statusLine, reopen);
             claimHint.hidden = issue.status !== "open";
             claimHintText.textContent = nutsCopy("可等待 Agent 领取，也可复制任务 ID 即时指派。", "Wait for an agent to claim this, or copy the task ID to assign it directly.");
             setNutsIssueIcon(claimCopy, "copy", nutsCopy("复制领取指令", "Copy claim instructions"));
@@ -27966,7 +28021,7 @@ if (!chipTipController) {
               : issue.status === "done" ? nutsCopy("继续完善", "Continue work") : nutsCopy("重新开放", "Reopen");
             const actionIcon = { draft: "send", open: "withdraw", done: "revise" }[issue.status] || "reopen";
             setNutsIssueIcon(reopen, actionIcon, actionLabel);
-            reopen.hidden = Boolean(issue.archived_at) || !["draft", "open", "claimed", "done"].includes(issue.status);
+            reopen.hidden = nutsAgent.isRunning(issue.id) || Boolean(issue.archived_at) || !["draft", "open", "claimed", "done"].includes(issue.status);
             reviewAction.hidden = issue.status !== "review" || !versions.firstElementChild;
             resultPane.hidden = issue.result_version == null;
             if (!resultPane.hidden) {

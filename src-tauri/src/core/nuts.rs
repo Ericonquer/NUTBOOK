@@ -1,5 +1,7 @@
 pub mod link_preview;
 pub mod board;
+pub mod candidates;
+pub mod agent;
 pub mod board_files;
 pub mod export;
 pub mod draft_assets;
@@ -63,6 +65,9 @@ fn open(data_dir: &Path) -> Result<Connection> {
     let db = Connection::open(data_dir.join("nuts.sqlite3")).map_err(|error| error.to_string())?;
     db.busy_timeout(Duration::from_secs(3))
         .map_err(|error| error.to_string())?;
+    // Serialize schema initialization before migrations read and then write.
+    // A deferred savepoint can otherwise fail its lock upgrade under concurrent CLI calls.
+    db.execute_batch("BEGIN IMMEDIATE").map_err(|error| error.to_string())?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS issues (
             id TEXT PRIMARY KEY, title TEXT NOT NULL, source_name TEXT NOT NULL,
@@ -137,7 +142,10 @@ fn open(data_dir: &Path) -> Result<Connection> {
          INSERT OR IGNORE INTO nuts_board_registry VALUES (1);
          RELEASE migrate_nuts_boards;",
     ).map_err(|error| error.to_string())?;
+    db.execute_batch(candidates::SCHEMA).map_err(|error| error.to_string())?;
+    db.execute_batch(agent::SCHEMA).map_err(|error| error.to_string())?;
     db.execute_batch(retro::SCHEMA).map_err(|error| error.to_string())?;
+    db.execute_batch("COMMIT").map_err(|error| error.to_string())?;
     Ok(db)
 }
 
@@ -244,6 +252,7 @@ pub fn delete_issue(data_dir: &Path, id: &str, delete_cards: bool) -> Result<()>
     for table in [
         "nuts_archived_issues", "nuts_review_rounds", "nuts_open_order", "nuts_draft_images",
         "nuts_issue_tasks", "nuts_claim_rules", "nuts_issue_boards", "nuts_library_refs",
+        "nuts_agent_sessions", "nuts_agent_runs", "nuts_agent_workspaces",
         "issue_refs", "nuts_result_reference_options", "nuts_result_paths", "nuts_retros",
         "drafts", "results",
     ] {

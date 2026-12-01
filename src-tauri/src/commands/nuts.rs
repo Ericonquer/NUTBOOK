@@ -1,6 +1,32 @@
 use crate::{core::nuts, state::AppState};
 
 #[tauri::command]
+pub fn nuts_agent_status(state: tauri::State<'_, AppState>) -> Result<nuts::agent::Status, String> {
+    nuts::agent::status(&state.app_data_dir)
+}
+
+#[tauri::command]
+pub async fn nuts_agent_connect(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::{Emitter, Manager};
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = app.state::<AppState>().app_data_dir.clone();
+        nuts::agent::connect(&dir, |value| { let _ = app.emit("nuts-agent-progress", serde_json::json!({"issue_id":"connect","event":value})); })
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_agent_dispatch(app: tauri::AppHandle, issue_id: String) -> Result<i64, String> {
+    use tauri::{Emitter, Manager};
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = app.state::<AppState>().app_data_dir.clone();
+        nuts::agent::dispatch(&dir, &issue_id, |value| { let _ = app.emit("nuts-agent-progress", serde_json::json!({"issue_id":issue_id,"event":value})); })
+    }).await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+pub fn nuts_agent_cancel(issue_id: String) -> Result<(), String> { nuts::agent::cancel(&issue_id) }
+
+#[tauri::command]
 pub async fn nuts_export_markdown(
     app: tauri::AppHandle,
     issue_id: String,
@@ -65,6 +91,7 @@ pub fn nuts_claim_number(state: tauri::State<'_, AppState>, issue_id: String) ->
 
 #[tauri::command]
 pub fn nuts_list(state: tauri::State<'_, AppState>) -> Result<Vec<nuts::Issue>, String> {
+    nuts::agent::recover_interrupted(&state.app_data_dir)?;
     nuts::list(&state.app_data_dir)
 }
 
@@ -640,4 +667,34 @@ pub fn nuts_queue_review(
     comments: Vec<nuts::review::Comment>,
 ) -> Result<(), String> {
     nuts::review::queue(&state.app_data_dir, &issue_id, version, &comments)
+}
+
+#[tauri::command]
+pub fn nuts_candidates(state: tauri::State<'_, AppState>, board_id: String) -> Result<Vec<nuts::candidates::Candidate>, String> {
+    nuts::candidates::list(&state.app_data_dir, &board_id)
+}
+
+#[tauri::command]
+pub fn nuts_candidate_decide(state: tauri::State<'_, AppState>, board_id: String, id: String, action: String) -> Result<(), String> {
+    nuts::candidates::decide(&state.app_data_dir, &board_id, &id, &action)
+}
+
+#[tauri::command]
+pub fn nuts_candidate_batches(state: tauri::State<'_, AppState>, board_id: String) -> Result<Vec<nuts::candidates::Delivery>, String> {
+    nuts::candidates::deliveries(&state.app_data_dir, &board_id)
+}
+
+#[tauri::command]
+pub fn nuts_candidate_batch_decide(state: tauri::State<'_, AppState>, board_id: String, batch_id: String, candidate_ids: Vec<String>, action: String) -> Result<(), String> {
+    nuts::candidates::decide_many(&state.app_data_dir, &board_id, &batch_id, &candidate_ids, &action)
+}
+
+#[tauri::command]
+pub fn nuts_candidate_restore(state: tauri::State<'_, AppState>, board_id: String, id: String, removed_card_id: String) -> Result<(), String> {
+    nuts::candidates::restore_removed(&state.app_data_dir, &board_id, &id, &removed_card_id)
+}
+
+#[tauri::command]
+pub fn nuts_candidate_create_issue(state: tauri::State<'_, AppState>, board_id: String, id: String, expected_card_id: Option<String>, title: String, template: Option<String>, goal: String) -> Result<String, String> {
+    nuts::candidates::create_issue(&state.app_data_dir, &board_id, &id, expected_card_id.as_deref(), &title, template.as_deref(), &goal)
 }

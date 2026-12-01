@@ -1,4 +1,4 @@
-window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagement, report }) {
+window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagement, openCandidate, report }) {
   const cabinet = document.getElementById("nutsCabinet");
   const buttons = document.getElementById("nutsDrawerButtons");
   const pane = document.getElementById("nutsDrawer");
@@ -58,12 +58,14 @@ window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagem
         review: copy("待审阅", "Ready for review"),
         done: copy("已入库", "In library"),
       }[entry.status] || entry.status.toUpperCase();
+      if (entry.candidate) state.textContent = copy("Agent 投递", "From agent") + copy(` · ${entry.candidate.items.length} 个选题`, ` · ${entry.candidate.items.length} topics`);
       row.append(title, state);
       row.title = entry.title;
       row.addEventListener("click", () => {
-        const action = current === 0 ? locateCard : openIssue;
+        const open = current === 0 ? locateCard : openIssue;
+        const action = entry.candidate ? () => openCandidate(entry.candidate) : () => open(entry.id);
         close(false);
-        action(entry.id).catch(report);
+        action().catch(report);
       });
       items.append(row);
     }
@@ -109,10 +111,20 @@ window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagem
 
   return {
     close,
-    update(issues, cards) {
+    openInbox() {
+      current = 0;
+      render();
+      closeButton.focus();
+    },
+    update(issues, cards, deliveries = []) {
       labels = [copy("收件箱", "Inbox"), copy("待推进", "Next up"), copy("进行中", "In progress"), copy("成果", "Results")];
       groups = [
-        cards.map(card => ({ id: card.id, title: card.title, status: card.kind })),
+        [
+          ...deliveries.map(delivery => ({ id: delivery.id, title: delivery.title,
+            status: "delivery", candidate: delivery })),
+          ...cards.filter(card => !deliveries.some(delivery => delivery.items.some(entry => entry.card_id === card.id)))
+            .map(card => ({ id: card.id, title: card.title, status: card.kind })),
+        ],
         issues.filter(issue => ["draft", "open"].includes(issue.status)),
         issues.filter(issue => ["claimed", "review"].includes(issue.status)),
         issues.filter(issue => issue.status === "done"),

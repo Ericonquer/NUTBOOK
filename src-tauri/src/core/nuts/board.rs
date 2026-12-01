@@ -94,6 +94,7 @@ pub fn remove_empty_board(data_dir: &Path, board_id: &str, check_only: bool) -> 
     }
     let occupied: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM board_cards c LEFT JOIN nuts_card_boards b ON c.id = b.card_id WHERE COALESCE(b.board_id, 'default') = ?1)
+             OR EXISTS(SELECT 1 FROM nuts_candidates WHERE board_id = ?1)
              OR EXISTS(SELECT 1 FROM issues i LEFT JOIN nuts_issue_boards b ON i.id = b.issue_id WHERE COALESCE(b.board_id, 'default') = ?1)",
         [board_id], |row| row.get(0),
     ).map_err(|error| error.to_string())?;
@@ -453,6 +454,17 @@ pub fn create_issue(
     template: Option<&str>,
     goal: &str,
 ) -> Result<String> {
+    let mut db = open(data_dir)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let id = create_issue_in(&tx, board_id, title, card_ids, template, goal)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+pub(super) fn create_issue_in(
+    tx: &rusqlite::Transaction<'_>, board_id: &str, title: &str,
+    card_ids: &[String], template: Option<&str>, goal: &str,
+) -> Result<String> {
     let title = title.trim();
     if title.is_empty() || title.chars().count() > 160 {
         return Err("Enter an issue title of up to 160 characters".into());
@@ -461,11 +473,7 @@ pub fn create_issue(
         return Err("Select between 1 and 64 cards".into());
     }
     let err = |error: rusqlite::Error| error.to_string();
-    let mut db = open(data_dir)?;
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(err)?;
-    ensure_board(&tx, board_id)?;
+    ensure_board(tx, board_id)?;
     let issue_id = Uuid::new_v4().to_string();
     let mut source = String::new();
     let mut titles = Vec::with_capacity(card_ids.len());
@@ -495,8 +503,7 @@ pub fn create_issue(
         params![issue_id, board_id],
     )
     .map_err(err)?;
-    super::settings::save_task(&tx, board_id, &issue_id, template, goal)?;
-    tx.commit().map_err(err)?;
+    super::settings::save_task(tx, board_id, &issue_id, template, goal)?;
     Ok(issue_id)
 }
 

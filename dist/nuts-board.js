@@ -590,9 +590,9 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       ? copy("随手记", "Quick notes") : choice.name;
   }
 
-  function openForm(kind, point = origin(), destination = boardId) {
+  function openForm(kind, point = origin(), destination = boardId, candidate = null) {
     if (editor) return;
-    editor = { kind, point, boardId: destination, ids: [...selected], ready: kind === "note" };
+    editor = { kind, point, boardId: destination, ids: [...selected], candidate, ready: kind === "note" };
     issueFields.hidden = kind !== "issue";
     captureDestination.hidden = kind !== "note";
     if (kind === "note") {
@@ -612,7 +612,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     const shortcut = document.getElementById("nutsCaptureShortcut");
     shortcut.hidden = kind !== "note";
     shortcut.textContent = navigator.platform.includes("Mac") ? "⌘↵" : "Ctrl+Enter";
-    field.value = kind === "note" ? captureDraft : "";
+    field.value = kind === "note" ? captureDraft : candidate?.item.title || "";
     field.placeholder = kind === "note" ? copy("我刚想到……", "I just thought of…") : "";
     document.getElementById("nutsCaptureError").textContent = "";
     field.rows = kind === "note" ? 3 : 1;
@@ -645,7 +645,8 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     if (option.goal) issueGoal.value = option.goal;
   }
 
-  function closeForm() {
+  function closeForm(result = null) {
+    const onComplete = editor?.onComplete;
     const returningFromNote = editor?.kind === "note";
     editor = null;
     if (formPanel.open) {
@@ -655,6 +656,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       }
     }
     paintSelection();
+    onComplete?.(result);
   }
 
   function clearCaptureFocusReturn() {
@@ -663,7 +665,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   viewport.addEventListener("blur", clearCaptureFocusReturn);
   viewport.addEventListener("keydown", clearCaptureFocusReturn);
 
-  document.getElementById("nutsBoardCancel").onclick = closeForm;
+  document.getElementById("nutsBoardCancel").onclick = () => closeForm();
   formPanel.addEventListener("cancel", event => {
     event.preventDefault();
     if (!submit.disabled) closeForm();
@@ -711,10 +713,14 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         }
         return;
       } else {
-        const id = await invoke("nuts_board_issue", { boardId: editor.boardId, title: input, cardIds: editor.ids, template: issueTemplate.value || null, goal: issueGoal.value });
-        selected.clear();
-        closeForm();
-        await refreshIssues(id);
+        const candidate = editor.candidate;
+        const args = { boardId: editor.boardId, title: input, template: issueTemplate.value || null, goal: issueGoal.value };
+        const id = candidate
+          ? await invoke("nuts_candidate_create_issue", { ...args, id: candidate.id, expectedCardId: candidate.card_id })
+          : await invoke("nuts_board_issue", { ...args, cardIds: editor.ids });
+        if (!candidate) selected.clear();
+        closeForm(id);
+        if (!candidate) await refreshIssues(id);
         return;
       }
     } catch (error) {
@@ -1500,6 +1506,13 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       };
     },
     confirmRemoval,
+    createCandidateIssue(candidate, destination) {
+      if (editor) return Promise.resolve(null);
+      return new Promise(resolve => {
+        openForm("issue", undefined, destination, candidate);
+        editor.onComplete = resolve;
+      });
+    },
     reload,
     current: () => boardId,
     switchBoard,
