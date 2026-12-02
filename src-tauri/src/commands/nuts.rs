@@ -29,6 +29,37 @@ pub async fn nuts_agent_dispatch(app: tauri::AppHandle, issue_id: String, provid
 }
 
 #[tauri::command]
+pub async fn nuts_local_schedule_status(
+    state: tauri::State<'_, AppState>,
+    board_id: String,
+) -> Result<nuts::agent::scheduler::Status, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::scheduler::status(&dir, &board_id))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_local_schedule_active(
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<serde_json::Value>, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::scheduler::active_event(&dir))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_set_local_schedule(
+    state: tauri::State<'_, AppState>,
+    board_id: String,
+    provider: Option<String>,
+    expected_count: Option<i64>,
+) -> Result<(), String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::scheduler::set(&dir, &board_id, provider.as_deref(), expected_count))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub fn nuts_agent_cancel(issue_id: String) -> Result<(), String> { nuts::agent::cancel(&issue_id) }
 
 #[tauri::command]

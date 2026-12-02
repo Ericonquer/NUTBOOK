@@ -355,6 +355,10 @@ fn main() {
             let database = Database::new(database_path)
                 .expect("failed to initialize database");
             app.manage(AppState::new(database, app_data_dir.clone()));
+            let scheduler_app = app.handle().clone();
+            nutbook_backend::core::nuts::agent::scheduler::start(app_data_dir.clone(), move |event| {
+                let _ = scheduler_app.emit("nuts-local-schedule", event);
+            });
             // Recover history owners/projections and rebuild the disposable
             // index off the UI thread. Commands share the same store mutex and
             // retry/report errors normally if startup recovery cannot finish.
@@ -451,6 +455,9 @@ fn main() {
             commands::nuts::nuts_agent_disconnect,
             commands::nuts::nuts_agent_dispatch,
             commands::nuts::nuts_agent_cancel,
+            commands::nuts::nuts_local_schedule_status,
+            commands::nuts::nuts_local_schedule_active,
+            commands::nuts::nuts_set_local_schedule,
             commands::nuts::nuts_claim_number,
             commands::nuts::nuts_references,
             commands::nuts::nuts_adopt_reference,

@@ -1,4 +1,4 @@
-use std::{fs, io::{BufRead, BufReader, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Mutex, OnceLock}};
+use std::{fs, io::{BufRead, BufReader, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock}};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -7,6 +7,7 @@ use super::{open, Result};
 mod codex;
 mod codex_images;
 mod documents;
+pub mod scheduler;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS nuts_agent_sessions(issue_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
@@ -26,12 +27,16 @@ CREATE VIEW IF NOT EXISTS nuts_agent_preferred_provider AS
  WHERE b.provider='codex' AND r.state='complete' AND NOT EXISTS(SELECT 1 FROM nuts_agent_preferences p WHERE p.issue_id=b.issue_id)
  AND NOT EXISTS(SELECT 1 FROM nuts_agent_sessions s WHERE s.issue_id=b.issue_id);";
 struct Active { key: String, pid: Option<u32>, cancelled: bool, submitted: bool }
+static STOPPING: AtomicBool = AtomicBool::new(false);
+fn stopping() -> bool { STOPPING.load(Ordering::Acquire) }
+fn busy() -> bool { active().lock().map_or(true, |slot| slot.is_some()) }
 static ACTIVE: OnceLock<Mutex<Option<Active>>> = OnceLock::new();
 fn active() -> &'static Mutex<Option<Active>> { ACTIVE.get_or_init(|| Mutex::new(None)) }
 struct Reservation;
 impl Drop for Reservation { fn drop(&mut self) { if let Ok(mut slot) = active().lock() { *slot = None; } } }
 fn reserve(key: &str) -> Result<Reservation> {
     let mut slot = active().lock().map_err(|e| e.to_string())?;
+    if stopping() { return Err("NUTBOOK_AGENT_STOPPING".into()); }
     if slot.is_some() { return Err("An Agent is busy. Finish or cancel the current task first".into()); }
     *slot = Some(Active { key: key.into(), pid: None, cancelled: false, submitted: false }); Ok(Reservation)
 }
@@ -178,7 +183,25 @@ fn submit_agent_file(dir: &Path, id: &str, token: &str, path: &Path, provider: &
     task.submitted=true;
     Ok(version)
 }
-pub fn shutdown() { if let Ok(slot) = active().lock() { if let Some(pid) = slot.as_ref().and_then(|a| a.pid) { terminate(pid); } } }
+pub fn shutdown() {
+    STOPPING.store(true, Ordering::Release);
+    if let Ok(mut slot) = active().lock() {
+        if let Some(task) = slot.as_mut() {
+            task.cancelled = true;
+            if let Some(pid) = task.pid { terminate(pid); }
+        }
+    }
+}
+
+fn available_and_connected(dir: &Path, provider: &str) -> bool {
+    if provider == "codex" {
+        let status = codex::status(dir, None);
+        status.available && status.connected
+    } else {
+        let root = root(dir);
+        root.join("connected").is_file() && !root.join("disconnected").is_file() && runtime().is_ok()
+    }
+}
 
 fn bridge(dir: &Path, mut config: Value, mut event: impl FnMut(&Value) -> Result<()>) -> Result<()> {
     let (node, cli) = runtime()?;
@@ -249,14 +272,26 @@ fn release(dir: &Path, id: &str, token: &str, error: &str) -> Result<()> {
 
 pub fn dispatch(dir: &Path, id: &str, progress: impl FnMut(Value)) -> Result<i64> { dispatch_to(dir,id,"workbuddy",progress) }
 
-pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMut(Value)) -> Result<i64> {
+pub fn dispatch_to(dir: &Path, id: &str, provider: &str, progress: impl FnMut(Value)) -> Result<i64> {
+    dispatch_inner(dir, id, provider, None, progress)?.ok_or_else(|| "Issue is no longer available".into())
+}
+
+fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&scheduler::Candidate>, mut progress: impl FnMut(Value)) -> Result<Option<i64>> {
     validate_provider(provider)?;
-    let _reservation = reserve(id)?;
+    let _reservation = match reserve(id) {
+        Ok(reservation) => reservation,
+        Err(_) if schedule.is_some() => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if schedule.is_some() && !available_and_connected(dir, provider) { return Ok(None); }
     if provider=="codex" && !codex::status(dir,None).connected { return Err("CODEX_LOGIN_REQUIRED".into()); }
     if provider=="workbuddy" && root(dir).join("disconnected").is_file() { return Err("WORKBUDDY_LOGIN_REQUIRED".into()); }
     let claim = {
         let mut db = open(dir)?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        if let Some(candidate) = schedule {
+            if !scheduler::begin(&tx, candidate)? { return Ok(None); }
+        }
         let claim = super::claim_in(dir,&tx,id,None)?;
         // Persist a uniquely known legacy assignment before a new attempt replaces
         // its run state; a failed reassignment must keep that previous success.
@@ -314,7 +349,10 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         Ok(version)
     })();
     if let Err(error) = &result { let _ = release(dir,id,&token,error); }
-    result
+    if let Some(candidate) = schedule {
+        scheduler::finish(&open(dir)?, candidate, result.as_ref().err().map(String::as_str))?;
+    }
+    result.map(Some)
 }
 
 #[cfg(test)] mod tests {

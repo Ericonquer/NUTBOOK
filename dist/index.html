@@ -9248,11 +9248,13 @@
                   <input type="search">
                 </label>
                 <button type="button" class="nuts-board-scope nuts-tool-icon" aria-pressed="false"></button>
+                <button type="button" class="nuts-local-schedule nuts-tool-icon" hidden></button>
                 <button type="button" class="nuts-schedule-copy nuts-tool-icon"></button>
                 <button type="button" class="nuts-archive-view nuts-tool-icon" aria-pressed="false"></button>
               </div>
             </header>
             <p role="status"></p>
+            <p role="status" data-local-schedule-status hidden></p>
             <div class="nuts-management-results"></div>
           </section>
           <section id="nutsCandidatePage" hidden></section>
@@ -26870,15 +26872,110 @@ if (!chipTipController) {
       let nutsManagementIssues = [];
       let nutsManagementBoard = "default";
       let nutsManagementSignature;
+      const nutsLocalSchedule = nutsManagement.querySelector(".nuts-local-schedule");
+      const nutsLocalScheduleStatus = nutsManagement.querySelector("[data-local-schedule-status]");
+      let nutsLocalScheduleState, nutsLocalScheduleRequest = 0, nutsLocalScheduleEventCount = 0;
+      const scheduleProviderName = provider => provider === "codex" ? "Codex" : "WorkBuddy";
+      const showLocalSchedule = () => appState.isTauri && /Mac/i.test(navigator.platform)
+        && nutsManagementScope.getAttribute("aria-pressed") !== "true"
+        && nutsManagementArchive.getAttribute("aria-pressed") !== "true";
+      function paintLocalSchedule() {
+        const state = nutsLocalScheduleState;
+        const name = state?.provider ? scheduleProviderName(state.provider) : "";
+        const available = showLocalSchedule();
+        nutsLocalSchedule.hidden = !available;
+        nutsLocalScheduleStatus.hidden = !available || !state?.enabled;
+        nutsLocalSchedule.setAttribute("aria-pressed", String(Boolean(state?.enabled && !state.error)));
+        if (!state?.enabled || state.error) nutsLocalSchedule.setAttribute("aria-haspopup", "menu");
+        else nutsLocalSchedule.removeAttribute("aria-haspopup");
+        setNutsIssueIcon(nutsLocalSchedule, state?.enabled && !state.error ? "stop" : "autoSend",
+          state?.error ? nutsCopy("恢复自动派发", "Resume automatic dispatch")
+            : state?.enabled ? nutsCopy("关闭自动派发", "Turn off automatic dispatch")
+              : nutsCopy("启用自动派发", "Turn on automatic dispatch"));
+        if (!state?.enabled) return;
+        const reason = state.error && (nutsAgent.attachmentError(state.error)
+          || nutsCopy("上次任务失败、取消或中断。", "The last task failed, was cancelled, or was interrupted."));
+        nutsLocalScheduleStatus.textContent = reason ? nutsCopy(`自动派发已暂停。${reason}`, `Automatic dispatch is paused. ${reason}`)
+          : state.running_issue ? nutsCopy(`${name} 正在处理自动派发的议题…`, `${name} is working on an automatically assigned issue…`)
+            : nutsCopy(`自动派发已启用 · ${name}`, `Automatic dispatch is on · ${name}`);
+      }
+      async function refreshLocalSchedule() {
+        if (!showLocalSchedule()) return;
+        const boardId = nutsManagementBoard, request = ++nutsLocalScheduleRequest;
+        const state = await invoke("nuts_local_schedule_status", { boardId });
+        if (request !== nutsLocalScheduleRequest || boardId !== nutsManagementBoard || !showLocalSchedule()) return;
+        nutsLocalScheduleState = state;
+        paintLocalSchedule();
+        return state;
+      }
+      function reportLocalScheduleError(error) {
+        const text = normalizeError(error);
+        nutsManagementMessage.textContent = text.includes("NUTS_SCHEDULE_QUEUE_CHANGED")
+          ? nutsCopy("待领取数量已变化，请重新确认。", "The number of open issues changed. Confirm again.")
+          : text.includes("NUTS_SCHEDULE_AGENT_UNAVAILABLE") ? nutsCopy("请先连接这个 Agent。", "Connect this Agent first.")
+            : text.includes("NUTS_SCHEDULE_RUNNING") ? nutsCopy("请等当前任务结束再启用。", "Wait for the current task to finish before enabling.")
+              : text;
+      }
+      async function setLocalSchedule(boardId, provider) {
+        nutsLocalSchedule.disabled = true;
+        nutsManagementMessage.textContent = "";
+        try {
+          let expectedCount = null;
+          if (provider) {
+            const current = await invoke("nuts_local_schedule_status", { boardId });
+            if (boardId !== nutsManagementBoard || !showLocalSchedule()) return;
+            expectedCount = current.open_count;
+            const confirmed = await appConfirm({
+              title: nutsCopy("启用自动派发？", "Turn on automatic dispatch?"),
+              message: nutsCopy(
+                `当前白板有 ${expectedCount} 个开放议题。NUTBOOK 运行时，已有和之后开放的议题都会派给 ${scheduleProviderName(provider)}。`,
+                `This board has ${expectedCount} open issues. While NUTBOOK is running, current and future open issues will be assigned to ${scheduleProviderName(provider)}.`),
+              confirmText: nutsCopy("启用", "Turn on"),
+            });
+            if (!confirmed) return;
+          }
+          await invoke("nuts_set_local_schedule", { boardId, provider, expectedCount });
+        } catch (error) { reportLocalScheduleError(error); }
+        finally {
+          nutsLocalSchedule.disabled = false;
+          await refreshLocalSchedule().catch(reportLocalScheduleError);
+          if (!nutsLocalSchedule.hidden) nutsLocalSchedule.focus();
+        }
+      }
+      nutsLocalSchedule.onclick = async () => {
+        const boardId = nutsManagementBoard;
+        try {
+          const state = await refreshLocalSchedule();
+          if (!state) return;
+          if (state.enabled && !state.error) return setLocalSchedule(boardId, null);
+          await nutsAgent.chooseForSchedule(nutsLocalSchedule,
+            () => showLocalSchedule() && boardId === nutsManagementBoard,
+            provider => setLocalSchedule(boardId, provider),
+            state.enabled ? () => setLocalSchedule(boardId, null) : undefined);
+        } catch (error) { reportLocalScheduleError(error); }
+      };
+      function onLocalScheduleEvent({ payload }) {
+        nutsLocalScheduleEventCount += 1;
+        if (!nutsAgent.updateScheduled(payload)) return;
+        if (payload.board_id === nutsManagementBoard && appState.activeTabId === nutsManagementId) {
+          refreshLocalSchedule().catch(reportLocalScheduleError);
+        }
+        nutsEpoch += 1;
+        loadNutsIssues().catch(console.error);
+      }
+
       for (const button of [nutsManagementScope, nutsManagementArchive]) {
         button.onclick = () => {
           button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
           renderNutsManagement(nutsManagementIssues);
+          refreshLocalSchedule().catch(reportLocalScheduleError);
         };
       }
       nutsManagementSearch.oninput = () => renderNutsManagement(nutsManagementIssues);
       async function openNutsManagement() {
         nutsManagementBoard = nutsBoard.current();
+        nutsLocalScheduleState = null;
+        nutsLocalScheduleRequest += 1;
         nutsManagementScope.setAttribute("aria-pressed", "true");
         nutsManagementArchive.setAttribute("aria-pressed", "false");
         nutsManagementSearch.value = "";
@@ -27118,6 +27215,7 @@ if (!chipTipController) {
           : nutsCopy("切到全部白板", "Show all boards"));
         setNutsIssueIcon(nutsScheduleCopy, "schedule", nutsCopy("复制定时领取指令", "Copy scheduled claim instructions"));
         nutsScheduleCopy.hidden = archive || all;
+        paintLocalSchedule();
         setNutsIssueIcon(nutsManagementArchive, archive ? "back" : "archive", archive ? nutsCopy("返回看板", "Back to board view") : nutsCopy("归档", "Archive"));
         const query = nutsManagementSearch.value.trim().toLocaleLowerCase();
         const visible = issues.filter(issue => Boolean(issue.archived_at) === archive
@@ -27239,6 +27337,8 @@ if (!chipTipController) {
         archive: '<rect x="3" y="4" width="14" height="3" rx="1"/><path d="M4.5 7v8a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V7M8 10h4"/>',
         restore: '<path d="M10 12V3m-3 3 3-3 3 3M6 9H4a1 1 0 0 0-1 1v1h3m8 0h3v-1a1 1 0 0 0-1-1h-2M4.5 11v5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-5"/>',
         schedule: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.5"/>',
+        autoSend: '<path d="M11 2.5 4.5 11H9l-.5 6.5L15 9h-4.5z"/>',
+        stop: '<rect x="5" y="5" width="10" height="10" rx="2"/>',
         external: '<path d="M7 13l6-6M8 7h5v5"/>',
         imageUsage: '<path d="M4 5h12M4 10h12M4 15h12"/><path d="M7 3v4m6 1v4m-4 1v4"/>',
         back: '<path d="m9 5-5 5 5 5M4 10h12"/>',
@@ -32263,6 +32363,13 @@ if (!chipTipController) {
 
       async function boot() {
         if (appState.isTauri) {
+          await listenRaw("nuts-local-schedule", onLocalScheduleEvent).catch(console.error);
+          const scheduleEventCount = nutsLocalScheduleEventCount;
+          invoke("nuts_local_schedule_active").then(payload => {
+            if (payload?.type === "progress" && scheduleEventCount === nutsLocalScheduleEventCount) {
+              onLocalScheduleEvent({ payload });
+            }
+          }).catch(console.error);
           await listenRaw("tags-changed", () => syncTagMetadata().catch(console.error)).catch(console.error);
           await listenRaw("update-settings-changed", () => {
             if (!appState.updateCheckInFlight && !appState.updateDownload.inProgress) {
