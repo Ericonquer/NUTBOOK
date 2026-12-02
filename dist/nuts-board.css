@@ -75,9 +75,12 @@
 .nuts-card-copy { -webkit-line-clamp: 3; font-size: 12px; }
 #nutsBoard .nuts-note-card { height: auto; min-height: 116px; }
 .nuts-note-card .nuts-card-copy {
-  display: block;
+  -webkit-line-clamp: 6;
   white-space: pre-wrap;
   font-size: inherit;
+  line-height: 1.5;
+  max-height: 9em;
+  flex-shrink: 0;
 }
 #nutsMarquee { position: absolute; border: 1px solid #476aae; background: #476aae24; pointer-events: none; z-index: 2; }
 #nutsBoardForm [hidden], #nutsMarquee[hidden] { display: none; }

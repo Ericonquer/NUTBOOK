@@ -27416,6 +27416,7 @@ if (!chipTipController) {
       }
 
       async function openNutsMaterial(card, boardId, issueId = null) {
+        if (card.kind === "note") return activateNutsTab(null, false, null, { ...card, boardId });
         const epoch = nutsEpoch;
         const command = card.kind === "markdown" ? "nuts_open_markdown_material" : "nuts_open_system_material";
         try {
@@ -27654,12 +27655,12 @@ if (!chipTipController) {
       }
 
       function isNutsTab(tab) {
-        return ["nuts-board", "nuts-issue", "nuts-management", "nuts-candidate"].includes(tab?.preview?.fileType);
+        return ["nuts-board", "nuts-issue", "nuts-management", "nuts-candidate", "nuts-note"].includes(tab?.preview?.fileType);
       }
 
-      async function activateNutsTab(issue, management = false, candidate = null) {
+      async function activateNutsTab(issue, management = false, candidate = null, note = null) {
         if (!appState.isTauri) return;
-        const id = candidate ? `nuts:candidate:${candidate.id}` : management ? nutsManagementId : issue ? `nuts:issue:${issue.id}` : nutsBoardId;
+        const id = note ? `nuts:note:${note.id}` : candidate ? `nuts:candidate:${candidate.id}` : management ? nutsManagementId : issue ? `nuts:issue:${issue.id}` : nutsBoardId;
         const previous = appState.activeTabId;
         if (id === previous) return;
         cancelExternalOpenPromptForNavigation();
@@ -27670,8 +27671,9 @@ if (!chipTipController) {
           captureActiveMarkdownDraft();
           if (!getOpenTab(id)) {
             appState.tabs.push({
-              id, item: { fileName: candidate ? candidate.title : management ? nutsCopy("全部议题", "Issues") : issue?.title || "NUTS" },
-              preview: { fileType: candidate ? "nuts-candidate" : management ? "nuts-management" : issue ? "nuts-issue" : "nuts-board" },
+              id, item: { fileName: note ? note.title : candidate ? candidate.title : management ? nutsCopy("全部议题", "Issues") : issue?.title || "NUTS" },
+              preview: { fileType: note ? "nuts-note" : candidate ? "nuts-candidate" : management ? "nuts-management" : issue ? "nuts-issue" : "nuts-board" },
+              nutsNote: note,
               nutsIssueId: issue?.id,
               nutsCandidateId: candidate?.id,
               nutsCandidateBoard: candidate ? nutsBoard.current() : undefined,
@@ -27759,7 +27761,7 @@ if (!chipTipController) {
         nutsWorkspace.hidden = !id;
         nutsBoardPage.hidden = !boardVisible;
         nutsManagement.hidden = id !== nutsManagementId;
-        const candidateVisible = tab?.preview?.fileType === "nuts-candidate";
+        const candidateVisible = ["nuts-candidate", "nuts-note"].includes(tab?.preview?.fileType);
         document.getElementById("nutsCandidatePage").hidden = !candidateVisible;
         nutsIssuePage.hidden = !id || boardVisible || !nutsManagement.hidden || candidateVisible;
         document.getElementById("nutsEntry").classList.toggle("active", Boolean(id));
@@ -27859,6 +27861,37 @@ if (!chipTipController) {
             if (epoch === nutsEpoch && boardId === nutsBoard.current()) {
               nutsDrawers.update(issues.filter(issue => !issue.archived_at && (issue.board_id || "default") === boardId), cards.filter(card => !card.issue_id), candidates);
             }
+            return;
+          }
+          if (active.preview?.fileType === "nuts-note") {
+            const note = active.nutsNote;
+            const cards = await invoke("nuts_board_cards", { boardId: note.boardId });
+            if (epoch !== nutsEpoch || getActiveTab()?.id !== active.id) return;
+            const card = cards.find(entry => entry.id === note.id);
+            const page = document.getElementById("nutsCandidatePage");
+            const snapshot = JSON.stringify([note.id, card?.excerpt]);
+            if (page.dataset.noteSnapshot === snapshot && page.firstChild) return;
+            page.dataset.noteSnapshot = snapshot;
+            const article = document.createElement("article");
+            article.className = "nuts-issue-content";
+            const toolbar = document.createElement("div");
+            toolbar.className = "nuts-issue-toolbar";
+            const back = document.createElement("button");
+            back.type = "button";
+            back.className = "nuts-issue-back";
+            setNutsIssueIcon(back, "back", nutsCopy("返回白板", "Back to board"));
+            back.onclick = async () => {
+              await activateNutsTab();
+              await nutsBoard.switchBoard(note.boardId);
+              if (card) await nutsBoard.locate(card.id, note.boardId);
+            };
+            toolbar.append(back);
+            const body = document.createElement("div");
+            body.className = "nuts-issue-section nuts-candidate-body";
+            if (card) body.innerHTML = markdownToHtml(card.excerpt);
+            else body.textContent = nutsCopy("这条 NUT 已被移除。", "This NUT has been removed.");
+            article.append(toolbar, body);
+            page.replaceChildren(article);
             return;
           }
           if (active.preview?.fileType === "nuts-candidate") {

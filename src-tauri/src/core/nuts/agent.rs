@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 use super::{open, Result};
 
 mod codex;
+mod codex_images;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS nuts_agent_sessions(issue_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);

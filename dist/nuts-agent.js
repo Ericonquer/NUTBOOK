@@ -15,6 +15,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     working: copy(`${names[provider]} 正在处理…`, `${names[provider]} is working…`),
     reconnecting: copy('正在重新连接模型服务…', 'Reconnecting to the model service…'),
     session_migrating: copy('正在续接原 Codex 会话…', 'Continuing the original Codex session…'),
+    preparing_images: copy('正在收拢配图…', 'Preparing generated images…'),
     draft_written: copy('结果已返回，正在核对…', 'Result returned. Verifying…'),
     cancelling: copy('正在取消…', 'Cancelling…'),
     permission_denied: copy('所需操作超出本轮素材权限', 'An operation exceeded this task’s file permissions'),
