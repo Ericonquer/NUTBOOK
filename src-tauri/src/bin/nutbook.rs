@@ -69,6 +69,16 @@ fn run_nuts(args: &[String], json: bool) {
                 let batch = serde_json::from_str(&text).map_err(|error| format!("Invalid candidate batch: {error}"))?;
                 serde_json::to_value(nuts::candidates::intake_delivery(&app_data, id, batch)?)
             }
+            [operation, board] if operation == "claim-candidate" =>
+                serde_json::to_value(nuts::candidates::claim_revision(&app_data, board, None)?),
+            [operation, board, id] if operation == "claim-candidate" =>
+                serde_json::to_value(nuts::candidates::claim_revision(&app_data, board, Some(id))?),
+            [operation, board, id, token, path] if operation == "submit-candidate" => {
+                let text = nuts::read_markdown(std::path::Path::new(path))?;
+                let item = serde_json::from_str(&text).map_err(|error| format!("Invalid candidate revision: {error}"))?;
+                let version = nuts::candidates::submit_revision(&app_data, board, id, token, item)?;
+                Ok(serde_json::json!({ "version": version }))
+            }
             [operation, id] if operation == "candidates" => serde_json::to_value(nuts::candidates::deliveries(&app_data, id)?),
             [operation] if operation == "boards" => serde_json::to_value(nuts::board::boards(&app_data)?),
             [operation, name, scene] if operation == "create-board" => {
@@ -113,5 +123,5 @@ fn exit_failure(json: bool, error: CliFailure) -> ! {
 }
 
 fn print_help() {
-    println!("Nutbook CLI\n\nUsage:\n  nutbook add <path> [--json]\n  nutbook remove <path> [--json]\n  nutbook add-project <path> [--json]\n  nutbook remove-project <path> [--json]\n  nutbook doctor [--json]\n  nutbook nuts list [--json]\n  nutbook nuts claim-next [--board <board-id>] [--json]\n  nutbook nuts claim-task [--board <board-id>] [--json]\n  nutbook nuts finish-retro <id> <token> <proposal.json> [--json]\n  nutbook nuts undo-retro <id> [--json]\n  nutbook nuts retros [--board <board-id>] [--json]\n  nutbook nuts intake <board-id> <batch.json> [--json]\n  nutbook nuts candidates <board-id> [--json]\n  nutbook nuts boards [--json]\n  nutbook nuts create-board <name> <quick|article|research|product|custom> [--json]\n  nutbook nuts board-config <board-id> [--json]\n  nutbook nuts save-rules <board-id> <version> <name> <path.md> [--json]\n  nutbook nuts claim <issue-id> [--json]\n  nutbook nuts revise <issue-id> <supplement.md> [--json]\n  nutbook nuts recommend <issue-id> <url> <title> <reason> [--json]\n  nutbook nuts submit <issue-id> <token> <draft.md> [--json]\n  nutbook --version\n  nutbook --help");
+    println!("Nutbook CLI\n\nUsage:\n  nutbook add <path> [--json]\n  nutbook remove <path> [--json]\n  nutbook add-project <path> [--json]\n  nutbook remove-project <path> [--json]\n  nutbook doctor [--json]\n  nutbook nuts list [--json]\n  nutbook nuts claim-next [--board <board-id>] [--json]\n  nutbook nuts claim-task [--board <board-id>] [--json]\n  nutbook nuts finish-retro <id> <token> <proposal.json> [--json]\n  nutbook nuts undo-retro <id> [--json]\n  nutbook nuts retros [--board <board-id>] [--json]\n  nutbook nuts intake <board-id> <batch.json> [--json]\n  nutbook nuts candidates <board-id> [--json]\n  nutbook nuts claim-candidate <board-id> [<candidate-id>] [--json]\n  nutbook nuts submit-candidate <board-id> <candidate-id> <token> <item.json> [--json]\n  nutbook nuts boards [--json]\n  nutbook nuts create-board <name> <quick|article|research|product|custom> [--json]\n  nutbook nuts board-config <board-id> [--json]\n  nutbook nuts save-rules <board-id> <version> <name> <path.md> [--json]\n  nutbook nuts claim <issue-id> [--json]\n  nutbook nuts revise <issue-id> <supplement.md> [--json]\n  nutbook nuts recommend <issue-id> <url> <title> <reason> [--json]\n  nutbook nuts submit <issue-id> <token> <draft.md> [--json]\n  nutbook --version\n  nutbook --help");
 }

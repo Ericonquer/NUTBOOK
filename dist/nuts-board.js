@@ -716,7 +716,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         const candidate = editor.candidate;
         const args = { boardId: editor.boardId, title: input, template: issueTemplate.value || null, goal: issueGoal.value };
         const id = candidate
-          ? await invoke("nuts_candidate_create_issue", { ...args, id: candidate.id, expectedCardId: candidate.card_id })
+          ? await invoke("nuts_candidate_create_issue", { ...args, id: candidate.id, expectedCardId: candidate.card_id, expectedVersion: candidate.version ?? 1 })
           : await invoke("nuts_board_issue", { ...args, cardIds: editor.ids });
         if (!candidate) selected.clear();
         closeForm(id);

@@ -27865,6 +27865,14 @@ if (!chipTipController) {
         setIcon: setNutsIssueIcon,
         createIssue: (entry, destination) => nutsBoard.createCandidateIssue(entry, destination),
         openIssue: openNutsIssue,
+        async copyClaim(tab, candidateId) {
+          const [cli, directory] = await invoke("nuts_claim_setup");
+          const settings = JSON.stringify({ cli, NUTBOOK_APP_DATA_DIR: directory, boardId: tab.nutsCandidateBoard, candidateId });
+          await writeClipboardText(nutsCopy(
+            `请用 nuts Skill 领取这条候选的补充反馈并交回原候选。使用下方 CLI 和数据目录，执行 nuts claim-candidate <boardId> <candidateId> --json，按反馈修订后用 nuts submit-candidate 补交。设置：${settings}`,
+            `Use the nuts Skill to claim feedback and revise this candidate in place. Use the CLI and data directory below. Run nuts claim-candidate <boardId> <candidateId> --json and return the revision with nuts submit-candidate. Settings: ${settings}`));
+          showToast(nutsCopy("已复制候选领取指令。", "Candidate claim instructions copied."));
+        },
       });
 
       function syncNutsWorkspace(tab) {

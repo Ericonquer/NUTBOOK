@@ -31,7 +31,7 @@
 #nutsBoardMessage { grid-row: 6; color: var(--ink-soft); margin: 0; }
 #nutsBoardArea { position: relative; grid-row: 3; min-height: 0; }
 #nutsWorkspace button:not(.button) { color: var(--ink); }
-#nutsBoardForm button, #nutsIssuePage button, #nutsDrawerClose {
+#nutsBoardForm button, #nutsCandidateFeedback button, #nutsIssuePage button, #nutsDrawerClose {
   padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); cursor: pointer;
 }
 #nutsWorkspace button:disabled { opacity: .5; cursor: default; }
@@ -185,8 +185,8 @@
 }
 @media (prefers-reduced-motion: reduce) { .nuts-reading-eyes { animation: none; } }
 .tab-chip .nuts-mascot { width: 17px; height: 17px; }
-#nutsFormPanel { width: min(520px, calc(100% - 32px)); max-height: 80vh; padding: 0; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 64px #2020253b; }
-#nutsFormPanel::backdrop { background: #33333d40; backdrop-filter: blur(3px); }
+:is(#nutsFormPanel, #nutsCandidateFeedback) { width: min(520px, calc(100% - 32px)); max-height: 80vh; padding: 0; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 18px 64px #2020253b; }
+:is(#nutsFormPanel, #nutsCandidateFeedback)::backdrop { background: #33333d40; backdrop-filter: blur(3px); }
 #nutsBoardForm { display: block; width: auto; margin: 0; }
 #nutsBoardForm label { display: block; }
 .nuts-capture-heading { display: flex; align-items: center; gap: 8px; padding: 22px 24px 12px; }
@@ -217,7 +217,7 @@
 #nutsFormPanel[data-kind="issue"] #nutsBoardInput:focus { border-color: var(--ink-soft); }
 .nuts-capture-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--surface-variant); }
 .nuts-capture-actions kbd { margin-right: auto; color: var(--ink-soft); }
-#nutsWorkspace :is(#nutsBoardSubmit, #quickNutSave) { background: var(--ink); color: var(--surface); }
+#nutsWorkspace :is(#nutsBoardSubmit, #quickNutSave, #nutsCandidateFeedback button[type="submit"]) { background: var(--ink); color: var(--surface); }
 #nutsCaptureError:empty { display: none; }
 #nutsCaptureError { color: #ad2935; margin: 4px 24px 12px; }
 .nuts-capture-flight { position: fixed; left: 0; top: 0; z-index: 10000; pointer-events: none; transform-origin: 0 0; }
@@ -1360,7 +1360,7 @@
 #nutsSearchResults small, #nutsSearchStatus { color: var(--ink-soft); }
 
 #nutsCandidatePage { height: 100%; min-height: 0; overflow: auto; background: var(--paper, #fff); scroll-padding-top: 72px; }
-#nutsCandidatePage .nuts-issue-content { overflow-wrap: anywhere; }
+#nutsCandidatePage .nuts-issue-content { max-width: 780px; overflow-wrap: anywhere; }
 #nutsCandidatePage .nuts-candidate-body { font-size: 14px; line-height: 1.55; }
 #nutsCandidatePage .nuts-candidate-body p { margin: 6px 0; }
 #nutsCandidatePage a { color: var(--ink); font-size: 14px; }
@@ -1383,3 +1383,52 @@
 .nuts-agent-picker img { width:18px; height:18px; object-fit:contain; }
 .nuts-agent-picker small { margin-left:auto; color:var(--ink-soft); font-size:11px; }
 .nuts-agent-picker button:disabled { background:transparent; color:var(--ink-soft); cursor:not-allowed; opacity:.55; }
+
+#nutsCandidateFeedback :is(textarea, p) { margin: 0 24px 12px; }
+#nutsCandidateFeedback textarea {
+  box-sizing: border-box;
+  display: block;
+  width: calc(100% - 48px);
+  padding: 8px;
+  resize: vertical;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+#nutsCandidateFeedback textarea:focus { box-shadow: none; border-color: var(--ink-soft); }
+#nutsCandidateFeedback [role="status"]:empty { display: none; }
+.nuts-candidate-review { display: grid; gap: 16px; margin-top: 14px; }
+.nuts-candidate-current-draft { min-width: 0; padding: 0 16px 12px; }
+.nuts-candidate-feedback-note {
+  min-width: 0;
+  padding: 10px 16px;
+  background: var(--surface-muted);
+  border-radius: 6px;
+  box-shadow: inset 3px 0 var(--line);
+}
+#nutsCandidatePage .nuts-candidate-review-label {
+  margin: 0 0 6px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  font-weight: 650;
+}
+.nuts-candidate-review-status { display: block; color: var(--ink-soft); font-size: 12px; }
+#nutsCandidatePage .nuts-candidate-feedback-text { margin: 0; font-size: 14px; white-space: pre-wrap; }
+.nuts-candidate-disclosure { margin-top: 10px; border-block-start: 1px solid var(--line); }
+.nuts-candidate-disclosure summary {
+  padding: 10px 16px;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.nuts-candidate-disclosure summary:hover { background: var(--surface-muted); }
+.nuts-candidate-disclosure > :not(summary) { margin-inline: 16px; }
+.nuts-candidate-disclosure > :last-child:not(summary) { margin-bottom: 14px; }
+.nuts-candidate-disclosure > h3, .nuts-candidate-previous-draft > h3:not(.nuts-candidate-review-label) {
+  margin-block: 12px 6px; font-size: 14px;
+}
+.nuts-candidate-review-record { margin-top: 12px; }
+.nuts-candidate-previous-draft { padding-block-start: 12px; }

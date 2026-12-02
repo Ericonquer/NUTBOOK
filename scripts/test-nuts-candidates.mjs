@@ -21,9 +21,23 @@ try {
         case "nuts_board_config": return { scene: "quick", rules: { name: "随手记" } };
         case "nuts_list": return window.issues;
         case "nuts_issue_context": return { task: { goal: "整理成教学提纲" }, rules: { name: "随手记", version: 1, text: "" }, materials: [] };
+        case "nuts_candidate_request_revision": {
+          if (window.failFeedbackSave) throw new Error("测试反馈保存失败");
+          const entry = window.candidateRows.find(entry => entry.id === args.id);
+          entry.original ||= { ...entry.item };
+          entry.revisions ||= [];
+          entry.revisions.push({ version: entry.revisions.length + 2, feedback: args.feedback, state: "queued" });
+          return;
+        }
+        case "nuts_candidate_withdraw_revision": {
+          const entry = window.candidateRows.find(entry => entry.id === args.id);
+          entry.revisions.find(round => round.version === args.version).state = "withdrawn";
+          return;
+        }
         case "nuts_candidate_create_issue": {
           if (window.failIssueCreate) throw new Error("测试创建失败");
           const entry = window.candidateRows.find(entry => entry.id === args.id);
+          if (args.expectedVersion !== (entry.version ?? 1)) throw new Error("stale candidate");
           if (!entry.card_id) {
             entry.card_id = `card-${entry.id}`;
             window.cards.push({ id: entry.card_id, kind: "note", title: entry.item.title, excerpt: entry.item.markdown, x: 30, y: 52 });
@@ -183,7 +197,81 @@ try {
   await page.locator('.tab-chip').filter({ hasText: "本周教学提案" }).click();
   await topic(1).getByRole("button", { name: "打开议题", exact: true }).waitFor();
   assert.equal(await topic(1).getByRole("button", { name: "创建议题", exact: true }).count(), 0);
-  console.log("Batch receipt UI passed: per-topic SVG actions, no pending label, tooltip hover/focus, transparent default/disabled, place, remove, restore, direct issue creation/cancel/failure and layout");
+  const request = topic(2).getByRole("button", { name: "退回补充" });
+  const feedbackDialog = page.getByRole("dialog", { name: "退回补充" });
+  await request.focus();
+  await page.keyboard.press("Enter");
+  const feedback = feedbackDialog.getByRole("textbox", { name: "需要补充什么？" });
+  assert.equal(await feedback.evaluate(node => node === document.activeElement), true);
+  await feedback.fill("取消这次编辑");
+  await page.keyboard.press("Escape");
+  await feedbackDialog.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.activeElement?.dataset.candidateAction === "request");
+  assert.equal(await topic(2).locator(".nuts-candidate-review").count(), 0);
+
+  await request.click();
+  await feedback.fill("补充来源，收窄结论");
+  await page.evaluate(() => { window.failFeedbackSave = true; });
+  await feedbackDialog.getByRole("button", { name: "发送反馈" }).click();
+  await feedbackDialog.getByRole("status").getByText("测试反馈保存失败").waitFor();
+  assert.equal(await feedback.inputValue(), "补充来源，收窄结论");
+  await page.evaluate(() => { window.failFeedbackSave = false; });
+  await feedbackDialog.getByRole("button", { name: "发送反馈" }).click();
+  await topic(2).getByText("待补充 · Agent 可领取").waitFor();
+  assert.equal(await topic(2).getByRole("button", { name: "创建议题" }).count(), 0);
+  assert.equal(await topic(1).getByRole("button", { name: "打开议题" }).count(), 1);
+  await topic(2).getByRole("button", { name: "撤回补充请求" }).click();
+  await request.waitFor();
+  await request.click();
+  await feedback.fill("再核对来源");
+  await feedbackDialog.getByRole("button", { name: "发送反馈" }).click();
+  await topic(2).getByText("待补充 · Agent 可领取").waitFor();
+
+  await page.evaluate(() => {
+    const entry = window.candidateRows[1];
+    const round = entry.revisions.at(-1);
+    entry.version = round.version;
+    entry.item = { ...entry.item, title: "新版课堂选题", markdown: "补充后的观察范围" };
+    round.state = "submitted";
+    round.item = entry.item;
+  });
+  await topic(2).getByText("新版课堂选题").waitFor();
+  const currentDraft = topic(2).locator(".nuts-candidate-current-draft");
+  const currentFeedback = topic(2).locator(".nuts-candidate-review > .nuts-candidate-feedback-note");
+  const original = topic(2).locator('[data-review-section="original"]');
+  const earlier = topic(2).locator('[data-review-section="history"]');
+  await currentDraft.getByRole("heading", { name: "当前版本 · 第 3 版" }).waitFor();
+  await currentFeedback.getByText("再核对来源", { exact: true }).waitFor();
+  assert.equal(await original.getByText("中文候选摘要2", { exact: true }).isVisible(), false);
+  await page.setViewportSize({ width: 1100, height: 800 });
+  const originalToggle = original.locator("summary");
+  await originalToggle.focus();
+  await page.keyboard.press("Enter");
+  await original.getByText("中文候选摘要2", { exact: true }).waitFor();
+  assert.equal(await earlier.getByText("补充来源，收窄结论").isVisible(), false);
+  await earlier.locator("summary").click();
+  await earlier.getByText("已撤回", { exact: true }).waitFor();
+  assert.equal(await topic(2).getByText("再核对来源", { exact: true }).count(), 1);
+  for (const width of [1100, 620]) {
+    await page.setViewportSize({ width, height: 800 });
+    const draftBox = await currentDraft.locator(".nuts-candidate-body").boundingBox();
+    const originalBox = await original.locator(".nuts-candidate-body").boundingBox();
+    const feedbackBox = await currentFeedback.boundingBox();
+    assert.equal(draftBox.x, originalBox.x);
+    assert.equal(draftBox.width, originalBox.width);
+    assert.ok(feedbackBox.y + feedbackBox.height < draftBox.y);
+  }
+  assert.notEqual(await currentFeedback.evaluate(node => getComputedStyle(node).backgroundColor),
+    await currentDraft.evaluate(node => getComputedStyle(node).backgroundColor));
+  await topic(2).getByRole("button", { name: "创建议题" }).click();
+  assert.equal(await page.locator("#nutsBoardInput").inputValue(), "新版课堂选题");
+  await page.keyboard.press("Escape");
+  await composer.waitFor({ state: "hidden" });
+  await reader.getByRole("button", { name: "返回收件箱" }).click();
+  await delivery.click();
+  await topic(2).getByText("补充后的观察范围").waitFor();
+  await topic(1).getByRole("button", { name: "打开议题" }).waitFor();
+  console.log("Batch receipt UI passed: per-topic SVG actions, no pending label, tooltip hover/focus, transparent default/disabled, place, remove, restore, direct issue creation/cancel/failure, feedback send/cancel/retry/withdraw, revised candidate and layout");
 } finally {
   await browser.close();
 }
