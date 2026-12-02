@@ -1,5 +1,7 @@
 pub mod link_preview;
 pub mod board;
+pub mod candidates;
+pub mod agent;
 pub mod board_files;
 pub mod export;
 pub mod draft_assets;
@@ -36,6 +38,8 @@ pub struct Issue {
     board_id: String,
     latest_version: Option<i64>,
     archived_at: Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    agent_provider: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -63,6 +67,9 @@ fn open(data_dir: &Path) -> Result<Connection> {
     let db = Connection::open(data_dir.join("nuts.sqlite3")).map_err(|error| error.to_string())?;
     db.busy_timeout(Duration::from_secs(3))
         .map_err(|error| error.to_string())?;
+    // Serialize schema initialization before migrations read and then write.
+    // A deferred savepoint can otherwise fail its lock upgrade under concurrent CLI calls.
+    db.execute_batch("BEGIN IMMEDIATE").map_err(|error| error.to_string())?;
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS issues (
             id TEXT PRIMARY KEY, title TEXT NOT NULL, source_name TEXT NOT NULL,
@@ -137,7 +144,10 @@ fn open(data_dir: &Path) -> Result<Connection> {
          INSERT OR IGNORE INTO nuts_board_registry VALUES (1);
          RELEASE migrate_nuts_boards;",
     ).map_err(|error| error.to_string())?;
+    db.execute_batch(candidates::SCHEMA).map_err(|error| error.to_string())?;
+    db.execute_batch(agent::SCHEMA).map_err(|error| error.to_string())?;
     db.execute_batch(retro::SCHEMA).map_err(|error| error.to_string())?;
+    db.execute_batch("COMMIT").map_err(|error| error.to_string())?;
     Ok(db)
 }
 
@@ -151,6 +161,7 @@ fn read_issue(row: &rusqlite::Row<'_>) -> rusqlite::Result<Issue> {
         board_id: row.get(5)?,
         latest_version: row.get(6)?,
         archived_at: row.get(7)?,
+        agent_provider: row.get(8)?,
     })
 }
 
@@ -214,7 +225,8 @@ pub fn list(data_dir: &Path) -> Result<Vec<Issue>> {
         .prepare("SELECT id, title, source_name, status,
             (SELECT version FROM results WHERE issue_id = issues.id),
             COALESCE((SELECT board_id FROM nuts_issue_boards WHERE issue_id = issues.id), 'default'), (SELECT MAX(version) FROM drafts WHERE issue_id = issues.id),
-            (SELECT archived_at FROM nuts_archived_issues WHERE issue_id = issues.id) FROM issues ORDER BY rowid DESC")
+            (SELECT archived_at FROM nuts_archived_issues WHERE issue_id = issues.id),
+            (SELECT provider FROM nuts_agent_preferred_provider WHERE issue_id=issues.id) FROM issues ORDER BY rowid DESC")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], read_issue)
@@ -244,6 +256,7 @@ pub fn delete_issue(data_dir: &Path, id: &str, delete_cards: bool) -> Result<()>
     for table in [
         "nuts_archived_issues", "nuts_review_rounds", "nuts_open_order", "nuts_draft_images",
         "nuts_issue_tasks", "nuts_claim_rules", "nuts_issue_boards", "nuts_library_refs",
+        "nuts_agent_sessions", "nuts_agent_runs", "nuts_agent_workspaces", "nuts_agent_bindings", "nuts_agent_preferences", "nuts_codex_https_sessions",
         "issue_refs", "nuts_result_reference_options", "nuts_result_paths", "nuts_retros",
         "drafts", "results",
     ] {
@@ -340,9 +353,10 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
             "SELECT id, title, source_name, status,
             (SELECT version FROM results WHERE issue_id = issues.id),
             COALESCE((SELECT board_id FROM nuts_issue_boards WHERE issue_id = issues.id), 'default'), (SELECT MAX(version) FROM drafts WHERE issue_id = issues.id),
-            (SELECT archived_at FROM nuts_archived_issues WHERE issue_id = issues.id), source, supplemental FROM issues WHERE id = ?1",
+            (SELECT archived_at FROM nuts_archived_issues WHERE issue_id = issues.id),
+            (SELECT provider FROM nuts_agent_preferred_provider WHERE issue_id=issues.id), source, supplemental FROM issues WHERE id = ?1",
             [id],
-            |row| Ok((read_issue(row)?, row.get(8)?, row.get(9)?)),
+            |row| Ok((read_issue(row)?, row.get(9)?, row.get(10)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?
@@ -415,14 +429,21 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
 pub fn submit_file(data_dir: &Path, id: &str, token: &str, path: &Path) -> Result<i64> {
     let markdown = read_markdown(path)?;
     let assets = draft_assets::collect(path, &markdown)?;
-    submit_with_assets(data_dir, id, token, &markdown, &assets)
+    submit_with_assets(data_dir, id, token, &markdown, &assets, None)
 }
 
 pub fn submit(data_dir: &Path, id: &str, token: &str, markdown: &str) -> Result<i64> {
-    submit_with_assets(data_dir, id, token, markdown, &[])
+    submit_with_assets(data_dir, id, token, markdown, &[], None)
 }
 
-fn submit_with_assets(data_dir: &Path, id: &str, token: &str, markdown: &str, assets: &[draft_assets::Asset]) -> Result<i64> {
+pub(super) fn submit_file_from_agent(data_dir: &Path, id: &str, token: &str, path: &Path, provider: &str) -> Result<i64> {
+    if !matches!(provider,"codex"|"workbuddy") { return Err("Unsupported execution Agent".into()); }
+    let markdown=read_markdown(path)?;
+    let assets=draft_assets::collect(path,&markdown)?;
+    submit_with_assets(data_dir,id,token,&markdown,&assets,Some(provider))
+}
+
+fn submit_with_assets(data_dir: &Path, id: &str, token: &str, markdown: &str, assets: &[draft_assets::Asset], agent_provider: Option<&str>) -> Result<i64> {
     validate_markdown(markdown)?;
     let mut db = open(data_dir)?;
     let tx = db
@@ -464,6 +485,9 @@ fn submit_with_assets(data_dir: &Path, id: &str, token: &str, markdown: &str, as
     )
     .map_err(|error| error.to_string())?;
     draft_assets::store(&tx, id, version, assets)?;
+    if let Some(provider)=agent_provider {
+        tx.execute("INSERT INTO nuts_agent_preferences VALUES(?1,?2) ON CONFLICT(issue_id) DO UPDATE SET provider=excluded.provider",params![id,provider]).map_err(|error|error.to_string())?;
+    }
     tx.commit().map_err(|error| error.to_string())?;
     Ok(version)
 }
@@ -985,4 +1009,49 @@ mod tests {
         assert_eq!(versions[0].markdown, "# 第二版");
         assert_eq!(versions[1].markdown, "# 第一版");
     }
+    #[test]
+    fn successful_agent_assignment_is_durable_scoped_and_token_guarded() {
+        let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
+        let first=create(dir,"First","one.md","Source one").unwrap();
+        let second=create(dir,"Second","two.md","Source two").unwrap();
+        let output=dir.join("draft.md"); fs::write(&output,"# First result").unwrap();
+        let first_claim=claim(dir,&first,None).unwrap();
+        assert!(submit_file_from_agent(dir,&first,"wrong",&output,"codex").is_err());
+        assert!(list(dir).unwrap().iter().all(|i|i.agent_provider.is_none()));
+        assert_eq!(submit_file_from_agent(dir,&first,&first_claim.token,&output,"codex").unwrap(),1);
+        drop(open(dir).unwrap());
+        let saved=list(dir).unwrap();
+        assert_eq!(saved.iter().find(|i|i.id==first).unwrap().agent_provider.as_deref(),Some("codex"));
+        assert!(saved.iter().find(|i|i.id==second).unwrap().agent_provider.is_none());
+        let revision=super::claim(dir,&first,Some("Revise".into())).unwrap();
+        assert_eq!(revision.issue.agent_provider.as_deref(),Some("codex"));
+        assert!(submit_file_from_agent(dir,&first,"wrong",&output,"workbuddy").is_err());
+        assert_eq!(list(dir).unwrap().iter().find(|i|i.id==first).unwrap().agent_provider.as_deref(),Some("codex"));
+        fs::write(&output,"# Second result").unwrap();
+        assert_eq!(submit_file_from_agent(dir,&first,&revision.token,&output,"workbuddy").unwrap(),2);
+        // An idempotent replay of an old result cannot replace the newer choice.
+        fs::write(&output,"# First result").unwrap();
+        assert_eq!(submit_file_from_agent(dir,&first,&first_claim.token,&output,"codex").unwrap(),1);
+        assert_eq!(list(dir).unwrap().iter().find(|i|i.id==first).unwrap().agent_provider.as_deref(),Some("workbuddy"));
+        open(dir).unwrap().execute("INSERT INTO nuts_codex_https_sessions VALUES(?1,?2,?3)",params![first,Uuid::new_v4().to_string(),Uuid::new_v4().to_string()]).unwrap();
+        delete_issue(dir,&first,false).unwrap();
+        assert_eq!(open(dir).unwrap().query_row("SELECT COUNT(*) FROM nuts_codex_https_sessions WHERE issue_id=?1",[&first],|r|r.get::<_,i64>(0)).unwrap(),0);
+        assert_eq!(open(dir).unwrap().query_row("SELECT COUNT(*) FROM nuts_agent_preferences WHERE issue_id=?1",[first],|r|r.get::<_,i64>(0)).unwrap(),0);
+    }
+
+    #[test]
+    fn legacy_assignment_requires_a_unique_completed_local_provider() {
+        let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
+        let id=create(dir,"Legacy","source.md","Source").unwrap(); let db=open(dir).unwrap();
+        db.execute("INSERT INTO nuts_agent_runs VALUES(?1,'old-token','failed','')",[&id]).unwrap();
+        db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,'wb-session')",[&id]).unwrap();
+        assert!(list(dir).unwrap()[0].agent_provider.is_none());
+        db.execute("UPDATE nuts_agent_runs SET state='complete' WHERE issue_id=?1",[&id]).unwrap();
+        assert_eq!(list(dir).unwrap()[0].agent_provider.as_deref(),Some("workbuddy"));
+        db.execute("INSERT INTO nuts_agent_bindings VALUES(?1,'codex','codex-session','/sample')",[&id]).unwrap();
+        assert!(list(dir).unwrap()[0].agent_provider.is_none());
+        db.execute("DELETE FROM nuts_agent_sessions WHERE issue_id=?1",[&id]).unwrap();
+        assert_eq!(list(dir).unwrap()[0].agent_provider.as_deref(),Some("codex"));
+    }
+
 }

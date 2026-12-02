@@ -417,6 +417,12 @@ fn main() {
             commands::nuts::nuts_rename_board,
             commands::nuts::nuts_remove_empty_board,
             commands::nuts::nuts_board_cards,
+            commands::nuts::nuts_candidates,
+            commands::nuts::nuts_candidate_batches,
+            commands::nuts::nuts_candidate_batch_decide,
+            commands::nuts::nuts_candidate_restore,
+            commands::nuts::nuts_candidate_create_issue,
+            commands::nuts::nuts_candidate_decide,
             commands::nuts::nuts_search_cards,
             commands::nuts::nuts_board_note,
             commands::nuts::nuts_board_file,
@@ -440,6 +446,11 @@ fn main() {
             commands::nuts::nuts_delete_issue,
             commands::nuts::nuts_board_detach_card,
             commands::nuts::nuts_claim_setup,
+            commands::nuts::nuts_agent_status,
+            commands::nuts::nuts_agent_connect,
+            commands::nuts::nuts_agent_disconnect,
+            commands::nuts::nuts_agent_dispatch,
+            commands::nuts::nuts_agent_cancel,
             commands::nuts::nuts_claim_number,
             commands::nuts::nuts_references,
             commands::nuts::nuts_adopt_reference,
@@ -746,6 +757,7 @@ fn main() {
                 }
             }
             tauri::RunEvent::Exit => {
+                nutbook_backend::core::nuts::agent::shutdown();
                 quick_capture::release_shortcut();
                 commands::wechat_delivery::shutdown();
                 if let Ok(directory) = prepare_app_data_dir(app) {

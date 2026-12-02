@@ -13,8 +13,8 @@ use super::Result;
 
 pub(super) const ASSETS_DIR: &str = "assets";
 const LEGACY_ASSET_DIR: &str = "asset";
-const MAX_IMAGE: u64 = 10 * 1024 * 1024;
-const MAX_TOTAL: usize = 24 * 1024 * 1024;
+pub(super) const MAX_IMAGE: u64 = 10 * 1024 * 1024;
+pub(super) const MAX_TOTAL: usize = 24 * 1024 * 1024;
 
 pub(super) struct Asset {
     name: String,
@@ -58,7 +58,7 @@ fn stored_path(key: &str) -> Option<(&str, &str)> {
     Some((LEGACY_ASSET_DIR, key))
 }
 
-fn mime(bytes: &[u8]) -> Option<&'static str> {
+pub(super) fn mime(bytes: &[u8]) -> Option<&'static str> {
     match image::guess_format(bytes).ok()? {
         image::ImageFormat::Png => Some("image/png"),
         image::ImageFormat::Jpeg => Some("image/jpeg"),

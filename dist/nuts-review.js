@@ -8,7 +8,8 @@ window.openNutbookNutsReview = async function ({ invoke, copy, markdownToHtml, w
   const [select, whole, exportButton] = tools.children;
   const [list, form, hint] = commentsPane.children;
   const [selectionLabel, input, add, cancel] = form.children;
-  const [status, submit, exportFeedback] = footer.children;
+  const [feedback, submit] = footer.children;
+  const [status, exportFeedback] = feedback.children;
   exportFeedback.textContent = "";
   wireExport(exportButton, exportFeedback, issueId, version, false);
   const data = { issueId, version };
