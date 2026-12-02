@@ -217,7 +217,8 @@
 #nutsFormPanel[data-kind="issue"] #nutsBoardInput:focus { border-color: var(--ink-soft); }
 .nuts-capture-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--surface-variant); }
 .nuts-capture-actions kbd { margin-right: auto; color: var(--ink-soft); }
-#nutsWorkspace :is(#nutsBoardSubmit, #quickNutSave, #nutsCandidateFeedback button[type="submit"]) { background: var(--ink); color: var(--surface); }
+#nutsWorkspace :is(#nutsBoardSubmit, #quickNutSave),
+#nutsWorkspace #nutsCandidateFeedback button[type="submit"] { background: var(--ink); color: var(--surface); }
 #nutsCaptureError:empty { display: none; }
 #nutsCaptureError { color: #ad2935; margin: 4px 24px 12px; }
 .nuts-capture-flight { position: fixed; left: 0; top: 0; z-index: 10000; pointer-events: none; transform-origin: 0 0; }
