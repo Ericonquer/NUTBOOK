@@ -7771,14 +7771,8 @@
         color: var(--ink-soft, #5e5e63);
       }
 
-      /* 默认应用窗口级引导：首次引导和 Finder 备用说明都不能复用
-         .external-open-prompt（z-index 90）被设置窗口（z-index 540）整体
-         盖住。注意 injectExternalOpenStyles() 会在运行时向 head 追加
-         .external-open-prompt { z-index: 90; align-items: flex-start;
-         pointer-events: none }，同特异性下按源序覆盖静态 CSS——所以这里
-         必须用双类连写（0,2,0）压过运行时注入的（0,1,0），仅改数值无效。 */
-      .external-open-prompt.default-app-fallback-overlay,
-      .external-open-prompt.default-app-guide-overlay {
+      /* Keep the Finder fallback above Settings and the injected content prompt. */
+      .external-open-prompt.default-app-fallback-overlay {
         z-index: 560;
         align-items: center;
         justify-content: center;
@@ -7786,8 +7780,7 @@
         background: rgba(26, 28, 29, 0.32);
       }
 
-      .external-open-prompt.default-app-fallback-overlay .external-open-prompt-card,
-      .external-open-prompt.default-app-guide-overlay .external-open-prompt-card {
+      .external-open-prompt.default-app-fallback-overlay .external-open-prompt-card {
         position: relative;
         width: min(560px, calc(100vw - 48px));
         padding: 18px 20px;
@@ -11477,7 +11470,7 @@
         });
       }
 
-      function appConfirm({ title = t("actions.confirm"), message = "", note = "", detail = "", optionalCheckbox = "", confirmText = t("actions.confirm"), cancelText = t("actions.cancel"), danger = false } = {}) {
+      function appConfirm({ title = t("actions.confirm"), message = "", note = "", detail = "", optionalCheckbox = "", optionalCheckboxChecked = false, confirmText = t("actions.confirm"), cancelText = t("actions.cancel"), danger = false } = {}) {
         if (!els.confirmScrim) {
           const confirmed = window.confirm(message || title);
           return Promise.resolve(confirmed && optionalCheckbox ? { checked: false } : confirmed);
@@ -11520,7 +11513,7 @@
               <h3 id="appConfirmTitle" class="confirm-title">${escapeHtml(title)}</h3>
               <p id="appConfirmMessage" class="confirm-message">${escapeHtml(message)}</p>
               ${note ? `<p class="confirm-note">${escapeHtml(note)}</p>` : ""}
-              ${optionalCheckbox ? `<label class="confirm-optional"><input type="checkbox" data-confirm-optional /><span>${escapeHtml(optionalCheckbox)}</span></label>` : ""}
+              ${optionalCheckbox ? `<label class="confirm-optional"><input type="checkbox" data-confirm-optional${optionalCheckboxChecked ? " checked" : ""} /><span>${escapeHtml(optionalCheckbox)}</span></label>` : ""}
               ${detail ? `<div class="confirm-detail"><span class="confirm-detail-label">${escapeHtml(t("settings.originalFilePath"))}</span><span class="confirm-detail-value" data-i18n-skip>${escapeHtml(detail)}</span></div>` : ""}
               <div class="confirm-actions">
                 <button class="button button-secondary" type="button" data-confirm-cancel>${escapeHtml(cancelText)}</button>
@@ -32238,58 +32231,34 @@ if (!chipTipController) {
         }, { timeout: 4000 });
       }
 
-      function showDefaultAppGuideOverlay() {
-        injectExternalOpenStyles();
-        // Codex R4：首次引导按平台分流——Windows 直接打开系统设置页，使用
-        // Windows 专属说明，不提 macOS 系统确认对话框。
-        const isWindows = isWindowsPlatform();
-        const overlay = document.createElement("div");
-        // 首次引导与 Finder 备用说明同属窗口级默认应用 UI，必须高于
-        // document toolbar；不能退回通用 external prompt 的内容层 z-index。
-        overlay.className = "external-open-prompt default-app-guide-overlay";
-        overlay.innerHTML = `
-          <div class="external-open-prompt-card" role="dialog" aria-modal="true" aria-label="${escapeHtml(t("external.guideTitle"))}">
-            <p class="external-open-prompt-title">${escapeHtml(t("external.guideTitle"))}</p>
-            <p class="external-open-prompt-desc">${escapeHtml(t(isWindows ? "external.guideBodyWindows" : "external.guideBody"))}</p>
-            <div class="external-open-prompt-desc"><label><input type="checkbox" checked data-guide-markdown /> ${escapeHtml(t("external.guideMarkdownOption"))}</label></div>
-            <div class="external-open-prompt-actions">
-              <button type="button" class="button button-secondary" data-guide-action="later">${escapeHtml(t("external.guideLaterAction"))}</button>
-              <button type="button" class="button button-primary" data-guide-action="open">${escapeHtml(t("external.guideOpenSystemAction"))}</button>
-            </div>
-          </div>
-        `;
-        document.body.appendChild(overlay);
-        const finish = () => {
-          overlay.remove();
-          invoke("external_default_app_guide_mark_done").catch(() => {});
-        };
-        overlay.querySelector('[data-guide-action="later"]')?.addEventListener("click", finish);
-        overlay.querySelector('[data-guide-action="open"]')?.addEventListener("click", async () => {
-          const includeMarkdown = Boolean(overlay.querySelector("[data-guide-markdown]")?.checked);
-          overlay.remove();
-          invoke("external_default_app_guide_mark_done").catch(() => {});
-          if (!includeMarkdown) return;
-          // 7.1 主路径与 7.2 同源：显式点击 → macOS 系统确认 / Windows 系统
-          // 设置页分流；完成后真实状态在偏好设置中可见。失败提示含备用入口
-          // （macOS 为 Finder 备用说明，Windows 为主路径重试）。
-          try {
-            const outcome = await invoke("set_default_app", { kind: "markdown" });
-            // SetDefaultAppMode 无载荷 enum → invoke 返回字符串（Codex R5）。
-            setStatus(
-              outcome === "systemSettings"
-                ? t("settings.defaultAppWindowsOpened")
-                : t("external.guideSetDoneStatus"),
-              "ok",
-            );
-          } catch (error) {
-            const code = error?.code || "";
-            if (code === "DEFAULT_APP_ACTION_CANCELLED") {
-              setStatus(t("settings.defaultAppSetCancelled"), "warn");
-            } else {
-              setStatus(`${t("settings.defaultAppSetFailedPrefix")}${normalizeError(error)}`, "error");
-            }
-          }
+      async function showDefaultAppGuideOverlay() {
+        if (els.confirmScrim.classList.contains("open") || externalOpenCoordinator.openedExternalThisSession) return;
+        const choice = await appConfirm({
+          title: t("external.guideTitle"),
+          message: t(isWindowsPlatform() ? "external.guideBodyWindows" : "external.guideBody"),
+          optionalCheckbox: t("external.guideMarkdownOption"),
+          optionalCheckboxChecked: true,
+          confirmText: t("external.guideOpenSystemAction"),
+          cancelText: t("external.guideLaterAction"),
         });
+        invoke("external_default_app_guide_mark_done").catch(() => {});
+        if (!choice?.checked) return;
+        try {
+          const outcome = await invoke("set_default_app", { kind: "markdown" });
+          setStatus(
+            outcome === "systemSettings"
+              ? t("settings.defaultAppWindowsOpened")
+              : t("external.guideSetDoneStatus"),
+            "ok",
+          );
+        } catch (error) {
+          const code = error?.code || "";
+          if (code === "DEFAULT_APP_ACTION_CANCELLED") {
+            setStatus(t("settings.defaultAppSetCancelled"), "warn");
+          } else {
+            setStatus(`${t("settings.defaultAppSetFailedPrefix")}${normalizeError(error)}`, "error");
+          }
+        }
       }
 
       async function boot() {
