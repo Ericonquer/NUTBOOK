@@ -448,6 +448,7 @@ fn main() {
             commands::nuts::nuts_claim_setup,
             commands::nuts::nuts_agent_status,
             commands::nuts::nuts_agent_connect,
+            commands::nuts::nuts_agent_disconnect,
             commands::nuts::nuts_agent_dispatch,
             commands::nuts::nuts_agent_cancel,
             commands::nuts::nuts_claim_number,

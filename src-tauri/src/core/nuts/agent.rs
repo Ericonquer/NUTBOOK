@@ -4,19 +4,34 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use super::{open, Result};
 
+mod codex;
+
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS nuts_agent_sessions(issue_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS nuts_agent_workspaces(issue_id TEXT PRIMARY KEY,path TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS nuts_agent_runs(issue_id TEXT PRIMARY KEY,token TEXT NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');";
-struct Active { key: String, pid: Option<u32> }
+CREATE TABLE IF NOT EXISTS nuts_agent_runs(issue_id TEXT PRIMARY KEY,token TEXT NOT NULL,state TEXT NOT NULL,error TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS nuts_agent_bindings(issue_id TEXT NOT NULL,provider TEXT NOT NULL,session_id TEXT NOT NULL,workspace TEXT NOT NULL,PRIMARY KEY(issue_id,provider));
+CREATE TABLE IF NOT EXISTS nuts_agent_preferences(issue_id TEXT PRIMARY KEY,provider TEXT NOT NULL CHECK(provider IN ('codex','workbuddy')));
+CREATE TABLE IF NOT EXISTS nuts_codex_https_sessions(issue_id TEXT PRIMARY KEY,session_id TEXT NOT NULL,previous_session_id TEXT);
+CREATE VIEW IF NOT EXISTS nuts_agent_preferred_provider AS
+ SELECT issue_id,provider FROM nuts_agent_preferences
+ UNION ALL
+ SELECT s.issue_id,'workbuddy' FROM nuts_agent_sessions s JOIN nuts_agent_runs r ON r.issue_id=s.issue_id
+ WHERE r.state='complete' AND NOT EXISTS(SELECT 1 FROM nuts_agent_preferences p WHERE p.issue_id=s.issue_id)
+ AND NOT EXISTS(SELECT 1 FROM nuts_agent_bindings b WHERE b.issue_id=s.issue_id AND b.provider='codex')
+ UNION ALL
+ SELECT b.issue_id,'codex' FROM nuts_agent_bindings b JOIN nuts_agent_runs r ON r.issue_id=b.issue_id
+ WHERE b.provider='codex' AND r.state='complete' AND NOT EXISTS(SELECT 1 FROM nuts_agent_preferences p WHERE p.issue_id=b.issue_id)
+ AND NOT EXISTS(SELECT 1 FROM nuts_agent_sessions s WHERE s.issue_id=b.issue_id);";
+struct Active { key: String, pid: Option<u32>, cancelled: bool, submitted: bool }
 static ACTIVE: OnceLock<Mutex<Option<Active>>> = OnceLock::new();
 fn active() -> &'static Mutex<Option<Active>> { ACTIVE.get_or_init(|| Mutex::new(None)) }
 struct Reservation;
 impl Drop for Reservation { fn drop(&mut self) { if let Ok(mut slot) = active().lock() { *slot = None; } } }
 fn reserve(key: &str) -> Result<Reservation> {
     let mut slot = active().lock().map_err(|e| e.to_string())?;
-    if slot.is_some() { return Err("WorkBuddy is busy. Finish or cancel the current task first".into()); }
-    *slot = Some(Active { key: key.into(), pid: None }); Ok(Reservation)
+    if slot.is_some() { return Err("An Agent is busy. Finish or cancel the current task first".into()); }
+    *slot = Some(Active { key: key.into(), pid: None, cancelled: false, submitted: false }); Ok(Reservation)
 }
 
 #[derive(Serialize)]
@@ -105,17 +120,61 @@ pub fn recover_interrupted(dir: &Path) -> Result<()> {
 pub fn status(dir: &Path) -> Result<Status> {
     recover_interrupted(dir)?;
     let current = active().lock().map_err(|e| e.to_string())?.as_ref().map(|a| a.key.clone());
-    Ok(Status { available: runtime().is_ok(), connected: root(dir).join("connected").is_file(), active_issue: current })
+    Ok(Status { available: runtime().is_ok(), connected: root(dir).join("connected").is_file() && !root(dir).join("disconnected").is_file(), active_issue: current })
+}
+
+fn validate_provider(provider: &str) -> Result<()> {
+    if matches!(provider,"workbuddy"|"codex") { Ok(()) } else { Err("Unsupported execution Agent".into()) }
+}
+pub fn status_for(dir: &Path, provider: &str) -> Result<Status> {
+    validate_provider(provider)?;
+    if provider=="workbuddy" { return status(dir); }
+    recover_interrupted(dir)?;
+    let current=active().lock().map_err(|e|e.to_string())?.as_ref().map(|v|v.key.clone());
+    Ok(codex::status(dir,current))
+}
+pub fn connect_to(dir: &Path, provider: &str, progress: impl FnMut(Value)) -> Result<()> {
+    validate_provider(provider)?;
+    if provider=="workbuddy" { return connect(dir,progress); }
+    let _reservation=reserve("connect")?;
+    codex::connect(dir)
+}
+pub fn disconnect_from(dir: &Path, provider: &str) -> Result<()> {
+    validate_provider(provider)?;
+    if provider=="workbuddy" { return disconnect(dir); }
+    let _reservation=reserve("disconnect")?;
+    private_dir(&codex::root(dir))?;
+    fs::write(codex::root(dir).join("disconnected"), b"Nutbook dispatch disabled\n").map_err(|e|e.to_string())
 }
 
 fn terminate(pid: u32) {
     #[cfg(unix)] unsafe { libc::kill(-(pid as i32), libc::SIGTERM); }
     #[cfg(not(unix))] { let _ = Command::new("taskkill").args(["/PID",&pid.to_string(),"/T","/F"]).status(); }
 }
+fn register_child(pid: u32) -> Result<()> {
+    let mut slot=active().lock().map_err(|e|e.to_string())?;
+    let task=slot.as_mut().ok_or("Agent task reservation disappeared")?;
+    task.pid=Some(pid);
+    if task.cancelled { return Err("Task cancelled".into()); }
+    Ok(())
+}
 pub fn cancel(key: &str) -> Result<()> {
-    let slot = active().lock().map_err(|e| e.to_string())?;
-    let task = slot.as_ref().filter(|a| a.key == key).ok_or("This task is no longer running")?;
-    if let Some(pid) = task.pid { terminate(pid); Ok(()) } else { Err("WorkBuddy is still starting. Try again shortly".into()) }
+    let mut slot = active().lock().map_err(|e| e.to_string())?;
+    let task = slot.as_mut().filter(|a| a.key == key).ok_or("This task is no longer running")?;
+    if task.submitted { return Err("Agent result has already been returned".into()); }
+    task.cancelled=true;
+    if let Some(pid) = task.pid { terminate(pid); }
+    Ok(())
+}
+fn submit_agent_file(dir: &Path, id: &str, token: &str, path: &Path, provider: &str) -> Result<i64> {
+    // Serialize the last cancellation check with submission. A late cancellation
+    // must neither submit a cancelled run nor report a committed result as cancelled.
+    let mut slot=active().lock().map_err(|e|e.to_string())?;
+    let task=slot.as_mut().filter(|t|t.key==id).ok_or("Agent task reservation disappeared")?;
+    if task.cancelled { return Err("Task cancelled".into()); }
+    let version=super::submit_file_from_agent(dir,id,token,path,provider)?;
+    task.submitted=true;
+    Ok(version)
 }
 pub fn shutdown() { if let Ok(slot) = active().lock() { if let Some(pid) = slot.as_ref().and_then(|a| a.pid) { terminate(pid); } } }
 
@@ -132,7 +191,7 @@ fn bridge(dir: &Path, mut config: Value, mut event: impl FnMut(&Value) -> Result
     #[cfg(unix)] { use std::os::unix::process::CommandExt; unsafe { command.pre_exec(|| { if libc::setsid() < 0 { return Err(std::io::Error::last_os_error()); } Ok(()) }); } }
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let pid = child.id();
-    if let Some(task) = active().lock().map_err(|e| e.to_string())?.as_mut() { task.pid = Some(pid); }
+    if let Err(error)=register_child(pid) { terminate(pid); let _=child.wait(); return Err(error); }
     let result: Result<()> = (|| {
         let mut input = child.stdin.take().ok_or("WorkBuddy input unavailable")?;
         writeln!(input,"{}",config).map_err(|e| e.to_string())?; drop(input);
@@ -157,7 +216,24 @@ pub fn connect(dir: &Path, mut progress: impl FnMut(Value)) -> Result<()> {
     let _reservation = reserve("connect")?;
     let workspace = root(dir).join("connect"); private_dir(&workspace)?;
     bridge(dir,json!({"mode":"connect","workspace":workspace}), |value| { progress(value.clone()); Ok(()) })?;
-    fs::write(root(dir).join("connected"), b"WorkBuddy login verified\n").map_err(|e| e.to_string())
+    mark_connected(&root(dir))
+}
+
+fn mark_connected(root: &Path) -> Result<()> {
+    let slot=active().lock().map_err(|e|e.to_string())?;
+    if slot.as_ref().is_some_and(|task|task.cancelled) { return Err("Task cancelled".into()); }
+    private_dir(root)?;
+    fs::write(root.join("connected"), b"Agent login verified\n").map_err(|e|e.to_string())?;
+    let disabled=root.join("disconnected");
+    if disabled.exists() { fs::remove_file(disabled).map_err(|e|e.to_string())?; }
+    Ok(())
+}
+
+/// Disable Nutbook dispatch, retaining the user's login, sessions and drafts.
+pub fn disconnect(dir: &Path) -> Result<()> {
+    let _reservation = reserve("disconnect")?;
+    private_dir(&root(dir))?;
+    fs::write(root(dir).join("disconnected"), b"Nutbook dispatch disabled\n").map_err(|e| e.to_string())
 }
 
 fn release(dir: &Path, id: &str, token: &str, error: &str) -> Result<()> {
@@ -169,18 +245,33 @@ fn release(dir: &Path, id: &str, token: &str, error: &str) -> Result<()> {
     tx.commit().map_err(|e| e.to_string())
 }
 
-pub fn dispatch(dir: &Path, id: &str, mut progress: impl FnMut(Value)) -> Result<i64> {
+pub fn dispatch(dir: &Path, id: &str, progress: impl FnMut(Value)) -> Result<i64> { dispatch_to(dir,id,"workbuddy",progress) }
+
+pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMut(Value)) -> Result<i64> {
+    validate_provider(provider)?;
     let _reservation = reserve(id)?;
+    if provider=="codex" && !codex::status(dir,None).connected { return Err("CODEX_LOGIN_REQUIRED".into()); }
+    if provider=="workbuddy" && root(dir).join("disconnected").is_file() { return Err("WORKBUDDY_LOGIN_REQUIRED".into()); }
     let claim = {
         let mut db = open(dir)?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
         let claim = super::claim_in(dir,&tx,id,None)?;
+        // Persist a uniquely known legacy assignment before a new attempt replaces
+        // its run state; a failed reassignment must keep that previous success.
+        if let Some(previous)=claim.issue.agent_provider.as_deref() {
+            tx.execute("INSERT OR IGNORE INTO nuts_agent_preferences VALUES(?1,?2)",params![id,previous]).map_err(|e|e.to_string())?;
+        }
         tx.execute("INSERT INTO nuts_agent_runs(issue_id,token,state,error) VALUES(?1,?2,'running','') ON CONFLICT(issue_id) DO UPDATE SET token=excluded.token,state='running',error=''",params![id,claim.token]).map_err(|e| e.to_string())?;
         tx.commit().map_err(|e| e.to_string())?;
         claim
     };
     let token = claim.token.clone();
     let result: Result<i64> = (|| {
+        if provider=="codex" {
+            let version=codex::dispatch(dir,id,&token,&claim,&mut progress)?;
+            open(dir)?.execute("UPDATE nuts_agent_runs SET state='complete' WHERE issue_id=?1 AND token=?2",params![id,token]).map_err(|e|e.to_string())?;
+            return Ok(version);
+        }
         let db = open(dir)?;
         let session: Option<String> = db.query_row("SELECT session_id FROM nuts_agent_sessions WHERE issue_id=?1",[id],|r|r.get(0)).optional().map_err(|e| e.to_string())?;
         let workspace = session_workspace(dir,&db,id,session.as_deref())?;
@@ -215,7 +306,7 @@ pub fn dispatch(dir: &Path, id: &str, mut progress: impl FnMut(Value)) -> Result
         })?;
         let metadata = fs::symlink_metadata(&output).map_err(|_|"WorkBuddy did not create a draft. Retry this issue")?;
         if !metadata.is_file() || metadata.file_type().is_symlink() { return Err("WorkBuddy output is not a regular Markdown file".into()); }
-        let version = super::submit_file(dir,id,&token,&output)?;
+        let version = submit_agent_file(dir,id,&token,&output,"workbuddy")?;
         db.execute("UPDATE nuts_agent_runs SET state='complete' WHERE issue_id=?1 AND token=?2",params![id,token]).map_err(|e|e.to_string())?;
         Ok(version)
     })();
@@ -236,6 +327,57 @@ pub fn dispatch(dir: &Path, id: &str, mut progress: impl FnMut(Value)) -> Result
         fs::write(project.join(format!("{sid}.jsonl")),format!("{}\n{}\n",json!({"type":"session-meta"}),json!({"cwd":legacy,"type":"message"}))).unwrap();
         assert_eq!(legacy.canonicalize().unwrap(), session_workspace(dir,&db,&legacy_id,Some(&sid)).unwrap());
         assert_eq!(legacy.canonicalize().unwrap(), session_workspace(dir,&db,&legacy_id,Some(&sid)).unwrap());
+    }
+    #[test] fn failed_reassignment_preserves_a_legacy_success() {
+        let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
+        let id=super::super::create(dir,"Legacy","source.md","Source").unwrap();
+        let first=super::super::claim(dir,&id,None).unwrap();
+        super::super::submit(dir,&id,&first.token,"# Legacy result").unwrap();
+        super::super::review::queue(dir,&id,1,&[super::super::review::Comment{start:None,end:None,quote:None,text:"Revise".into()}]).unwrap();
+        let db=open(dir).unwrap();
+        db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,?2)",params![id,uuid::Uuid::new_v4().to_string()]).unwrap();
+        db.execute("INSERT INTO nuts_agent_runs VALUES(?1,?2,'complete','')",params![id,first.token]).unwrap();
+        let base=codex::root(dir); private_dir(&base.join("workspaces")).unwrap();
+        fs::write(base.join("connected"),"verified").unwrap();
+        fs::write(base.join("workspaces").join(&id),"not a directory").unwrap();
+        // Fail before starting any executable or contacting a model.
+        assert!(dispatch_to(dir,&id,"codex",|_|{}).is_err());
+        let issue=super::super::list(dir).unwrap().remove(0);
+        assert_eq!(issue.status,"open"); assert_eq!(issue.agent_provider.as_deref(),Some("workbuddy"));
+        assert_eq!(db.query_row("SELECT provider FROM nuts_agent_preferences WHERE issue_id=?1",[id],|r|r.get::<_,String>(0)).unwrap(),"workbuddy");
+    }
+    #[test] fn cancellation_and_result_submission_are_serialized() {
+        let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
+        let id=super::super::create(dir,"Test","source.md","Source").unwrap();
+        let claim=super::super::claim(dir,&id,None).unwrap();
+        let output=dir.join("result.md"); fs::write(&output,"# Result").unwrap();
+        { let _reservation=reserve(&id).unwrap(); cancel(&id).unwrap(); assert!(submit_agent_file(dir,&id,&claim.token,&output,"workbuddy").is_err()); }
+        assert!(super::super::drafts(dir,&id).unwrap().is_empty());
+        { let _reservation=reserve(&id).unwrap(); assert_eq!(submit_agent_file(dir,&id,&claim.token,&output,"workbuddy").unwrap(),1); assert!(cancel(&id).unwrap_err().contains("already been returned")); }
+        assert_eq!(super::super::list(dir).unwrap()[0].status,"review");
+    }
+    #[test] fn cancellation_before_process_start_is_retained() {
+        let _reservation=reserve("early-cancel").unwrap();
+        cancel("early-cancel").unwrap();
+        assert_eq!(register_child(123).unwrap_err(),"Task cancelled");
+        let temp=tempfile::tempdir().unwrap();
+        assert!(mark_connected(temp.path()).is_err());
+        assert!(!temp.path().join("connected").exists());
+    }
+    #[test] fn disconnect_blocks_new_dispatch_and_preserves_data() {
+        let temp = tempfile::tempdir().unwrap(); let dir = temp.path();
+        private_dir(&root(dir)).unwrap();
+        fs::write(root(dir).join("connected"), "verified").unwrap();
+        fs::write(root(dir).join("login-canary"), "keep").unwrap();
+        let id = super::super::create(dir,"Test","source.md","Source").unwrap();
+        disconnect(dir).unwrap();
+        assert!(!status(dir).unwrap().connected);
+        assert_eq!(dispatch(dir,&id, |_|{}).unwrap_err(), "WORKBUDDY_LOGIN_REQUIRED");
+        assert_eq!(super::super::list(dir).unwrap()[0].status, "open");
+        assert_eq!(fs::read_to_string(root(dir).join("login-canary")).unwrap(), "keep");
+        let guard = reserve("busy").unwrap();
+        assert!(disconnect(dir).is_err());
+        drop(guard);
     }
     #[test] fn release_never_reopens_a_new_claim_or_submitted_draft() {
         let temp = tempfile::tempdir().unwrap(); let dir = temp.path();

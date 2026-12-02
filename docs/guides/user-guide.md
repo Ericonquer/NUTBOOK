@@ -42,17 +42,15 @@ If macOS reports that NUTBOOK is “damaged” and provides no approval option, 
 
 The first launch opens the empty **All Files** tab. Click **Artifact Access** in the center of the page to open **Settings → Artifact Access**.
 
-The page contains two distinct areas:
-
-* The **Agent Integrations** banner in the upper-right manages, enables, or repairs reliably detected Agent integrations.
-
-* **Project Artifact Access** below discovers suggested, optional, and already connected artifacts from existing Agent projects and tasks.
+Switch between **Project Artifact Access** and **Skill Artifact Access** to discover, review, and import existing artifacts. Agent setup, repair, and task connections are in **Settings → Agent**.
 
 ### 4. Enable an Agent Integration
 
-Select a detected Agent in the upper-right banner, click **Enable Agent Integrations**, and confirm the exact scope in the dialog.
+Select an Agent on the left of **Agent**, then click the chain icon beside **Artifact Access** to enable its integration. The wrench repairs that Agent's unhealthy integration. Click the chain again to confirm disabling it; existing artifacts are preserved.
 
-NUTBOOK changes only conservatively detected integrations explicitly selected by the user. It does not modify `PATH`, deploy through symlinks, overwrite files whose ownership cannot be proven, or silently downgrade a newer version.
+**Task execution** is independent. Currently supports installed Codex and WorkBuddy on macOS. Codex reuses its desktop login; WorkBuddy requires an initial sign-in on its official website. Choose an Agent on the first assignment and review its result in NUTBOOK. Revisions continue with the last successful Agent in one click, reusing that issue’s session. The adjacent Reassign task button changes the Agent and is hidden while running. This first version returns Markdown without image generation or web research. The chain connects or disconnects; the refresh icon reconnects. Disconnecting preserves login details and results. Cancel an active task first.
+
+NUTBOOK changes only the selected, reliably detected integration. It does not modify `PATH`, deploy through symlinks, overwrite files whose ownership cannot be proven, or silently downgrade a newer version.
 
 ### 5. Add an Artifact with One Sentence
 

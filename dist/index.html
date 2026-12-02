@@ -6026,25 +6026,20 @@
       }
 
       .agent-integration-help-card {
-        width: min(440px, calc(100vw - 48px));
+        position: relative;
+        width: min(400px, calc(100vw - 48px));
+        padding: 24px 22px;
+        outline: none;
       }
-
-      .agent-integration-help-intro {
-        margin-bottom: 12px;
-      }
-
-      .agent-integration-help-list {
-        display: grid;
-        gap: 12px;
-        margin: 0 0 18px;
-      }
-
-      .agent-integration-help-item {
-        display: grid;
-        gap: 3px;
-      }
-
+      .agent-integration-help-heading { margin:0 28px 18px 0; font-size:14px; font-weight:650; line-height:20px; color:var(--ink); }
+      .agent-integration-help-list { display:grid; gap:16px; margin:0; }
+      .agent-integration-help-item { display:grid; grid-template-columns:20px minmax(0,1fr); gap:10px; padding-right:12px; }
+      .agent-integration-help-item + .agent-integration-help-item { border-top:1px solid var(--line); padding-top:16px; }
+      .agent-integration-help-item > svg { width:18px; height:18px; margin-top:1px; fill:none; stroke:currentColor; stroke-width:1.6; stroke-linecap:round; stroke-linejoin:round; color:var(--ink-soft); }
+      .agent-integration-help-item > div { display:grid; gap:5px; }
+      .agent-integration-help-card .agent-integration-help-close { position:absolute; right:18px; top:18px; }
       .agent-integration-help-item-title {
+        margin: 0;
         color: #242429;
         font-size: 12px;
         font-weight: 650;
@@ -7409,6 +7404,26 @@
         outline: 1px dashed rgba(20, 20, 20, 0.34);
         outline-offset: -2px;
       }
+
+      .agent-settings-layout { display:grid; grid-template-columns:160px minmax(0,1fr); gap:16px; padding:0; align-items:start; }
+      #settingsAgentsSection .nbskill-agent-strip { display:flex; flex-direction:column; align-items:stretch; gap:4px; }
+      #settingsAgentsSection .nbskill-agent-button { justify-content:flex-start; gap:10px; height:36px; padding:0 10px; font:inherit; font-size:12px; color:var(--ink); }
+      #settingsAgentsSection .nbskill-agent-button img { filter:none; opacity:1; }
+      #settingsAgentsSection .nbskill-agent-button.selected { background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); color:var(--ink); }
+      .agent-settings-heading { display:flex; align-items:center; gap:12px; min-height:28px; padding-bottom:14px; }
+      .agent-settings-heading h3 { margin:0; font-size:14px; }
+      .agent-settings-heading > span { color:var(--ink-soft); font-size:12px; }
+      .agent-settings-heading .nbskill-enhancement-hint { margin-left:auto; }
+      .agent-capability-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 0; border-top:1px solid var(--line); }
+      .agent-capability-row h4 { margin:0 0 6px; font-size:13px; font-weight:600; }
+      .agent-capability-row p { margin:0; color:var(--ink-soft); font-size:12px; overflow-wrap:anywhere; }
+      #settingsAgentsSection [data-tooltip]::after { display:none; }
+      .agent-settings-tooltip { z-index:10000!important; }
+      .agent-settings-tooltip[hidden] { display:none; }
+      @media(prefers-reduced-motion:reduce) { #settingsAgentsSection .nbskill-agent-button, #settingsAgentsSection .nbskill-icon-button, #settingsAgentsSection .nbskill-agent-button img { transition:none; } }
+      .agent-direct-actions { display:flex; flex:none; gap:8px; }
+      #settingsAgentsSection .nbskill-install-feedback:empty { display:none; }
+      @media(max-width:640px) { .agent-settings-layout { grid-template-columns:120px minmax(0,1fr); gap:16px; padding:0; } }
 
       .nbskill-action-buttons {
         display: inline-flex;
@@ -9358,6 +9373,7 @@
     </div>
 
     <div id="hostSettingsMenu" class="host-settings-menu" aria-hidden="true">
+      <button class="popover-option menu-option" type="button" data-host-settings-tab="agents"><span class="menu-option-icon" aria-hidden="true"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 6 2-2a4 4 0 0 1 6 6l-2 2M6 8l-2 2a4 4 0 0 0 6 6l2-2M7 13l6-6"/></svg></span><span class="menu-option-label" data-i18n-key="settings.agents">Agent 接入</span></button>
       <button class="popover-option menu-option" type="button" data-host-settings-tab="skills"><span class="menu-option-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.75" y="3.25" width="10.5" height="9.5" rx="1.7"/><path d="M2.75 6.25h10.5M6.25 8.85h3.5"/></svg></span><span class="menu-option-label">产物接入</span></button>
       <button class="popover-option menu-option" type="button" data-host-settings-tab="libraries"><span class="menu-option-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5a1 1 0 0 1 1-1h3l1.5 1.5h4.5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1z"/></svg></span><span class="menu-option-label">文件管理</span></button>
       <button class="popover-option menu-option" type="button" data-host-settings-tab="tags"><span class="menu-option-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.1 2.75H4.2A1.45 1.45 0 0 0 2.75 4.2v3.9c0 .38.15.75.43 1.02l5.7 5.7a1.45 1.45 0 0 0 2.05 0l3.19-3.19a1.45 1.45 0 0 0 0-2.05l-5-5a1.45 1.45 0 0 0-1.02-.43z"/><circle cx="5.55" cy="5.55" r=".9"/></svg></span><span class="menu-option-label">标签管理</span></button>
@@ -9374,6 +9390,7 @@
           </button>
         </div>
         <div class="settings-tabbar" role="tablist" aria-label="设置内容" data-i18n-aria-label="settings.settingsSections">
+          <button id="settingsTabAgents" class="settings-tab" type="button" role="tab" aria-controls="settingsAgentsSection" aria-selected="false" tabindex="-1" data-settings-tab="agents" data-i18n-key="settings.agents">Agent 接入</button>
           <button id="settingsTabSkills" class="settings-tab active" type="button" role="tab" aria-controls="settingsSkillsSection" aria-selected="true" data-settings-tab="skills">产物接入</button>
           <button id="settingsTabLibraries" class="settings-tab" type="button" role="tab" aria-controls="settingsLibrariesSection" aria-selected="false" tabindex="-1" data-settings-tab="libraries">文件管理</button>
           <button id="settingsTabTags" class="settings-tab" type="button" role="tab" aria-controls="settingsTagsSection" aria-selected="false" tabindex="-1" data-settings-tab="tags">标签管理</button>
@@ -9381,32 +9398,29 @@
           <button id="settingsTabThumbnails" class="settings-tab" type="button" role="tab" aria-controls="settingsThumbnailsSection" aria-selected="false" tabindex="-1" data-settings-tab="thumbnails">缩略头图</button>
           <button id="settingsTabVersions" class="settings-tab" type="button" role="tab" aria-controls="settingsVersionsSection" aria-selected="false" tabindex="-1" data-settings-tab="versions" data-i18n-key="settings.versionHistory">版本历史</button>
         </div>
+          <section id="settingsAgentsSection" class="settings-section" role="tabpanel" aria-labelledby="settingsTabAgents" hidden>
+            <div class="agent-settings-layout">
+              <div id="settingsNbskillAgentStrip" class="nbskill-agent-strip" role="radiogroup" aria-label="Agent"></div>
+              <div class="agent-settings-detail settings-subsection-card">
+                <header class="agent-settings-heading"><h3 id="settingsAgentName" class="settings-section-title"></h3><span id="settingsAgentDetection"></span><button id="settingsNbskillEnhancementHint" class="nbskill-enhancement-hint" type="button" aria-label="Agent 集成接入" data-tooltip="Agent 集成接入">?</button></header>
+                <div class="agent-capability-row"><div><h4 data-i18n-key="settings.skills">产物接入</h4><p id="settingsAgentArtifactStatus" role="status"></p></div><div class="agent-direct-actions">
+                  <button id="settingsRefreshNbskillStatusButton" class="nbskill-icon-button" type="button" aria-label="启用 Agent 集成" data-tooltip="启用 Agent 集成"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 6 2-2a4 4 0 0 1 6 6l-2 2M6 8l-2 2a4 4 0 0 0 6 6l2-2M7 13l6-6"/></svg></button>
+                  <button id="settingsCopyNbskillPromptButton" class="nbskill-icon-button nbskill-icon-button--repair" type="button" aria-label="修复 Agent 集成" data-tooltip="修复 Agent 集成"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.6 4.4a4.6 4.6 0 0 0-5.9 5.9l-4.8 4.8a2.2 2.2 0 1 0 3.1 3.1l4.8-4.8a4.6 4.6 0 0 0 5.9-5.9l-3.2 3.2-3.4-3.4z"/><circle cx="5.5" cy="16.5" r=".65"/></svg></button>
+                </div></div>
+                <div class="agent-capability-row"><div><h4 data-i18n-key="settings.agentExecution">任务执行</h4><p id="nutsAgentConnectionStatus" role="status"></p></div><div class="agent-direct-actions">
+                  <button id="nutsAgentConnect" class="nbskill-icon-button" type="button" aria-label="连接 WorkBuddy" data-tooltip="连接 WorkBuddy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 6 2-2a4 4 0 0 1 6 6l-2 2M6 8l-2 2a4 4 0 0 0 6 6l2-2M7 13l6-6"/></svg></button>
+                  <button id="nutsAgentReconnect" class="nbskill-icon-button" type="button" aria-label="重新连接 WorkBuddy" data-tooltip="重新连接 WorkBuddy"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M16 8a6 6 0 1 0 .2 3M16 3v5h-5"/></svg></button>
+                </div></div>
+                <p id="settingsNbskillInstallFeedback" class="nbskill-install-feedback" role="status"></p>
+              </div>
+            </div>
+          </section>
           <section id="settingsSkillsSection" class="settings-section" role="tabpanel" aria-labelledby="settingsTabSkills">
             <div class="artifact-access-switchbar">
               <div class="settings-section-switch" role="tablist" aria-label="产物接入内容" data-i18n-aria-label="settings.artifactAccessSections">
                 <button id="settingsArtifactTabProjects" class="active" type="button" role="tab" aria-controls="settingsProjectArtifactsSubsection" aria-selected="true" data-settings-artifact-section="projects">项目产物接入</button>
                 <button id="settingsArtifactTabSkills" type="button" role="tab" aria-controls="settingsSkillArtifactsSubsection" aria-selected="false" tabindex="-1" data-settings-artifact-section="skills">skill 产物接入</button>
               </div>
-              <div class="nbskill-agent-toolbar" aria-label="Agent 集成接入" data-i18n-aria-label="settings.nbskillEnhancementAria">
-                <button id="settingsNbskillEnhancementHint" class="nbskill-enhancement-hint" type="button" aria-label="Agent 集成接入" data-i18n-aria-label="settings.nbskillEnhancementAria" data-tooltip="Agent 集成接入">!</button>
-                <span class="nbskill-enhancement-label" data-i18n-key="settings.nbskillEnhancement">Agent 集成接入：</span>
-                <div id="settingsNbskillAgentStrip" class="nbskill-agent-strip" role="radiogroup" aria-label="nbskill Agent"></div>
-                <div class="nbskill-action-buttons">
-                  <button id="settingsRefreshNbskillStatusButton" class="nbskill-icon-button nbskill-icon-button--primary" type="button" aria-label="启用 Agent 集成" data-tooltip="启用 Agent 集成">
-                    <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.5"/><path d="M10 6.7v6.6M6.7 10h6.6"/></svg>
-                  </button>
-                  <button id="settingsCopyNbskillPromptButton" class="nbskill-icon-button nbskill-icon-button--repair" type="button" aria-label="修复 Agent 集成" data-tooltip="修复 Agent 集成">
-                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.6 4.4a4.6 4.6 0 0 0-5.9 5.9l-4.8 4.8a2.2 2.2 0 1 0 3.1 3.1l4.8-4.8a4.6 4.6 0 0 0 5.9-5.9l-3.2 3.2-3.4-3.4z"/><circle cx="5.5" cy="16.5" r=".65"/></svg>
-                  </button>
-                </div>
-              </div>
-            </div>
-            <div id="settingsNbskillInstallFeedback" class="nbskill-install-feedback" role="status"></div>
-            <div class="settings-subsection settings-subsection-card nuts-agent-connection" data-i18n-skip>
-              <div class="settings-artifact-header"><h3 id="nutsAgentConnectionTitle" class="settings-section-title" data-i18n-key="settings.workbuddyExecution">议题执行 · WorkBuddy</h3>
-                <button id="nutsAgentConnect" class="nbskill-icon-button" type="button" aria-label="连接 WorkBuddy" data-i18n-aria-label="settings.workbuddyConnect" data-tooltip="连接 WorkBuddy"></button>
-              </div>
-              <p id="nutsAgentConnectionDescription"></p><p id="nutsAgentConnectionStatus" role="status"></p>
             </div>
             <div id="settingsProjectArtifactsSubsection" class="settings-subsection settings-subsection-card" role="tabpanel" aria-labelledby="settingsArtifactTabProjects">
               <div class="settings-artifact-header">
@@ -10024,6 +10038,7 @@
         settingsCreateTagButton: document.getElementById("settingsCreateTagButton"),
         settingsTagList: document.getElementById("settingsTagList"),
         thumbnailEngineAlertButton: document.getElementById("thumbnailEngineAlertButton"),
+        settingsAgentsSection: document.getElementById("settingsAgentsSection"),
         settingsSkillsSection: document.getElementById("settingsSkillsSection"),
         settingsLibrariesSection: document.getElementById("settingsLibrariesSection"),
         settingsTagsSection: document.getElementById("settingsTagsSection"),
@@ -11710,78 +11725,49 @@
         const title = guide
           ? (firstSuccess ? t("settings.agentIntegrationEnabledTitle") : t("settings.agentIntegrationGuideTitle"))
           : t("settings.agentIntegrationIntroTitle");
-        const body = guide
-          ? `
-            <p class="confirm-message agent-integration-help-intro">${escapeHtml(t("settings.agentIntegrationGuideIntro"))}</p>
-            <div class="agent-integration-help-list">
-              <div class="agent-integration-help-item">
-                <span class="agent-integration-help-item-title">${escapeHtml(t("settings.agentIntegrationGenerateTitle"))}</span>
-                <div class="agent-integration-example">
-                  <span class="agent-integration-example-text">${escapeHtml(t("settings.agentIntegrationGenerateExample"))}</span>
-                  <button class="agent-integration-copy-button" type="button" aria-live="polite" data-agent-integration-copy="generate">${escapeHtml(t("settings.agentIntegrationCopy"))}</button>
-                </div>
-              </div>
-              <div class="agent-integration-help-item">
-                <span class="agent-integration-help-item-title">${escapeHtml(t("settings.agentIntegrationConnectTitle"))}</span>
-                <div class="agent-integration-example">
-                  <span class="agent-integration-example-text">${escapeHtml(t("settings.agentIntegrationConnectExample"))}</span>
-                  <button class="agent-integration-copy-button" type="button" aria-live="polite" data-agent-integration-copy="connect">${escapeHtml(t("settings.agentIntegrationCopy"))}</button>
-                </div>
-              </div>
-            </div>
-          `
-          : `
-            <div class="agent-integration-help-list">
-              <div class="agent-integration-help-item">
-                <span class="agent-integration-help-item-title">${escapeHtml(t("settings.agentIntegrationEditableTitle"))}</span>
-                <p class="agent-integration-help-item-copy">${escapeHtml(t("settings.agentIntegrationEditableBody"))}</p>
-              </div>
-              <div class="agent-integration-help-item">
-                <span class="agent-integration-help-item-title">${escapeHtml(t("settings.agentIntegrationClearTitle"))}</span>
-                <p class="agent-integration-help-item-copy">${escapeHtml(t("settings.agentIntegrationClearBody"))}</p>
-              </div>
-              <div class="agent-integration-help-item">
-                <span class="agent-integration-help-item-title">${escapeHtml(t("settings.agentIntegrationEasyTitle"))}</span>
-                <p class="agent-integration-help-item-copy">${escapeHtml(t("settings.agentIntegrationEasyBody"))}</p>
-              </div>
-            </div>
-          `;
+        const body = `
+          <div class="agent-integration-help-list">
+            <section class="agent-integration-help-item" data-agent-help="artifacts">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16h14V8zM14 3v5h5M8 12h8M8 16h6"/></svg>
+              <div><h4 class="agent-integration-help-item-title">${escapeHtml(t("settings.skills"))}</h4>
+              <p class="agent-integration-help-item-copy">${escapeHtml(t("settings.agentArtifactHelp"))}</p></div>
+            </section>
+            <section class="agent-integration-help-item" data-agent-help="execution">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 10 7-10 7z"/></svg>
+              <div><h4 class="agent-integration-help-item-title">${escapeHtml(t("settings.agentExecution"))}</h4>
+              <p class="agent-integration-help-item-copy">${escapeHtml(t("settings.agentExecutionHelp"))}</p></div>
+            </section>
+          </div>`;
         const previousFocus = document.activeElement;
+        const handleBackdrop = event => { if (event.target === els.confirmScrim) close(); };
         const handleKeydown = (event) => {
+          if (event.key === "Tab") { event.preventDefault(); event.stopImmediatePropagation(); els.confirmScrim.querySelector("[data-agent-integration-close]")?.focus(); return; }
           if (event.key !== "Escape") return;
           event.preventDefault();
+          event.stopImmediatePropagation();
           close();
         };
         const close = () => {
           document.removeEventListener("keydown", handleKeydown, true);
+          els.confirmScrim.removeEventListener("click", handleBackdrop);
           els.confirmScrim.classList.remove("open");
           els.confirmScrim.setAttribute("aria-hidden", "true");
           els.confirmScrim.innerHTML = "";
           previousFocus?.focus?.();
         };
         els.confirmScrim.innerHTML = `
-          <div class="confirm-card agent-integration-help-card" role="dialog" aria-modal="true" aria-labelledby="agentIntegrationHelpTitle">
-            <h3 id="agentIntegrationHelpTitle" class="confirm-title">${escapeHtml(title)}</h3>
+          <div class="confirm-card agent-integration-help-card" tabindex="-1" role="dialog" aria-modal="true" aria-labelledby="agentIntegrationHelpTitle">
+            <button class="nbskill-icon-button agent-integration-help-close" type="button" data-agent-integration-close aria-label="${escapeAttribute(t("actions.close"))}" data-tooltip="${escapeAttribute(t("actions.close"))}"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m5 5 10 10M15 5 5 15"/></svg></button>
+            <h3 id="agentIntegrationHelpTitle" class="agent-integration-help-heading">${escapeHtml(title)}</h3>
             ${body}
-            <div class="confirm-actions">
-              <button class="button button-primary" type="button" data-agent-integration-close>${escapeHtml(t("settings.agentIntegrationKnown"))}</button>
-            </div>
           </div>
         `;
         els.confirmScrim.classList.add("open");
         els.confirmScrim.setAttribute("aria-hidden", "false");
         document.addEventListener("keydown", handleKeydown, true);
-        els.confirmScrim.querySelectorAll("[data-agent-integration-copy]").forEach((button) => {
-          const example = button.dataset.agentIntegrationCopy === "generate"
-            ? t("settings.agentIntegrationGenerateExample")
-            : t("settings.agentIntegrationConnectExample");
-          button.addEventListener("click", () => writeAgentIntegrationExample(example, button));
-        });
         els.confirmScrim.querySelector("[data-agent-integration-close]")?.addEventListener("click", close);
-        els.confirmScrim.addEventListener("click", (event) => {
-          if (event.target === els.confirmScrim) close();
-        }, { once: true });
-        els.confirmScrim.querySelector("[data-agent-integration-close]")?.focus();
+        els.confirmScrim.addEventListener("click", handleBackdrop);
+        els.confirmScrim.querySelector(".agent-integration-help-card")?.focus();
       }
 
       // NUTBOOK_HTML_EDIT_DOCUMENT_STATE_START
@@ -16647,6 +16633,7 @@
 
       function renderSettingsMenu() {
         const items = [
+          { tab: "agents", label: t("settings.agents"), icon: SETTINGS_ICON_SVG.preferences },
           { tab: "skills", label: t("settings.skills"), icon: SETTINGS_ICON_SVG.artifactAccess },
           { tab: "libraries", label: t("settings.libraries"), icon: SETTINGS_ICON_SVG.fileManagement },
           { tab: "tags", label: t("settings.tags"), icon: SETTINGS_ICON_SVG.tagManagement },
@@ -16696,8 +16683,8 @@
         renderSettingsMenu();
         renderSettingsPanel();
         focusSelectedSettingsTab();
+        if (tab === "agents") loadNbskillAgentStatuses().catch(() => {});
         if (tab === "skills") {
-          loadNbskillAgentStatuses().catch(() => {});
           if (appState.settingsArtifactSection === "projects") {
             restoreCachedAgentProjectsInSettings().catch(() => {});
           }
@@ -17093,34 +17080,31 @@
             || (status.cliStatus !== "compatible" && status.cliStatus !== "newer_unverified")));
       }
 
-      function nbskillSelectionOptions(operation, statuses, selectedAgentId) {
-        const english = appState.language === "en-US";
-        return statuses.filter((status) => operation === "manage" ? status.packageStatus !== "missing" : status.agentDetected).map((status) => {
-          const healthy = isNbskillHealthy(status);
-          const newer = status.packageStatus === "newer_unverified";
-          const installed = status.packageStatus !== "missing";
-          const selectable = operation === "manage" ? installed : operation === "enable" ? isNbskillEnableCandidate(status) : isNbskillRepairable(status);
-          const detail = operation === "manage"
-            ? (english ? (installed ? "Remove only if it is verified as Nutbook-owned; modified packages are backed up." : "No installed integration to manage.") : (installed ? "仅在验证为 Nutbook 所属后移除；修改过的包会备份。" : "没有可管理的已安装集成。"))
-            : newer
-              ? (english ? "Newer version detected; Nutbook will not change it." : "检测到较新版本；Nutbook 不会修改它。")
-              : healthy
-                ? (english ? "Healthy; no change is needed." : "状态健康，无需修改。")
-                : operation === "enable" && installed
-                  ? (english ? "Installed but unhealthy; use Repair instead." : "已安装但状态异常；请使用修复。")
-                  : operation === "repair" && !installed
-                    ? (english ? "Not installed; use Enable instead." : "尚未安装；请使用启用。")
-                : nbskillStatusDetail(status);
-          return {
-            id: status.agentId,
-            label: status.displayName,
-            detail,
-            checked: selectable && status.agentId === selectedAgentId,
-            disabled: !selectable,
-            contextual: status.agentId === selectedAgentId,
-            secondary: selectable && status.agentId !== selectedAgentId
-          };
-        });
+      function bindAgentSettingsTooltip() {
+        const root = els.settingsAgentsSection;
+        const tip = document.createElement("span");
+        tip.className = "chip-tooltip chip-tooltip--floating agent-settings-tooltip";
+        tip.id = "agentSettingsTooltip"; tip.setAttribute("role", "tooltip"); tip.hidden = true;
+        document.body.appendChild(tip);
+        let anchor = null;
+        const hide = () => { anchor?.removeAttribute("aria-describedby"); anchor = null; tip.hidden = true; tip.style.opacity = "0"; };
+        const show = node => {
+          if (!node?.isConnected || !node.dataset.tooltip || !appState.isSettingsOpen || appState.settingsTab !== "agents") return hide();
+          anchor?.removeAttribute("aria-describedby"); anchor = node;
+          tip.textContent = node.dataset.tooltip; tip.hidden = false; tip.style.opacity = "1"; tip.style.transform = "none";
+          const rect = node.getBoundingClientRect(), size = tip.getBoundingClientRect();
+          const left = Math.max(8, Math.min(rect.left, innerWidth - size.width - 8));
+          const top = rect.bottom + size.height + 14 <= innerHeight ? rect.bottom + 6 : Math.max(8, rect.top - size.height - 6);
+          tip.style.left = `${left}px`; tip.style.top = `${top}px`; node.setAttribute("aria-describedby", tip.id);
+        };
+        root.addEventListener("pointerover", event => show(event.target.closest("[data-tooltip]")));
+        root.addEventListener("pointerout", event => { if (!anchor?.contains(event.relatedTarget)) hide(); });
+        root.addEventListener("focusin", event => show(event.target.closest("[data-tooltip]")));
+        root.addEventListener("focusout", hide);
+        root.addEventListener("click", hide);
+        window.addEventListener("scroll", hide, {capture:true,passive:true});
+        window.addEventListener("resize", hide); window.addEventListener("blur", hide);
+        new MutationObserver(() => { if (anchor && (!anchor.isConnected || !appState.isSettingsOpen || appState.settingsTab !== "agents" || els.confirmScrim.classList.contains("open"))) hide(); }).observe(els.settingsScrim, {subtree:true,childList:true,attributes:true,attributeFilter:["class","hidden","aria-hidden"]});
       }
 
       function renderNbskillAgentToolbar() {
@@ -17133,10 +17117,12 @@
           { agentId: "codex", displayName: "Codex", packageStatus: "missing", runtimeStatus: "unverified" },
           { agentId: "workbuddy", displayName: "WorkBuddy", packageStatus: "missing", runtimeStatus: "unverified" }
         ];
-        const statuses = appState.nbskillAgentStatuses.length ? appState.nbskillAgentStatuses : fallbackAgents;
+        const agentOrder = ["codex", "workbuddy", "claude-code", "openclaw", "hermes"];
+        const statuses = (appState.nbskillAgentStatuses.length ? appState.nbskillAgentStatuses : fallbackAgents).slice().sort((a, b) => agentOrder.indexOf(a.agentId) - agentOrder.indexOf(b.agentId));
         if (!statuses.some((status) => status.agentId === appState.selectedNbskillAgentId)) {
           appState.selectedNbskillAgentId = statuses[0]?.agentId || "codex";
         }
+        const restoreAgentFocus = els.settingsNbskillAgentStrip.contains(document.activeElement);
         els.settingsNbskillAgentStrip.innerHTML = statuses.map((status) => {
           const selected = status.agentId === appState.selectedNbskillAgentId;
           const healthy = isNbskillHealthy(status);
@@ -17157,7 +17143,7 @@
             aria-label="${escapeAttribute(detail)}"
             data-tooltip="${escapeAttribute(detail)}"
             data-nbskill-agent-id="${escapeAttribute(status.agentId)}"
-          ><img src="${escapeAttribute(NBSKILL_AGENT_ICONS[status.agentId])}" alt="" /></button>`;
+          ><img src="${escapeAttribute(NBSKILL_AGENT_ICONS[status.agentId])}" alt="" /><span>${escapeHtml(status.displayName)}</span></button>`;
         }).join("");
         els.settingsNbskillAgentStrip.querySelectorAll("[data-nbskill-agent-id]").forEach((button) => {
           button.addEventListener("click", () => {
@@ -17168,6 +17154,7 @@
           button.addEventListener("keydown", (event) => {
             if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(event.key)) return;
             event.preventDefault();
+            event.stopPropagation();
             const direction = event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 1;
             const currentIndex = statuses.findIndex((status) => status.agentId === button.dataset.nbskillAgentId);
             const next = statuses[(currentIndex + direction + statuses.length) % statuses.length];
@@ -17177,6 +17164,7 @@
             els.settingsNbskillAgentStrip.querySelector(`[data-nbskill-agent-id="${next.agentId}"]`)?.focus();
           });
         });
+        if (restoreAgentFocus) els.settingsNbskillAgentStrip.querySelector(`[data-nbskill-agent-id="${appState.selectedNbskillAgentId}"]`)?.focus({ preventScroll: true });
         const selected = statuses.find((status) => status.agentId === appState.selectedNbskillAgentId);
         if (els.settingsNbskillEnhancementHint) {
           const hasHealthyIntegration = statuses.some(isNbskillHealthy);
@@ -17189,40 +17177,22 @@
           els.settingsNbskillEnhancementHint.setAttribute("aria-label", enhancementHint);
           els.settingsNbskillEnhancementHint.dataset.tooltip = enhancementHint;
         }
-        if (els.settingsRefreshNbskillStatusButton) {
-          const hasEnableCandidates = statuses.some(isNbskillEnableCandidate);
-          const hasManageCandidates = statuses.some((status) => status.packageStatus !== "missing");
-          const selectedHasIntegration = Boolean(selected && selected.packageStatus !== "missing");
-          const primaryMode = selectedHasIntegration ? "manage" : "enable";
-          const label = primaryMode === "manage" ? (appState.language === "en-US" ? "Manage Agent Integrations" : "管理 Agent 集成") : (appState.language === "en-US" ? "Enable Agent Integrations" : "启用 Agent 集成");
-          els.settingsRefreshNbskillStatusButton.setAttribute("aria-label", label);
-          els.settingsRefreshNbskillStatusButton.dataset.tooltip = label;
-          els.settingsRefreshNbskillStatusButton.dataset.nbskillPrimaryMode = primaryMode;
-          els.settingsRefreshNbskillStatusButton.disabled = appState.nbskillStatusLoading || (primaryMode === "manage" ? !hasManageCandidates : !hasEnableCandidates);
-          const primaryIcon = els.settingsRefreshNbskillStatusButton.querySelector("svg");
-          if (primaryIcon) primaryIcon.innerHTML = primaryMode === "enable"
-            ? '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.7v6.6M6.7 10h6.6"/>'
-            : '<path d="M4 5h12M4 10h12M4 15h12"/><circle cx="7" cy="5" r="1.4"/><circle cx="13" cy="10" r="1.4"/><circle cx="9" cy="15" r="1.4"/>';
-        }
-        if (els.settingsCopyNbskillPromptButton) {
-          const hasRepairable = statuses.some(isNbskillRepairable);
-          const hasHealthyIntegration = statuses.some(isNbskillHealthy);
-          const hasUnverifiedIntegration = statuses.some((status) => status.packageStatus !== "missing" && !isNbskillHealthy(status));
-          const repairLabel = appState.nbskillStatusLoading
-            ? content.loading
-            : hasRepairable
-              ? (appState.language === "en-US" ? "Repair Agent Integrations" : "修复 Agent 集成")
-              : appState.nbskillStatusesStale
-                ? (appState.language === "en-US" ? "Status may be outdated; detect again" : "检测结果可能已过期，请重新检测")
-                : hasUnverifiedIntegration
-                  ? (appState.language === "en-US" ? "An unverified integration cannot be repaired automatically" : "存在无法自动修复的未验证集成")
-                  : hasHealthyIntegration
-                    ? (appState.language === "en-US" ? "Connected integrations are healthy" : "当前接入正常")
-                    : (appState.language === "en-US" ? "No Agent integration needs repair" : "当前没有需要修复的 Agent 集成");
-          els.settingsCopyNbskillPromptButton.setAttribute("aria-label", repairLabel);
-          els.settingsCopyNbskillPromptButton.dataset.tooltip = repairLabel;
-          els.settingsCopyNbskillPromptButton.disabled = appState.nbskillStatusLoading || !hasRepairable;
-        }
+        const english = appState.language === "en-US";
+        document.getElementById("settingsAgentName").textContent = selected?.displayName || "Agent";
+        document.getElementById("settingsAgentDetection").textContent = appState.nbskillStatusLoading ? (english ? "Detecting…" : "正在检测…") : selected?.agentDetected ? (english ? "Detected" : "已检测到") : (english ? "Not detected" : "未检测到");
+        const installed = selected && selected.packageStatus !== "missing";
+        const state = document.getElementById("settingsAgentArtifactStatus");
+        state.textContent = appState.nbskillStatusLoading ? content.loading : installed ? (isNbskillHealthy(selected) ? (english ? "Enabled" : "已启用") : nbskillStatusDetail(selected)) : (english ? "Not enabled" : "未启用");
+        state.title = selected ? nbskillStatusDetail(selected) : "";
+        const primary = els.settingsRefreshNbskillStatusButton;
+        const primaryLabel = installed ? (english ? "Disable artifact integration" : "停用产物接入") : (english ? "Enable artifact integration" : "启用产物接入");
+        primary.setAttribute("aria-label", primaryLabel); primary.dataset.tooltip = primaryLabel;
+        primary.disabled = appState.nbskillStatusLoading || appState.nbskillStatusesStale || (!installed && !isNbskillEnableCandidate(selected));
+        const repair = els.settingsCopyNbskillPromptButton;
+        const repairLabel = isNbskillHealthy(selected) ? (english ? "Integration is healthy; no repair needed" : "当前接入正常，无需修复") : (english ? "Repair artifact integration" : "修复产物接入");
+        repair.setAttribute("aria-label", repairLabel); repair.dataset.tooltip = repairLabel;
+        repair.disabled = appState.nbskillStatusLoading || appState.nbskillStatusesStale || !isNbskillRepairable(selected);
+        window.nutbookNutsAgent?.selectAgent(selected?.agentId);
         if (els.settingsNbskillInstallFeedback) {
           els.settingsNbskillInstallFeedback.textContent = appState.nbskillInstallFeedback || (appState.nbskillStatusLoading ? content.loading : "");
         }
@@ -17259,25 +17229,16 @@
         const statuses = appState.nbskillAgentStatuses;
         const selected = statuses.find((status) => status.agentId === appState.selectedNbskillAgentId);
         const operation = action === "repair" ? "repair" : selected?.packageStatus !== "missing" ? "manage" : "enable";
-        const options = nbskillSelectionOptions(operation, statuses, appState.selectedNbskillAgentId);
-        if (!options.some((option) => !option.disabled)) {
-          appState.nbskillInstallFeedback = appState.language === "en-US" ? "No reliably detected Agent integration can be changed." : "没有可安全修改的已检测 Agent 集成。";
-          renderNbskillAgentToolbar();
-          return;
-        }
+        if (!selected || appState.nbskillStatusLoading || appState.nbskillStatusesStale) return;
+        if (operation === "enable" && !isNbskillEnableCandidate(selected)) return;
+        if (operation === "repair" && !isNbskillRepairable(selected)) return;
         const english = appState.language === "en-US";
-        const scope = await appConfirmSelection({
-          title: operation === "manage" ? (english ? "Manage Agent integrations" : "管理 Agent 集成") : operation === "repair" ? (english ? "Choose Agent integrations to repair" : "选择要修复的 Agent 集成") : (english ? "Choose Agent integrations to enable" : "选择要启用的 Agent 集成"),
-          message: operation === "manage"
-            ? (english ? "Select the Nutbook integrations you want to remove. Removal never deletes Agent files outside the verified nbskill package." : "勾选要移除的 Nutbook 集成。移除不会删除已验证 nbskill 包之外的 Agent 文件。")
-            : operation === "repair"
-              ? (english ? "Choose detected unhealthy integrations. Nutbook also verifies and repairs the shared CLI; healthy and newer packages are not changed." : "选择已检测到的异常集成。Nutbook 也会校验并修复共享 CLI；健康或较新版本不会被修改。")
-              : (english ? "Choose detected Agents to enable. Nutbook also verifies the shared CLI; healthy and newer packages will not be reinstalled or downgraded." : "选择要启用的已检测 Agent。Nutbook 也会校验共享 CLI；健康或较新版本不会被重装或降级。"),
-          options,
-          confirmText: operation === "manage" ? (english ? "Remove selected" : "移除已选") : operation === "repair" ? (english ? "Repair selected" : "修复已选") : (english ? "Enable selected" : "启用已选"),
-          danger: operation === "manage"
-        });
-        if (!scope?.length) return;
+        if (operation === "manage" && !await appConfirm({
+          title: english ? "Disable artifact integration" : "停用产物接入",
+          message: english ? `Remove the Nutbook integration for ${selected.displayName}? Existing artifacts are preserved; modified packages are backed up.` : `停用 ${selected.displayName} 的产物接入？已有产物会保留，修改过的集成包会备份。`,
+          confirmText: english ? "Disable" : "停用", danger: true
+        })) return;
+        const scope = [selected.agentId];
         appState.nbskillStatusLoading = true;
         appState.nbskillInstallFeedback = "";
         const healthyBefore = new Set(statuses.filter(isNbskillHealthy).map((status) => status.agentId));
@@ -17808,7 +17769,7 @@
         await loadTags();
         await loadIgnoredItems();
         await loadDiscoveredArtifactSkills();
-        if (tab === "skills") await loadNbskillAgentStatuses();
+        if (tab === "agents") await loadNbskillAgentStatuses();
         await loadThumbnailBackendStatus();
         if (tab === "skills" && appState.settingsArtifactSection === "projects") {
           await restoreCachedAgentProjectsInSettings();
@@ -19124,7 +19085,7 @@
         return `<span class="source-manager-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">${kind==="file"?(htmlFile?'<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M10 12l-3 3 3 3M14 12l3 3-3 3"/>':'<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8zM14 3v5h5M8 12h8M8 16h6"/>'):'<path d="M3 7V5a1 1 0 0 1 1-1h5l2 3h9a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V7z"/>'}</svg></span>`;
       }
       function renderSettingsPanel() {
-        if (appState.isSettingsOpen) window.nutbookNutsAgent?.refresh();
+        if (appState.isSettingsOpen && appState.settingsTab === "agents") window.nutbookNutsAgent?.refresh();
         document.getElementById('sourceScanTooltip')?.remove();
         els.settingsScrim.classList.toggle("open", appState.isSettingsOpen);
         els.settingsScrim.setAttribute("aria-hidden", appState.isSettingsOpen ? "false" : "true");
@@ -19143,6 +19104,7 @@
           els.settingsDiscoverAgentsButton.setAttribute("aria-label", discoverProjectsLabel);
           els.settingsDiscoverAgentsButton.title = discoverProjectsLabel;
         }
+        els.settingsAgentsSection.hidden = appState.settingsTab !== "agents";
         els.settingsSkillsSection.hidden = appState.settingsTab !== "skills";
         els.settingsLibrariesSection.hidden = appState.settingsTab !== "libraries";
         els.settingsTagsSection.hidden = appState.settingsTab !== "tags";
@@ -26884,7 +26846,7 @@ if (!chipTipController) {
       const nutsIssuePage = document.getElementById("nutsIssuePage");
       const nutsBoardMessage = document.getElementById("nutsBoardMessage");
       const nutsMessage = document.getElementById("nutsIssueMessage");
-      const nutsAgent = window.createNutsAgent({ invoke, listen: listenRaw, copy: nutsCopy, setIcon: setNutsIssueIcon,
+      const nutsAgent = window.createNutsAgent({ invoke, listen: listenRaw, copy: nutsCopy, setIcon: setNutsIssueIcon, confirm: appConfirm, configure: provider => { appState.selectedNbskillAgentId = provider; openSettingsTab("agents"); },
         refreshIssues: () => { nutsEpoch += 1; return loadNutsIssues(); },
         report: (id, text, detail) => { if (getActiveTab()?.nutsIssueId === id) { nutsMessage.textContent = text; nutsMessage.title = detail || text; } },
       });
@@ -27296,6 +27258,7 @@ if (!chipTipController) {
         close: '<path d="m5 5 10 10M15 5 5 15"/>',
         reopen: '<path d="M17 8a7 7 0 1 0 .3 4"/><path d="M17 3v5h-5"/>',
         revise: '<path d="m4 13 9-9a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2l-9 9-4 1 1-4ZM11.8 5.2l3 3"/>',
+        reassign: '<path d="M13.5 9V7.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2H8M8.5 2.5v3M.5 9v3M4.5 17.5v-2"/><circle cx="6" cy="9.5" r=".65"/><circle cx="10.5" cy="9.5" r=".65"/><path d="m14.7 10.8.5 1 1.2.3.9-.4.9 1.5-.7.8v1.1l.7.8-.9 1.5-.9-.4-1.2.3-.5 1h-1.7l-.5-1-1.1-.3-.9.4-.9-1.5.7-.8v-1.1l-.7-.8.9-1.5.9.4 1.1-.3.5-1z"/><circle cx="13.9" cy="14.5" r="1.2"/>',
         review: '<path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z"/><circle cx="10" cy="10" r="2"/>',
       };
 
@@ -27914,6 +27877,7 @@ if (!chipTipController) {
                   <button type="button" class="nuts-review-action" hidden></button>
                   <button type="button" class="nuts-archive-action" hidden></button>
                   <button type="button" class="nuts-workbuddy-action" hidden></button>
+                  <button type="button" class="nuts-agent-reassign" hidden></button>
                   <button type="button" class="nuts-issue-delete"></button>
                 </div>
               </div>
@@ -27966,7 +27930,7 @@ if (!chipTipController) {
             const back = toolbar.querySelector(".nuts-issue-back");
             const actions = toolbar.querySelector(".nuts-agent-actions");
             if (nutsMessage.parentElement !== toolbar) toolbar.insertBefore(nutsMessage, actions);
-            const [statusLine, reopen, reviewAction, archiveAction, workbuddyAction, deleteIssue] = actions.children;
+            const [statusLine, reopen, reviewAction, archiveAction, workbuddyAction, reassignAction, deleteIssue] = actions.children;
             const [rulesPane, metadata] = footer.children;
             const [metadataTitle, identifier] = metadata.children;
             const [agentTitle, versions] = agentPane.children;
@@ -27980,9 +27944,9 @@ if (!chipTipController) {
             summary.textContent = issue.title;
             nutsIssuePage.setAttribute("aria-label", issue.title);
             statusLine.textContent = issue.archived_at ? nutsCopy("已归档", "Archived") : nutsIssueStatus(issue);
-            nutsAgent.bind(issue, workbuddyAction, statusLine, reopen);
+            nutsAgent.bind(issue, workbuddyAction, statusLine, reopen, reassignAction);
             claimHint.hidden = issue.status !== "open";
-            claimHintText.textContent = nutsCopy("可等待 Agent 领取，也可复制任务 ID 即时指派。", "Wait for an agent to claim this, or copy the task ID to assign it directly.");
+            claimHintText.textContent = nutsCopy("不急可等定时领取；着急可手动派发指定 Agent；也可复制任务 ID 交给 Agent。", "Wait for scheduled pickup, assign to a chosen Agent now, or copy the task ID to an Agent.");
             setNutsIssueIcon(claimCopy, "copy", nutsCopy("复制领取指令", "Copy claim instructions"));
             claimCopy.onclick = async () => {
               claimCopy.disabled = true;
@@ -30039,7 +30003,7 @@ if (!chipTipController) {
           if (!document.hidden) {
             scheduleRuntimeHostSync();
             refreshHtmlEditSectionNavigation();
-            if (appState.isSettingsOpen && appState.settingsTab === "skills") {
+            if (appState.isSettingsOpen && appState.settingsTab === "agents") {
               loadNbskillAgentStatuses().catch(() => {});
             }
             // §7.2（2026-09-09 返修）：从系统设置/确认对话框返回（窗口重新
@@ -30357,6 +30321,8 @@ if (!chipTipController) {
           openSettingsTab("thumbnails");
         });
         els.settingsDiscoverAgentsButton?.addEventListener("click", loadAgentProjectsInSettings);
+        bindAgentSettingsTooltip();
+        els.settingsAgentsSection.addEventListener("contextmenu", event => { event.preventDefault(); event.stopPropagation(); });
         els.settingsNbskillEnhancementHint?.addEventListener("click", () => {
           showAgentIntegrationHelp(els.settingsNbskillEnhancementHint.dataset.helpMode === "guide" ? "guide" : "intro");
         });
@@ -30416,6 +30382,7 @@ if (!chipTipController) {
           node.addEventListener("click", () => {
             appState.settingsKeyboardTablist = "settings";
             appState.settingsTab = node.dataset.settingsTab;
+            if (appState.settingsTab === "agents") loadNbskillAgentStatuses().catch(() => {});
             renderSettingsPanel();
           });
         });
@@ -32334,6 +32301,7 @@ if (!chipTipController) {
             await loadTags();
             await loadIgnoredItems();
             await loadDiscoveredArtifactSkills();
+            if (appState.settingsTab === "agents") await loadNbskillAgentStatuses();
             await loadThumbnailBackendStatus();
             await loadUpdateSettings();
             renderSettingsPanel();

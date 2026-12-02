@@ -1372,3 +1372,11 @@
   flex: none; width: 20px; height: 21px; border: 0; background: transparent; color: var(--ink-soft);
 }
 #nutsCandidatePage .nuts-candidate-heading .nuts-material-icon svg { width: 18px; height: 18px; }
+
+/* Manual dispatch uses the existing compact, neutral menu treatment. */
+.nuts-agent-picker { position:fixed; z-index:1000; min-width:180px; padding:4px; border:1px solid var(--line); border-radius:8px; background:var(--surface); box-shadow:0 8px 24px #0002; }
+.nuts-agent-picker button { display:flex; align-items:center; gap:8px; width:100%; padding:7px 9px; border:0; border-radius:5px; background:transparent; color:var(--ink); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
+.nuts-agent-picker button:is(:hover,:focus-visible) { background:var(--surface-muted); outline:1px solid var(--line); }
+.nuts-agent-picker img { width:18px; height:18px; object-fit:contain; }
+.nuts-agent-picker small { margin-left:auto; color:var(--ink-soft); font-size:11px; }
+.nuts-agent-picker button:disabled { background:transparent; color:var(--ink-soft); cursor:not-allowed; opacity:.55; }

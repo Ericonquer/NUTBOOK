@@ -6,10 +6,12 @@ import { chromium } from "playwright";
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+  page.setDefaultTimeout(10000);
   const errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     window.agentCalls = []; window.connected = false; window.agentAvailable = true;
+    window.localStorage.setItem("nutbook.agentIntegrationGuideShown", "1");
     window.testIssue = { id: "agent-test", title: "虚构课堂验收", status: "open", source_name: "sample.md", board_id: "default", result_version: null, latest_version: null };
     window.__TAURI__ = { event: { listen: async (name, listener) => { if (name === "nuts-agent-progress") window.agentListener = listener; return () => {}; } } };
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => {
@@ -20,7 +22,9 @@ try {
         case "nuts_boards": return [{ id: "default", name: "随手记" }];
         case "nuts_list": return [window.testIssue];
         case "nuts_issue_context": return { task: { goal: "整理虚构课堂资料" }, rules: { name: "随手记", text: "", version: 1 }, materials: [] };
-        case "nuts_agent_status": return { available: window.agentAvailable, connected: window.connected, active_issue: null };
+        case "get_nbskill_agent_status": return ["openclaw", "hermes", "claude-code", "codex", "workbuddy"].map(agentId => ({agentId,displayName:agentId === "workbuddy" ? "WorkBuddy" : agentId,agentDetected:true,packageStatus:"missing",runtimeStatus:"unverified"}));
+        case "nuts_agent_disconnect": window.connected = false; return;
+        case "nuts_agent_status": return { available: args?.provider === "codex" ? false : window.agentAvailable, connected: args?.provider === "codex" ? false : window.connected, active_issue: null };
         case "nuts_agent_connect": window.connected = true; return;
         case "nuts_agent_dispatch": {
           window.agentCalls.push(args);
@@ -36,14 +40,15 @@ try {
   });
   await page.goto(pathToFileURL(resolve("dist/index.html")).href);
   await page.locator("#settingsButton").click();
-  await page.locator('#settingsMenu [data-open-settings-tab="skills"]').click();
-  const connect = page.getByRole("button", { name: "连接 WorkBuddy", exact: true });
+  await page.locator('#settingsMenu [data-open-settings-tab="agents"]').click();
+  await page.locator('[data-nbskill-agent-id="workbuddy"]').click();
+  const connect = page.locator("#nutsAgentConnect");
   await connect.waitFor();
   await connect.click();
-  await page.getByText("已连接；议题开放后可交给 WorkBuddy", { exact: true }).waitFor();
+  await page.locator("#nutsAgentConnectionStatus").filter({ hasText: /^已连接$/ }).waitFor();
   await page.mouse.move(0, 0);
   assert.equal(await connect.locator("svg").count(), 1);
-  assert.equal(await connect.getAttribute("data-tooltip"), "连接 WorkBuddy");
+  assert.equal(await connect.getAttribute("data-tooltip"), "断开 WorkBuddy");
   assert.equal(await connect.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
   await page.locator("#closeSettingsButton").click();
   await page.keyboard.press("Control+n");
@@ -51,13 +56,14 @@ try {
   await page.locator("#nutsBoardCancel").click();
   await page.locator("#nutsManageIssues").click();
   await page.locator('[data-nuts-issue="agent-test"]').click();
-  const send = page.getByRole("button", { name: "交给 WorkBuddy", exact: true });
+  const send = page.getByRole("button", { name: "派发任务", exact: true });
   await send.waitFor();
   assert.equal(await send.locator("svg").count(), 1);
-  assert.equal(await send.getAttribute("data-tooltip"), "交给 WorkBuddy");
+  assert.equal(await send.getAttribute("data-tooltip"), "派发任务");
   const toolbar = page.locator('#nutsIssues [data-issue-id="agent-test"] .nuts-issue-toolbar');
   const originalHeight = await toolbar.evaluate(node => node.getBoundingClientRect().height);
   await send.click();
+  await page.getByRole("menuitem", { name: "交给 WorkBuddy", exact: true }).click();
   const cancel = page.getByRole("button", { name: "取消 WorkBuddy 任务", exact: true });
   await cancel.waitFor();
   assert.equal(await page.locator('.nuts-issue-action:visible').count(), 0);
@@ -69,11 +75,13 @@ try {
   assert.equal(await toolbar.evaluate(node => node.getBoundingClientRect().height), originalHeight);
   assert.equal(await page.locator('#nutsIssueMessage').evaluate(node => node.parentElement.classList.contains('nuts-issue-toolbar')), true);
   await send.click();
+  await page.getByRole("menuitem", { name: "交给 WorkBuddy", exact: true }).click();
   await cancel.waitFor();
   await page.evaluate(() => window.failAgent(new Error("ENOENT: no such directory /a/very/long/path".repeat(30))));
   await page.getByText("本轮文件路径不可用，请重新派发。", { exact: true }).waitFor();
   assert.equal(await toolbar.evaluate(node => node.getBoundingClientRect().height), originalHeight);
   await send.click();
+  await page.getByRole("menuitem", { name: "交给 WorkBuddy", exact: true }).click();
   await cancel.waitFor();
   await page.evaluate(() => window.finishAgent());
   await page.getByText("WorkBuddy 已交回第 1 版，请审阅。", { exact: true }).waitFor();
@@ -81,7 +89,7 @@ try {
   assert.equal(await page.locator("#nutsIssues .nuts-draft").count(), 1);
   assert.equal(await page.evaluate(() => window.agentCalls.length), 3);
   await page.locator("#settingsButton").click();
-  await page.locator('#settingsMenu [data-open-settings-tab="skills"]').click();
+  await page.locator('#settingsMenu [data-open-settings-tab="agents"]').click();
   await page.evaluate(async () => { window.agentAvailable = false; await window.nutbookNutsAgent.refresh(); });
   assert.equal(await connect.isDisabled(), true);
   assert.equal(await connect.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");

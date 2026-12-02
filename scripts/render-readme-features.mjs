@@ -199,14 +199,13 @@ async function renderAgentFlow(page, product, recorder) {
   await product.locator("#settingsScrim.open").waitFor({ state: "visible" });
   await recorder.hold(.6);
 
+  await recorder.click(product.locator("#settingsTabAgents"));
   await recorder.click(product.locator("#settingsRefreshNbskillStatusButton"));
-  await product.locator("#confirmScrim.open [data-confirm-ok]").waitFor({ state: "visible" });
-  await recorder.hold(.45);
-  await recorder.click(product.locator("#confirmScrim.open [data-confirm-ok]"), { moveSeconds: .6 });
   await product.locator('.agent-integration-help-card').waitFor({state:'visible'});
   await recorder.hold(1);
   await recorder.click(product.locator('[data-agent-integration-close]'));
   await product.locator('#confirmScrim.open').waitFor({state:'hidden'});
+  await recorder.click(product.locator("#settingsTabSkills"));
   await recorder.click(product.locator("#settingsDiscoverAgentsButton"));
   await recorder.hold(.45);
   await product.locator("#settingsAgentProjectList").getByText("sample-agent-project", { exact: true }).waitFor({ state: "visible" });

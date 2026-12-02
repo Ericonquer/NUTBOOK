@@ -1,25 +1,30 @@
 use crate::{core::nuts, state::AppState};
 
 #[tauri::command]
-pub fn nuts_agent_status(state: tauri::State<'_, AppState>) -> Result<nuts::agent::Status, String> {
-    nuts::agent::status(&state.app_data_dir)
+pub fn nuts_agent_status(state: tauri::State<'_, AppState>, provider: Option<String>) -> Result<nuts::agent::Status, String> {
+    nuts::agent::status_for(&state.app_data_dir,provider.as_deref().unwrap_or("workbuddy"))
 }
 
 #[tauri::command]
-pub async fn nuts_agent_connect(app: tauri::AppHandle) -> Result<(), String> {
+pub fn nuts_agent_disconnect(state: tauri::State<'_, AppState>, provider: Option<String>) -> Result<(), String> {
+    nuts::agent::disconnect_from(&state.app_data_dir,provider.as_deref().unwrap_or("workbuddy"))
+}
+
+#[tauri::command]
+pub async fn nuts_agent_connect(app: tauri::AppHandle, provider: Option<String>) -> Result<(), String> {
     use tauri::{Emitter, Manager};
     tauri::async_runtime::spawn_blocking(move || {
         let dir = app.state::<AppState>().app_data_dir.clone();
-        nuts::agent::connect(&dir, |value| { let _ = app.emit("nuts-agent-progress", serde_json::json!({"issue_id":"connect","event":value})); })
+        nuts::agent::connect_to(&dir, provider.as_deref().unwrap_or("workbuddy"), |value| { let _ = app.emit("nuts-agent-progress", serde_json::json!({"issue_id":"connect","provider":provider.as_deref().unwrap_or("workbuddy"),"event":value})); })
     }).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
-pub async fn nuts_agent_dispatch(app: tauri::AppHandle, issue_id: String) -> Result<i64, String> {
+pub async fn nuts_agent_dispatch(app: tauri::AppHandle, issue_id: String, provider: Option<String>) -> Result<i64, String> {
     use tauri::{Emitter, Manager};
     tauri::async_runtime::spawn_blocking(move || {
         let dir = app.state::<AppState>().app_data_dir.clone();
-        nuts::agent::dispatch(&dir, &issue_id, |value| { let _ = app.emit("nuts-agent-progress", serde_json::json!({"issue_id":issue_id,"event":value})); })
+        nuts::agent::dispatch_to(&dir, &issue_id, provider.as_deref().unwrap_or("workbuddy"), |value| { let _ = app.emit("nuts-agent-progress", serde_json::json!({"issue_id":issue_id,"event":value})); })
     }).await.map_err(|e|e.to_string())?
 }
 
