@@ -6,6 +6,7 @@ use super::{open, Result};
 
 mod codex;
 mod codex_images;
+mod documents;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS nuts_agent_sessions(issue_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
@@ -268,8 +269,11 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
     };
     let token = claim.token.clone();
     let result: Result<i64> = (|| {
+        progress(json!({"type":"stage","stage":"preparing_attachments"}));
+        let attachments = documents::prepare(dir, &claim)?;
+        progress(json!({"type":"stage","stage":"claimed"}));
         if provider=="codex" {
-            let version=codex::dispatch(dir,id,&token,&claim,&mut progress)?;
+            let version=codex::dispatch(dir,id,&token,&claim,&attachments,&mut progress)?;
             open(dir)?.execute("UPDATE nuts_agent_runs SET state='complete' WHERE issue_id=?1 AND token=?2",params![id,token]).map_err(|e|e.to_string())?;
             return Ok(version);
         }
@@ -280,6 +284,7 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         let context = round.join("context.json"); let output = round.join("draft.md");
         let mut snapshot = serde_json::to_value(&claim).map_err(|e|e.to_string())?;
         snapshot.as_object_mut().ok_or("Invalid claim")?.remove("token");
+        snapshot["document_attachments"] = serde_json::to_value(&attachments).map_err(|error| error.to_string())?;
         fs::write(&context,serde_json::to_vec_pretty(&snapshot).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         let mut readable: Vec<_> = snapshot["library_references"].as_array().into_iter().flatten()
             .chain(snapshot["images"].as_array().into_iter().flatten())
@@ -290,15 +295,12 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
             rows.collect::<rusqlite::Result<_>>().map_err(|e|e.to_string())?
         };
         for card_id in card_ids {
-            // Resolve only explicit issue attachments through the existing
-            // ownership/existence validators, never by scraping paths from prose.
-            if let Ok(path) = super::materials::system_path(dir,&claim.issue.board_id,&card_id,Some(id)) {
-                readable.push(path.to_string_lossy().into_owned());
-            } else if let Ok(path) = super::materials::markdown_path(dir,&claim.issue.board_id,&card_id,Some(id)) {
+            // Office attachments are supplied as extracted text. Only the
+            // existing Markdown material paths still need direct Read access.
+            if let Ok(path) = super::materials::markdown_path(dir,&claim.issue.board_id,&card_id,Some(id)) {
                 readable.push(path.to_string_lossy().into_owned());
             }
         }
-        progress(json!({"type":"stage","stage":"claimed"}));
         bridge(dir,json!({"mode":"dispatch","workspace":workspace,"context":context,"output":output,"readable":readable,"session_id":session}), |value| {
             if let Some(sid) = value["session_id"].as_str() {
                 db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,?2) ON CONFLICT(issue_id) DO UPDATE SET session_id=excluded.session_id",params![id,sid]).map_err(|e|e.to_string())?;
@@ -406,6 +408,72 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         status(dir).unwrap();
         assert_eq!(super::super::list(dir).unwrap()[0].status,"claimed");
         super::super::submit(dir,&id,&external.token,"External draft").unwrap();
+    }
+
+    #[test]
+    fn rejected_attachment_releases_issue_before_contacting_agent() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let id = super::super::create(dir, "Attachment retry", "source.md", "Fixture source").unwrap();
+        let path = dir.join("Legacy: sample.doc");
+        #[cfg(target_os = "windows")]
+        let path = path.with_file_name("Legacy sample.doc");
+        fs::write(&path, "Legacy fixture").unwrap();
+        super::super::materials::import_for_issue(dir, "default", &id, &path).unwrap();
+        assert_eq!(
+            dispatch_to(dir, &id, "workbuddy", |_| {}).unwrap_err(),
+            format!("NUTS_ATTACHMENT:format:{}", path.file_name().unwrap().to_str().unwrap())
+        );
+        assert_eq!(super::super::list(dir).unwrap()[0].status, "open");
+        assert!(super::super::drafts(dir, &id).unwrap().is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn live_document_attachment_contents() {
+        let sample_dir = PathBuf::from(std::env::var_os("NUTBOOK_ATTACHMENT_SAMPLES").expect("Set download sample directory"));
+        let profile = PathBuf::from(std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE").expect("Set isolated WorkBuddy profile"));
+        let samples = [
+            ("Sample PDF.pdf", "moss-kite-4061"),
+            ("Sample Word.docx", "kelp-tram-1937"),
+            ("Sample Slides.pptx", "iris-pier-5728"),
+            ("Sample Sheet.xlsx", "fern-depot-8642"),
+        ];
+        let mut failures = Vec::new();
+        for provider in ["codex", "workbuddy"] {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            if provider == "workbuddy" {
+                private_dir(&root(dir)).unwrap();
+                for name in ["login-profile", "login-home"] {
+                    let destination = name.trim_start_matches("login-");
+                    std::os::unix::fs::symlink(profile.join(name), root(dir).join(destination)).unwrap();
+                }
+            }
+            if let Err(error) = connect_to(dir, provider, |_| {}) {
+                failures.push(format!("{provider} connection: {error}"));
+                continue;
+            }
+            let id = super::super::create(dir, "Fictional attachment verification", "source.md",
+                "Return a Markdown bullet per attached file, with its original filename and the exact fictional identifier from inside that file. Mark an unavailable content value as unreadable. Do not guess.").unwrap();
+            for (name, _) in samples {
+                super::super::materials::import_for_issue(dir, "default", &id, &sample_dir.join(name)).unwrap();
+            }
+            if let Err(error) = dispatch_to(dir, &id, provider, |_| {}) {
+                failures.push(format!("{provider} dispatch: {error}"));
+                continue;
+            }
+            let draft = super::super::drafts(dir, &id).unwrap().remove(0).markdown;
+            for (name, expected) in samples {
+                let matched = draft.lines().any(|line| line.contains(name) && line.contains(expected));
+                eprintln!("{provider} {name}: {}", if matched { "matched" } else { "missing" });
+                if !matched { failures.push(format!("{provider}: {name} content missing")); }
+            }
+            let saved = super::super::save_result(dir, &id, 1, None, |path| Ok(path.to_path_buf())).unwrap();
+            assert_eq!(fs::read_to_string(saved).unwrap().trim(), draft.trim());
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
     // Explicit opt-in: uses the already authenticated temporary test profile,

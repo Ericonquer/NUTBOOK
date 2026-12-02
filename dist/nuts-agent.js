@@ -11,6 +11,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   const stageText = (stage, provider) => ({
     starting: copy(`正在启动 ${names[provider]}…`, `Starting ${names[provider]}…`),
     login: copy('请在浏览器完成 WorkBuddy 登录', 'Complete WorkBuddy login in your browser'),
+    preparing_attachments: copy('正在核对附件…', 'Checking attachments…'),
     claimed: copy(`已交给 ${names[provider]}`, `Assigned to ${names[provider]}`),
     working: copy(`${names[provider]} 正在处理…`, `${names[provider]} is working…`),
     reconnecting: copy('正在重新连接模型服务…', 'Reconnecting to the model service…'),
@@ -110,6 +111,18 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     await connectAgent(provider);
   };
   reconnect.onclick = () => connectAgent();
+  function attachmentError(detail) {
+    const match = /^NUTS_ATTACHMENT:(format|missing|limit|empty|unreadable):([\s\S]+)$/.exec(detail);
+    if (!match) return '';
+    const [, reason, name] = match;
+    switch (reason) {
+      case 'format': return copy(`“${name}” 的格式无法提取正文。请换成 PDF、DOCX、PPTX 或 XLSX，或移除后再派发。`, `Unable to extract text from “${name}” in this format. Replace it with PDF, DOCX, PPTX or XLSX, or remove it and assign again.`);
+      case 'missing': return copy(`找不到附件“${name}”。请重新添加后再派发。`, `Attachment “${name}” is missing. Add it again before assigning.`);
+      case 'limit': return copy(`“${name}” 导致本轮附件超过文件、页数或文本上限。请缩减附件后再派发。`, `Attachment “${name}” exceeds a file, page or text limit for this run. Reduce the attachments and assign again.`);
+      case 'empty': return copy(`“${name}” 没有可提取的文本。请换成含可选取文本的版本，或移除后再派发。`, `No extractable text in “${name}”. Replace it with a version containing selectable text, or remove it and assign again.`);
+      default: return copy(`无法读取“${name}” 的正文。请更换可打开且未加密的副本，或移除后再派发。`, `Unable to read text from “${name}”. Replace it with a valid, unencrypted copy, or remove it and assign again.`);
+    }
+  }
   async function dispatch(issue, provider) {
     if (running.has(issue.id)) return;
     running.set(issue.id, provider); stages.set(issue.id, 'starting'); paint(issue.id); paintConnection(); report(issue.id, '');
@@ -126,7 +139,8 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
             : detail.includes('ENOENT') ? copy('本轮文件路径不可用，请重新派发。', 'A task file is unavailable. Assign the task again.')
               : detail.includes('stopped or the task was cancelled') ? copy('任务已中断，可重新派发。', 'Task interrupted. You can assign it again.')
                 : detail.includes('did not complete the draft') ? copy('本轮未完成，请重新派发。', 'This run did not finish. Assign it again.') : errorText(error);
-      report(issue.id, message, detail);
+      const attachment = cancelling.has(issue.id) ? '' : attachmentError(detail);
+      report(issue.id, attachment || message, attachment || detail);
     } finally {
       running.delete(issue.id); cancelling.delete(issue.id); stages.delete(issue.id); paint(issue.id);
       await refreshIssues(); await refresh(provider);
