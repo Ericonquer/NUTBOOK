@@ -153,6 +153,7 @@ The installer bundles no Node.js or browser, only the Playwright driver and publ
 ## Documentation and Contributing
 
 - [User guide](./docs/guides/user-guide.md): installation, intake, shortcuts, and common questions.
+- [NUTS candidate workflow](./docs/guides/nuts-candidate-workflow.md) (Chinese) · scheduled delivery, feedback, and Skill setup.
 - [Development guide](./docs/guides/development.md): source builds, checks, and Nutbook CLI.
 - [Release process](./docs/guides/releasing.md): PR checks, version tags, installers, and Releases.
 - [Issues and suggestions](https://github.com/Ericonquer/NUTBOOK/issues) · [Contribute](https://github.com/Ericonquer/NUTBOOK/pulls)

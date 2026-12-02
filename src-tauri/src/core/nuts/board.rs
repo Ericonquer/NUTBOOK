@@ -1,7 +1,7 @@
-use std::path::Path;
+use std::{collections::HashSet, path::Path};
 
 use rusqlite::{params, TransactionBehavior};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{open, validate_markdown, Result};
@@ -455,9 +455,46 @@ pub fn create_issue(
     template: Option<&str>,
     goal: &str,
 ) -> Result<String> {
+    create_issue_on_board(data_dir, board_id, title, card_ids, template, goal, &[])
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct IssueCardPosition {
+    id: String,
+    from_x: i64,
+    from_y: i64,
+    x: i64,
+    y: i64,
+}
+
+pub fn create_issue_on_board(
+    data_dir: &Path,
+    board_id: &str,
+    title: &str,
+    card_ids: &[String],
+    template: Option<&str>,
+    goal: &str,
+    positions: &[IssueCardPosition],
+) -> Result<String> {
+    if !positions.is_empty()
+        && (positions.len() != card_ids.len()
+            || positions.iter().map(|position| &position.id).collect::<HashSet<_>>().len() != positions.len())
+    {
+        return Err("The layout must include each selected card once".into());
+    }
     let mut db = open(data_dir)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
     let id = create_issue_in(&tx, board_id, title, card_ids, template, goal)?;
+    for position in positions {
+        let changed = tx.execute(
+            "UPDATE board_cards SET x=?1, y=?2 WHERE id=?3 AND issue_id=?4 AND x=?5 AND y=?6",
+            params![position.x, position.y, position.id, id, position.from_x, position.from_y],
+        ).map_err(|error| error.to_string())?;
+        if changed != 1 {
+            return Err("A selected card moved or changed. Review the selection and try again.".into());
+        }
+    }
     tx.commit().map_err(|e| e.to_string())?;
     Ok(id)
 }
@@ -585,6 +622,41 @@ pub fn open_issue(data_dir: &Path, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn creating_issue_commits_layout_with_membership_and_rolls_back_stale_positions() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/nuts");
+        let first = super::super::materials::import(
+            data, DEFAULT, &fixtures.join("classroom-observation.md"), 24, 52,
+        ).unwrap();
+        let second = super::super::materials::import(
+            data, DEFAULT, &fixtures.join("classroom-follow-up.md"), 46, 74,
+        ).unwrap();
+        let neighbor = add(data, DEFAULT, "Nearby note", "Stay put", "note", 500, 52).unwrap();
+        let members = [first.clone(), second.clone()];
+        let mut positions = [
+            IssueCardPosition { id: first, from_x: 24, from_y: 52, x: 24, y: 52 },
+            IssueCardPosition { id: second, from_x: 45, from_y: 74, x: 268, y: 52 },
+        ];
+        assert!(create_issue_on_board(data, DEFAULT, "Lesson", &members, None, "", &positions).is_err());
+        let cards = list(data, DEFAULT).unwrap();
+        assert_eq!((cards[1].x, cards[1].y), (46, 74));
+        assert!(cards.iter().all(|card| card.issue_id.is_none()));
+        assert!(crate::core::nuts::list(data).unwrap().is_empty());
+
+        positions[1].from_x = 46;
+        let issue = create_issue_on_board(data, DEFAULT, "Lesson", &members, None, "", &positions).unwrap();
+        let cards = list(data, DEFAULT).unwrap();
+        for position in positions {
+            let saved = cards.iter().find(|card| card.id == position.id).unwrap();
+            assert_eq!(saved.issue_id.as_deref(), Some(issue.as_str()));
+            assert_eq!((saved.x, saved.y), (position.x, position.y));
+        }
+        let saved = cards.iter().find(|card| card.id == neighbor).unwrap();
+        assert_eq!((saved.x, saved.y, saved.issue_id.as_deref()), (500, 52, None));
+    }
+
     #[test]
     fn standalone_notes_take_separate_positions_on_the_selected_board() {
         let temp = tempfile::tempdir().unwrap();

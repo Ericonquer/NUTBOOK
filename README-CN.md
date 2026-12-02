@@ -153,6 +153,7 @@ NUTBOOK 支持 **Codex、Claude Code、OpenClaw、Hermes 和 WorkBuddy**，把�
 ## 文档与贡献
 
 - [使用指南](./docs/guides/user-guide-cn.md)：安装、资料接入、快捷键与常见问题。
+- [NUTS 候选工作流](./docs/guides/nuts-candidate-workflow.md) · 定时投递、候选反馈和 Skill 安装升级。
 - [开发指南](./docs/guides/development-cn.md)：源码运行、构建、检查与 Nutbook CLI。
 - [发布流程](./docs/guides/releasing-cn.md)：PR 检查、版本 tag、安装包与 Release。
 - [反馈问题或建议](https://github.com/Ericonquer/NUTBOOK/issues) · [参与贡献](https://github.com/Ericonquer/NUTBOOK/pulls)

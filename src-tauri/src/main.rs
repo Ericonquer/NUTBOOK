@@ -426,6 +426,8 @@ fn main() {
             commands::nuts::nuts_candidate_batch_decide,
             commands::nuts::nuts_candidate_restore,
             commands::nuts::nuts_candidate_create_issue,
+            commands::nuts::nuts_candidate_request_revision,
+            commands::nuts::nuts_candidate_withdraw_revision,
             commands::nuts::nuts_candidate_decide,
             commands::nuts::nuts_search_cards,
             commands::nuts::nuts_board_note,

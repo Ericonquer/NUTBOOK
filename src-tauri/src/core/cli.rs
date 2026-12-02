@@ -264,11 +264,13 @@ pub fn deploy_bundled_cli(app_data: &Path, resource_dir: Option<&Path>) -> Resul
 fn bundled_cli_source(current: &Path, resource_dir: Option<&Path>) -> Option<PathBuf> {
     let canonical_current = current.canonicalize().ok()?;
     let internal = if cfg!(windows) { "nutbook-cli-bin.exe" } else { "nutbook-cli-bin" };
-    [
-        resource_dir.map(|directory| directory.join("nutbook-cli").join(cli_binary_name())),
-        current.parent().map(|parent| parent.join(internal)),
-        current.parent().map(|parent| parent.join(cli_binary_name())),
-    ].into_iter().flatten().find(|candidate| {
+    let resource = resource_dir.map(|directory| directory.join("nutbook-cli").join(cli_binary_name()));
+    let sibling = current.parent().map(|parent| parent.join(internal));
+    // Development builds can have a stale generated release resource with the same version.
+    // Prefer the CLI built alongside the debug desktop executable.
+    let (first, second) = if cfg!(debug_assertions) { (sibling, resource) } else { (resource, sibling) };
+    [first, second, current.parent().map(|parent| parent.join(cli_binary_name()))]
+        .into_iter().flatten().find(|candidate| {
         fs::symlink_metadata(candidate).is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
             && candidate.canonicalize().is_ok_and(|path| path != canonical_current)
             && is_console_cli_image(candidate)

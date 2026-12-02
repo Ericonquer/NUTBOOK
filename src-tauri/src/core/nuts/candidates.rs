@@ -18,7 +18,14 @@ CREATE TABLE IF NOT EXISTS nuts_candidate_batches (
  UNIQUE(board_id,batch_id)
 );
 INSERT OR IGNORE INTO nuts_candidate_batches (id,board_id,batch_id,title,summary)
- SELECT MIN(id),board_id,batch_id,batch_id,'' FROM nuts_candidates GROUP BY board_id,batch_id;";
+ SELECT MIN(id),board_id,batch_id,batch_id,'' FROM nuts_candidates GROUP BY board_id,batch_id;
+CREATE TABLE IF NOT EXISTS nuts_candidate_revisions (
+ candidate_id TEXT NOT NULL, version INTEGER NOT NULL, feedback TEXT NOT NULL,
+ state TEXT NOT NULL DEFAULT 'queued', token TEXT, expires_at INTEGER, payload TEXT,
+ PRIMARY KEY(candidate_id,version)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS nuts_candidate_revision_active
+ ON nuts_candidate_revisions(candidate_id) WHERE state IN ('queued','claimed');";
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -31,7 +38,7 @@ pub struct Batch {
     items: Vec<Item>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Item {
     key: String,
@@ -44,6 +51,9 @@ pub struct Item {
 
 #[derive(Serialize)]
 pub struct Candidate {
+    original: Item,
+    version: i64,
+    revisions: Vec<Revision>,
     id: String,
     batch_id: String,
     item: Item,
@@ -52,13 +62,30 @@ pub struct Candidate {
     issue_id: Option<String>,
 }
 
+#[derive(Deserialize, Serialize)]
+struct Revision {
+    version: i64,
+    feedback: String,
+    state: String,
+    item: Option<Item>,
+}
+
+const CURRENT_ITEM: &str = "SELECT version,payload FROM nuts_candidate_revisions
+    WHERE candidate_id=?1 AND state='submitted' ORDER BY version DESC LIMIT 1";
+
 fn list_in(db: &rusqlite::Connection, board_id: &str) -> Result<Vec<Candidate>> {
     let mut query = db
         .prepare(
             "SELECT c.id, c.batch_id, c.payload,
          CASE WHEN b.issue_id IS NOT NULL THEN 'issue'
               WHEN c.card_id IS NOT NULL AND b.id IS NULL THEN 'removed'
-              ELSE c.state END, c.card_id, b.issue_id
+              ELSE c.state END, c.card_id, b.issue_id,
+         (SELECT json_group_array(json_object('version',version,'feedback',feedback,'state',state,'item',json(payload)))
+          FROM (SELECT version,feedback,
+                    CASE WHEN state='claimed' AND expires_at<=CAST(strftime('%s','now') AS INTEGER)
+                         THEN 'queued' ELSE state END AS state,
+                    payload FROM nuts_candidate_revisions
+                WHERE candidate_id=c.id ORDER BY version))
          FROM nuts_candidates c LEFT JOIN board_cards b ON b.id=c.card_id
          WHERE c.board_id=?1 ORDER BY c.rowid DESC",
         )
@@ -72,13 +99,29 @@ fn list_in(db: &rusqlite::Connection, board_id: &str) -> Result<Vec<Candidate>> 
                 row.get::<_, String>(3)?,
                 row.get::<_, Option<String>>(4)?,
                 row.get::<_, Option<String>>(5)?,
+                row.get::<_, String>(6)?,
             ))
         })
         .map_err(|e| e.to_string())?;
     rows.map(|row| {
-        let (id, batch_id, payload, state, card_id, issue_id) = row.map_err(|e| e.to_string())?;
-        let item = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let (id, batch_id, payload, state, card_id, issue_id, history) =
+            row.map_err(|e| e.to_string())?;
+        let original: Item = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+        let revisions: Vec<Revision> = serde_json::from_str(&history).map_err(|e| e.to_string())?;
+        let (version, item) = revisions
+            .iter()
+            .rev()
+            .find_map(|round| {
+                round
+                    .item
+                    .as_ref()
+                    .map(|item| (round.version, item.clone()))
+            })
+            .unwrap_or_else(|| (1, original.clone()));
         Ok(Candidate {
+            original,
+            version,
+            revisions,
             id,
             batch_id,
             item,
@@ -148,6 +191,31 @@ pub fn intake_delivery(data_dir: &Path, board_id: &str, batch: Batch) -> Result<
         .ok_or_else(|| "Delivery is no longer available".into())
 }
 
+fn validate_item(item: &Item) -> Result<()> {
+    if item.key.trim().is_empty()
+        || item.key.len() > 200
+        || item.title.trim().is_empty()
+        || item.title.chars().count() > 200
+        || item.reason.trim().is_empty()
+        || item.reason.chars().count() > 1000
+    {
+        return Err("Each candidate needs a unique key, title up to 200 characters and reason up to 1000 characters".into());
+    }
+    super::validate_markdown(&item.markdown)?;
+    if let Some(link) = &item.url {
+        let url = url::Url::parse(link).map_err(|_| "Invalid candidate URL")?;
+        if link.len() > 4096
+            || !matches!(url.scheme(), "http" | "https")
+            || !url.has_host()
+            || !url.username().is_empty()
+            || url.password().is_some()
+        {
+            return Err("Candidate URLs must use HTTP or HTTPS without credentials".into());
+        }
+    }
+    Ok(())
+}
+
 pub fn intake(data_dir: &Path, board_id: &str, mut batch: Batch) -> Result<Vec<Candidate>> {
     if batch.batch_id.trim().is_empty()
         || batch.batch_id.len() > 200
@@ -160,27 +228,9 @@ pub fn intake(data_dir: &Path, board_id: &str, mut batch: Batch) -> Result<Vec<C
     }
     let mut keys = HashSet::new();
     for item in &batch.items {
-        if item.key.trim().is_empty()
-            || item.key.len() > 200
-            || !keys.insert(&item.key)
-            || item.title.trim().is_empty()
-            || item.title.chars().count() > 200
-            || item.reason.trim().is_empty()
-            || item.reason.chars().count() > 1000
-        {
-            return Err("Each candidate needs a unique key, title up to 200 characters and reason up to 1000 characters".into());
-        }
-        super::validate_markdown(&item.markdown)?;
-        if let Some(link) = &item.url {
-            let url = url::Url::parse(link).map_err(|_| "Invalid candidate URL")?;
-            if link.len() > 4096
-                || !matches!(url.scheme(), "http" | "https")
-                || !url.has_host()
-                || !url.username().is_empty()
-                || url.password().is_some()
-            {
-                return Err("Candidate URLs must use HTTP or HTTPS without credentials".into());
-            }
+        validate_item(item)?;
+        if !keys.insert(&item.key) {
+            return Err("Each candidate needs a unique key".into());
         }
     }
     let mut db = open(data_dir)?;
@@ -258,6 +308,7 @@ pub fn decide_many(
     batch_id: &str,
     ids: &[String],
     action: &str,
+    expected_version: Option<i64>,
 ) -> Result<()> {
     if ids.is_empty() || ids.len() > 100 || !matches!(action, "place" | "hold" | "pending") {
         return Err("Select 1 to 100 candidates and a valid action".into());
@@ -267,6 +318,12 @@ pub fn decide_many(
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
     board::ensure_board(&tx, board_id)?;
+    if let Some(version) = expected_version {
+        if ids.len() != 1 {
+            return Err("Expected a single candidate for a version check".into());
+        }
+        check_version(&tx, &ids[0], version)?;
+    }
     for id in ids {
         let belongs: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM nuts_candidates c JOIN nuts_candidate_batches b ON c.board_id=b.board_id AND c.batch_id=b.batch_id WHERE c.id=?1 AND b.id=?2 AND b.board_id=?3)",
             params![id,batch_id,board_id], |row| row.get(0)).map_err(|e| e.to_string())?;
@@ -298,6 +355,7 @@ pub fn create_issue(
     board_id: &str,
     id: &str,
     expected_card_id: Option<&str>,
+    expected_version: i64,
     title: &str,
     template: Option<&str>,
     goal: &str,
@@ -331,6 +389,7 @@ pub fn create_issue(
     if card.as_deref() != expected_card_id {
         return Err("Candidate changed. Reopen the create issue dialog.".into());
     }
+    check_version(&tx, id, expected_version)?;
     decide_in(&tx, board_id, id, "place", card.as_deref())?;
     let placed: String = tx
         .query_row(
@@ -377,8 +436,14 @@ fn decide_in(
     } else if removed_card_id.is_some() {
         return Err("The removed card has changed. Refresh this delivery.".into());
     }
+    if active_revision(tx, id)?.is_some() {
+        return Err("Withdraw the revision request or wait for the revised candidate".into());
+    }
     let mut card_id = None;
     if action == "place" {
+        let payload = current_revision(tx, id)?
+            .map(|(_, payload)| payload)
+            .unwrap_or(payload);
         let item: Item = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
         let mut markdown = item.markdown;
         if let Some(url) = item.url {
@@ -407,6 +472,213 @@ fn decide_in(
     )
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+fn current_revision(db: &rusqlite::Connection, id: &str) -> Result<Option<(i64, String)>> {
+    db.query_row(CURRENT_ITEM, [id], |row| Ok((row.get(0)?, row.get(1)?)))
+        .optional()
+        .map_err(|e| e.to_string())
+}
+
+fn check_version(db: &rusqlite::Connection, id: &str, version: i64) -> Result<()> {
+    if current_revision(db, id)?.map_or(1, |(number, _)| number) != version {
+        return Err("Candidate version changed. Refresh the delivery and try again.".into());
+    }
+    Ok(())
+}
+
+fn active_revision(db: &rusqlite::Connection, id: &str) -> Result<Option<i64>> {
+    db.query_row(
+        "SELECT version FROM nuts_candidate_revisions WHERE candidate_id=?1 AND state IN ('queued','claimed')",
+        [id],
+        |row| row.get(0),
+    )
+    .optional()
+    .map_err(|e| e.to_string())
+}
+
+pub fn request_revision(
+    data_dir: &Path,
+    board_id: &str,
+    id: &str,
+    expected_version: i64,
+    feedback: &str,
+) -> Result<()> {
+    let feedback = feedback.trim();
+    if feedback.is_empty() || feedback.chars().count() > 4000 || feedback.contains('\0') {
+        return Err("Provide feedback up to 4000 characters".into());
+    }
+    let mut db = open(data_dir)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let available: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM nuts_candidates WHERE id=?1 AND board_id=?2 AND card_id IS NULL)",
+        params![id, board_id], |row| row.get(0),
+    ).map_err(|e| e.to_string())?;
+    if !available {
+        return Err("Only candidates without a linked card or issue can be sent back".into());
+    }
+    check_version(&tx, id, expected_version)?;
+    if active_revision(&tx, id)?.is_some() {
+        return Err("This candidate already has a revision request".into());
+    }
+    tx.execute(
+        "INSERT INTO nuts_candidate_revisions(candidate_id,version,feedback)
+         SELECT ?1,COALESCE(MAX(version),1)+1,?2 FROM nuts_candidate_revisions WHERE candidate_id=?1",
+        params![id, feedback],
+    ).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+pub fn withdraw_revision(data_dir: &Path, board_id: &str, id: &str, version: i64) -> Result<()> {
+    let db = open(data_dir)?;
+    let changed = db
+        .execute(
+            "UPDATE nuts_candidate_revisions SET state='withdrawn', token=NULL, expires_at=NULL
+         WHERE candidate_id=?1 AND version=?2 AND state IN ('queued','claimed')
+         AND EXISTS(SELECT 1 FROM nuts_candidates WHERE id=?1 AND board_id=?3)",
+            params![id, version, board_id],
+        )
+        .map_err(|e| e.to_string())?;
+    if changed == 0 {
+        return Err("This revision request is no longer open".into());
+    }
+    Ok(())
+}
+
+#[derive(Serialize)]
+pub struct RevisionClaim {
+    candidate_id: String,
+    board_id: String,
+    batch_id: String,
+    version: i64,
+    token: String,
+    expires_at: i64,
+    feedback: String,
+    item: Item,
+}
+
+pub fn claim_revision(
+    data_dir: &Path,
+    board_id: &str,
+    id: Option<&str>,
+) -> Result<Option<RevisionClaim>> {
+    let mut db = open(data_dir)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    board::ensure_board(&tx, board_id)?;
+    let now = chrono::Utc::now().timestamp();
+    let pending = tx
+        .query_row(
+            "SELECT c.id,c.batch_id,c.payload,r.version,r.feedback
+         FROM nuts_candidate_revisions r JOIN nuts_candidates c ON c.id=r.candidate_id
+         WHERE c.board_id=?1 AND (?2 IS NULL OR c.id=?2)
+           AND (r.state='queued' OR (r.state='claimed' AND r.expires_at<=?3))
+         ORDER BY r.rowid LIMIT 1",
+            params![board_id, id, now],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    let Some((candidate_id, batch_id, original, version, feedback)) = pending else {
+        return Ok(None);
+    };
+    let payload = current_revision(&tx, &candidate_id)?
+        .map(|(_, payload)| payload)
+        .unwrap_or(original);
+    let item = serde_json::from_str(&payload).map_err(|e| e.to_string())?;
+    let token = Uuid::new_v4().to_string();
+    let expires_at = now + 3600;
+    tx.execute(
+        "UPDATE nuts_candidate_revisions SET state='claimed', token=?3, expires_at=?4
+         WHERE candidate_id=?1 AND version=?2",
+        params![candidate_id, version, token, expires_at],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(Some(RevisionClaim {
+        candidate_id,
+        board_id: board_id.to_owned(),
+        batch_id,
+        version,
+        token,
+        expires_at,
+        feedback,
+        item,
+    }))
+}
+
+pub fn submit_revision(
+    data_dir: &Path,
+    board_id: &str,
+    id: &str,
+    token: &str,
+    item: Item,
+) -> Result<i64> {
+    validate_item(&item)?;
+    let mut db = open(data_dir)?;
+    let tx = db
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let (key, version, state, expires_at, previous): (
+        String,
+        i64,
+        String,
+        Option<i64>,
+        Option<String>,
+    ) = tx
+        .query_row(
+            "SELECT c.item_key,r.version,r.state,r.expires_at,r.payload
+             FROM nuts_candidate_revisions r JOIN nuts_candidates c ON c.id=r.candidate_id
+             WHERE c.id=?1 AND c.board_id=?2 AND r.token=?3",
+            params![id, board_id, token],
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .ok_or("Candidate claim is no longer valid")?;
+    if item.key != key {
+        return Err("Keep the original candidate key".into());
+    }
+    let payload = serde_json::to_string(&item).map_err(|e| e.to_string())?;
+    if state == "submitted" {
+        return if previous.as_deref() == Some(&payload) {
+            Ok(version)
+        } else {
+            Err("This claim already submitted different content".into())
+        };
+    }
+    if state != "claimed" || expires_at.is_none_or(|at| at <= chrono::Utc::now().timestamp()) {
+        return Err(
+            "Candidate claim expired. Claim the same candidate again before submitting.".into(),
+        );
+    }
+    tx.execute(
+        "UPDATE nuts_candidate_revisions SET state='submitted', payload=?3, expires_at=NULL
+         WHERE candidate_id=?1 AND version=?2",
+        params![id, version, payload],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(version)
 }
 
 #[cfg(test)]
@@ -525,12 +797,13 @@ mod tests {
             "default",
             &delivery.id,
             &[ids[0].clone(), "missing".into()],
-            "place"
+            "place",
+            None
         )
         .is_err());
         assert!(board::list(data, "default").unwrap().is_empty());
-        decide_many(data, "default", &delivery.id, &ids, "place").unwrap();
-        decide_many(data, "default", &delivery.id, &ids, "place").unwrap();
+        decide_many(data, "default", &delivery.id, &ids, "place", None).unwrap();
+        decide_many(data, "default", &delivery.id, &ids, "place", None).unwrap();
         assert_eq!(board::list(data, "default").unwrap().len(), 2);
         let mut retry = batch();
         retry.title = "本周教学选题".into();
@@ -580,12 +853,13 @@ mod tests {
         let data = dir.path();
         let rows = intake(data, "default", batch()).unwrap();
         let id = &rows[0].id;
-        assert!(create_issue(data, "default", id, None, "", None, "整理提纲").is_err());
+        assert!(create_issue(data, "default", id, None, 1, "", None, "整理提纲").is_err());
         assert!(board::list(data, "default").unwrap().is_empty());
         assert_eq!(list(data, "default").unwrap()[0].state, "pending");
-        let issue = create_issue(data, "default", id, None, "研究计划", None, "整理提纲").unwrap();
+        let issue =
+            create_issue(data, "default", id, None, 1, "研究计划", None, "整理提纲").unwrap();
         assert_eq!(
-            create_issue(data, "default", id, None, "研究计划", None, "整理提纲").unwrap(),
+            create_issue(data, "default", id, None, 1, "研究计划", None, "整理提纲").unwrap(),
             issue
         );
         assert_eq!(board::list(data, "default").unwrap().len(), 1);
@@ -607,6 +881,7 @@ mod tests {
             "default",
             second,
             Some(&card),
+            1,
             "已有卡片成题",
             None,
             "",

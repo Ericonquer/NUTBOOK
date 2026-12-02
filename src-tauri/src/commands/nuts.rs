@@ -340,14 +340,16 @@ pub fn nuts_board_issue(
     card_ids: Vec<String>,
     template: Option<String>,
     goal: String,
+    positions: Option<Vec<nuts::board::IssueCardPosition>>,
 ) -> Result<String, String> {
-    nuts::board::create_issue(
+    nuts::board::create_issue_on_board(
         &state.app_data_dir,
         &board_id,
         &title,
         &card_ids,
         template.as_deref(),
         &goal,
+        positions.as_deref().unwrap_or_default(),
     )
 }
 
@@ -803,8 +805,8 @@ pub fn nuts_candidate_batches(state: tauri::State<'_, AppState>, board_id: Strin
 }
 
 #[tauri::command]
-pub fn nuts_candidate_batch_decide(state: tauri::State<'_, AppState>, board_id: String, batch_id: String, candidate_ids: Vec<String>, action: String) -> Result<(), String> {
-    nuts::candidates::decide_many(&state.app_data_dir, &board_id, &batch_id, &candidate_ids, &action)
+pub fn nuts_candidate_batch_decide(state: tauri::State<'_, AppState>, board_id: String, batch_id: String, candidate_ids: Vec<String>, action: String, expected_version: Option<i64>) -> Result<(), String> {
+    nuts::candidates::decide_many(&state.app_data_dir, &board_id, &batch_id, &candidate_ids, &action, expected_version)
 }
 
 #[tauri::command]
@@ -813,6 +815,16 @@ pub fn nuts_candidate_restore(state: tauri::State<'_, AppState>, board_id: Strin
 }
 
 #[tauri::command]
-pub fn nuts_candidate_create_issue(state: tauri::State<'_, AppState>, board_id: String, id: String, expected_card_id: Option<String>, title: String, template: Option<String>, goal: String) -> Result<String, String> {
-    nuts::candidates::create_issue(&state.app_data_dir, &board_id, &id, expected_card_id.as_deref(), &title, template.as_deref(), &goal)
+pub fn nuts_candidate_create_issue(state: tauri::State<'_, AppState>, board_id: String, id: String, expected_card_id: Option<String>, expected_version: i64, title: String, template: Option<String>, goal: String) -> Result<String, String> {
+    nuts::candidates::create_issue(&state.app_data_dir, &board_id, &id, expected_card_id.as_deref(), expected_version, &title, template.as_deref(), &goal)
+}
+
+#[tauri::command]
+pub fn nuts_candidate_request_revision(state: tauri::State<'_, AppState>, board_id: String, id: String, expected_version: i64, feedback: String) -> Result<(), String> {
+    nuts::candidates::request_revision(&state.app_data_dir, &board_id, &id, expected_version, &feedback)
+}
+
+#[tauri::command]
+pub fn nuts_candidate_withdraw_revision(state: tauri::State<'_, AppState>, board_id: String, id: String, version: i64) -> Result<(), String> {
+    nuts::candidates::withdraw_revision(&state.app_data_dir, &board_id, &id, version)
 }
