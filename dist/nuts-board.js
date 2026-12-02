@@ -408,6 +408,80 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     }
   }
 
+  function arrangeIssueCards(ids) {
+    if (ids.length < 2) return [];
+    const members = ids.map(id => cards.get(id));
+    if (members.some(card => !card || card.issue_id)) {
+      throw new Error(copy("选中的卡片已经变化，请重新选择。", "The selected cards have changed. Select them again."));
+    }
+    // Reserve enough room for images whose thumbnails have not finished loading.
+    const dimensions = card => {
+      if (imageKinds.has(card.kind) && !thumbnails.has(card.id)) {
+        const factor = (card.image_scale ?? 100) / 100;
+        return { width: Math.max(220, Math.round(440 * factor) + 12), height: Math.max(116, Math.round(480 * factor) + 42) };
+      }
+      return { width: cardWidth(card), height: cardHeight(card) };
+    };
+    const gap = 24;
+    const columns = Math.min(3, Math.ceil(Math.sqrt(members.length)));
+    const left = Math.min(...members.map(card => card.x));
+    const top = Math.min(...members.map(card => card.y));
+    // Use the board's reading order while keeping the issue material order intact.
+    members.sort((a, b) => a.y - b.y || a.x - b.x);
+    const columnWidths = Array(columns).fill(0);
+    const rowHeights = Array(Math.ceil(members.length / columns)).fill(0);
+    for (const [index, card] of members.entries()) {
+      const { width, height } = dimensions(card);
+      const column = index % columns;
+      const row = Math.floor(index / columns);
+      columnWidths[column] = Math.max(columnWidths[column], width);
+      rowHeights[row] = Math.max(rowHeights[row], height);
+    }
+    const offsets = sizes => {
+      let offset = 0;
+      return sizes.map(size => {
+        const start = offset;
+        offset += size + gap;
+        return start;
+      });
+    };
+    const xOffsets = offsets(columnWidths);
+    const yOffsets = offsets(rowHeights);
+    const frame = {
+      x: left - 10, y: top - groupHeaderSpace,
+      width: xOffsets.at(-1) + columnWidths.at(-1) + 20,
+      height: yOffsets.at(-1) + rowHeights.at(-1) + groupHeaderSpace + 10,
+    };
+    const selectedIds = new Set(ids);
+    const obstacles = [...cards.values()].filter(card => !selectedIds.has(card.id))
+      .map(card => ({ x: card.x, y: card.y, ...dimensions(card) }));
+    for (const group of groupLayer.children) {
+      obstacles.push({ x: group.offsetLeft, y: group.offsetTop, width: group.offsetWidth, height: group.offsetHeight });
+    }
+    // Move the whole folder to the nearer open space if its footprint intersects the board.
+    const advance = (axis, other, size, otherSize) => {
+      const aligned = obstacles.filter(item =>
+        frame[other] < item[other] + item[otherSize] + gap &&
+        frame[other] + frame[otherSize] + gap > item[other]);
+      aligned.sort((a, b) => a[axis] - b[axis]);
+      let start = frame[axis];
+      for (const item of aligned) {
+        if (start + frame[size] + gap <= item[axis]) break;
+        start = Math.max(start, item[axis] + item[size] + gap);
+      }
+      return start - frame[axis];
+    };
+    const right = advance("x", "y", "width", "height");
+    const below = advance("y", "x", "height", "width");
+    const dx = right < below ? right : 0;
+    const dy = right < below ? 0 : below;
+    return members.map((card, index) => ({
+      id: card.id, fromX: card.x, fromY: card.y,
+      x: left + dx + xOffsets[index % columns],
+      y: top + dy + yOffsets[Math.floor(index / columns)],
+    }));
+  }
+
   function position(card, x, y) {
     card.x = Math.round(x);
     card.y = Math.round(y);
@@ -717,7 +791,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         const args = { boardId: editor.boardId, title: input, template: issueTemplate.value || null, goal: issueGoal.value };
         const id = candidate
           ? await invoke("nuts_candidate_create_issue", { ...args, id: candidate.id, expectedCardId: candidate.card_id, expectedVersion: candidate.version ?? 1 })
-          : await invoke("nuts_board_issue", { ...args, cardIds: editor.ids });
+          : await invoke("nuts_board_issue", { ...args, cardIds: editor.ids, positions: arrangeIssueCards(editor.ids) });
         if (!candidate) selected.clear();
         closeForm(id);
         if (!candidate) await refreshIssues(id);
@@ -725,6 +799,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       }
     } catch (error) {
       document.getElementById("nutsCaptureError").textContent = String(error);
+      if (editor?.kind === "issue" && !editor.candidate && visible()) void reload().catch(report);
     }
     finally {
       submit.disabled = false;

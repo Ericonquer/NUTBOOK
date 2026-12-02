@@ -340,14 +340,16 @@ pub fn nuts_board_issue(
     card_ids: Vec<String>,
     template: Option<String>,
     goal: String,
+    positions: Option<Vec<nuts::board::IssueCardPosition>>,
 ) -> Result<String, String> {
-    nuts::board::create_issue(
+    nuts::board::create_issue_on_board(
         &state.app_data_dir,
         &board_id,
         &title,
         &card_ids,
         template.as_deref(),
         &goal,
+        positions.as_deref().unwrap_or_default(),
     )
 }
 
