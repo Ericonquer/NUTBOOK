@@ -437,6 +437,7 @@ fn main() {
             commands::nuts::nuts_board_link,
             commands::nuts::nuts_refresh_link_preview,
             commands::nuts::nuts_image_thumbnail,
+            commands::nuts::nuts_copy_material_image,
             commands::nuts::nuts_paste_image,
             commands::nuts::nuts_image_usage,
             commands::nuts::nuts_remove_board_cards,

@@ -27480,7 +27480,7 @@ if (!chipTipController) {
         return remove;
       }
 
-      function nutsMaterialRow(material, onRemove, extra, open, openLabel = nutsCopy("打开原文", "Open original")) {
+      function nutsMaterialRow(material, onRemove, extra, open, openLabel = nutsCopy("打开原文", "Open original"), copyImage) {
         const row = document.createElement("div");
         row.className = "nuts-material-link-row";
         row.append(material);
@@ -27490,6 +27490,18 @@ if (!chipTipController) {
           button.dataset.nutsMaterialAction = "open";
           setNutsIssueIcon(button, "external", openLabel);
           button.onclick = open;
+          row.append(button);
+        }
+        if (copyImage) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.nutsMaterialAction = "copy-image";
+          setNutsIssueIcon(button, "copy", nutsCopy("复制图片", "Copy image"));
+          button.onclick = async () => {
+            button.disabled = true;
+            try { await copyImage(); }
+            finally { button.disabled = false; }
+          };
           row.append(button);
         }
         if (extra) row.append(extra);
@@ -27523,6 +27535,16 @@ if (!chipTipController) {
         }
       }
 
+      async function copyNutsMaterialImage(card, boardId, issueId = null) {
+        try {
+          await invoke("nuts_copy_material_image", { boardId, cardId: card.id, issueId });
+          showToast(nutsCopy("已复制图片", "Image copied"));
+        } catch (error) {
+          const message = normalizeError(error);
+          showToast(nutsCopy(`无法复制图片：${message}`, `Could not copy image: ${message}`));
+        }
+      }
+
       function renderNutsInputs(container, entries, issueId, boardId) {
         for (const card of entries) {
           const remove = () => nutsBoard.confirmRemoval(boardId, [card.id], issueId);
@@ -27544,17 +27566,19 @@ if (!chipTipController) {
             continue;
           }
           const link = card.kind === "link";
+          const image = ["png", "jpg", "jpeg", "gif", "webp"].includes(card.kind);
           const systemFile = isNutsSystemMaterial(card);
           const action = link ? () => invoke("open_external_url_command", { payload: { url: card.body } })
             .catch(error => { nutsMessage.textContent = normalizeError(error); })
-            : card.kind === "markdown" || systemFile ? () => openNutsMaterial(card, boardId, issueId) : undefined;
-          const file = nutsIssueFile(card.title, link ? nutsCopy("链接", "Link") : card.kind.toUpperCase(), card.kind, systemFile ? undefined : action, card.body);
+            : card.kind === "markdown" || systemFile || image ? () => openNutsMaterial(card, boardId, issueId) : undefined;
+          const file = nutsIssueFile(card.title, link ? nutsCopy("链接", "Link") : card.kind.toUpperCase(), card.kind, systemFile || image ? undefined : action, card.body);
           if (link) file.classList.add("nuts-external-material");
-          const usage = ["png", "jpg", "jpeg", "gif", "webp"].includes(card.kind)
-            ? nutsImageUsageButton(card, boardId, issueId) : null;
-          const openLabel = systemFile ? nutsCopy("用系统默认应用打开", "Open in the default app")
-            : card.kind === "markdown" ? nutsCopy("打开 Markdown", "Open Markdown") : undefined;
-          container.append(nutsMaterialRow(file, remove, usage, action, openLabel));
+          const usage = image ? nutsImageUsageButton(card, boardId, issueId) : null;
+          const openLabel = image ? nutsCopy("打开图片", "Open image")
+            : systemFile ? nutsCopy("用系统默认应用打开", "Open in the default app")
+              : card.kind === "markdown" ? nutsCopy("打开 Markdown", "Open Markdown") : undefined;
+          const copyImage = image ? () => copyNutsMaterialImage(card, boardId, issueId) : null;
+          container.append(nutsMaterialRow(file, remove, usage, action, openLabel, copyImage));
         }
       }
 
@@ -27803,6 +27827,7 @@ if (!chipTipController) {
         imageUsageButton: nutsImageUsageButton,
         systemMaterial: isNutsSystemMaterial,
         openMaterial: openNutsMaterial,
+        copyImage: copyNutsMaterialImage,
         sizeLimitNotice: nutsMaterialSizeLimitNotice,
         skills: nutsSkills,
         onBoardChange: () => {
@@ -28736,10 +28761,12 @@ if (!chipTipController) {
         const material = management ? null : target.closest(".nuts-material-link-row, .nuts-issue-note");
         const remove = material?.querySelector('[data-nuts-material-action="remove"]');
         const open = material?.querySelector('[data-nuts-material-action="open"]');
+        const copyImage = material?.querySelector('[data-nuts-material-action="copy-image"]');
         const archive = nutsManagementArchive.getAttribute("aria-pressed") === "true";
         const kind = management
           ? card ? "nuts-issue-list-card" : archive ? "nuts-issue-archive-list" : "nuts-issue-list"
-          : remove ? open ? "nuts-issue-material" : "nuts-issue-material-static" : "nuts-issue-page";
+          : copyImage ? "nuts-issue-image-material"
+            : remove ? open ? "nuts-issue-material" : "nuts-issue-material-static" : "nuts-issue-page";
         return {
           kind,
           language: appState.language,
@@ -28771,6 +28798,7 @@ if (!chipTipController) {
                 } else add?.click();
               }
               if (action === "nuts-open-issue-material") open?.click();
+              if (action === "nuts-copy-image") copyImage?.click();
               if (action === "nuts-remove-issue-material") remove?.click();
             } catch (error) {
               if (getActiveTab()?.id === tab.id) (management ? nutsManagementMessage : nutsMessage).textContent = normalizeError(error);

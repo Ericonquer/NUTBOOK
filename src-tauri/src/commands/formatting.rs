@@ -355,7 +355,7 @@ pub fn write_formatting_image_clipboard(
     }
 }
 #[cfg(target_os = "macos")]
-fn write_native_image_clipboard(
+pub(super) fn write_native_image_clipboard(
     board: &objc2_app_kit::NSPasteboard,
     bytes: &[u8],
 ) -> Result<(), String> {

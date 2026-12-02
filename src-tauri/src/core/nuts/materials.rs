@@ -22,7 +22,7 @@ pub fn system_path(data_dir: &Path, board_id: &str, card_id: &str, issue_id: Opt
         .query_row(
             "SELECT c.kind, c.markdown FROM board_cards c
              LEFT JOIN nuts_card_boards b ON b.card_id = c.id
-             WHERE c.id = ?1 AND c.kind IN ('pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx')
+             WHERE c.id = ?1 AND c.kind IN ('pdf', 'doc', 'docx', 'ppt', 'pptx', 'xls', 'xlsx', 'png', 'jpg', 'jpeg', 'gif', 'webp')
                AND COALESCE(b.board_id, 'default') = ?2 AND (?3 IS NULL OR c.issue_id = ?3)",
             params![card_id, board_id, issue_id],
             |row| Ok((row.get(0)?, row.get(1)?)),
@@ -264,24 +264,7 @@ pub fn image_thumbnail(data_dir: &Path, card_id: &str) -> Result<String> {
     if path.parent() != Some(root.as_path()) {
         return Err("Image is outside the attachment storage".into());
     }
-    let file = fs::File::open(path).map_err(|error| error.to_string())?;
-    let metadata = file.metadata().map_err(|error| error.to_string())?;
-    if !metadata.is_file() || metadata.len() > MAX_BYTES {
-        return Err("Unsupported image file size".into());
-    }
-    let format = match kind.as_str() {
-        "png" => image::ImageFormat::Png,
-        "gif" => image::ImageFormat::Gif,
-        "webp" => image::ImageFormat::WebP,
-        _ => image::ImageFormat::Jpeg,
-    };
-    let mut reader = image::ImageReader::with_format(io::BufReader::new(file), format);
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(16384);
-    limits.max_image_height = Some(16384);
-    limits.max_alloc = Some(128 * 1024 * 1024);
-    reader.limits(limits);
-    let decoded = reader.decode().map_err(|error| error.to_string())?;
+    let decoded = decode_attachment_image(&path, &kind)?;
     let thumbnail = if decoded.width() > 880 || decoded.height() > 960 {
         decoded.thumbnail(880, 960)
     } else {
@@ -293,9 +276,57 @@ pub fn image_thumbnail(data_dir: &Path, card_id: &str) -> Result<String> {
     Ok(format!("data:image/png;base64,{}", STANDARD.encode(encoded.into_inner())))
 }
 
+pub fn clipboard_image(data_dir: &Path, board_id: &str, card_id: &str, issue_id: Option<&str>) -> Result<image::DynamicImage> {
+    let path = system_path(data_dir, board_id, card_id, issue_id)?;
+    decode_attachment_image(&path, path.extension().and_then(|value| value.to_str()).unwrap_or(""))
+}
+
+fn decode_attachment_image(path: &Path, kind: &str) -> Result<image::DynamicImage> {
+    let file = fs::File::open(path).map_err(|error| error.to_string())?;
+    let metadata = file.metadata().map_err(|error| error.to_string())?;
+    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        return Err("Unsupported image file size".into());
+    }
+    let format = match kind {
+        "png" => image::ImageFormat::Png,
+        "gif" => image::ImageFormat::Gif,
+        "webp" => image::ImageFormat::WebP,
+        "jpg" | "jpeg" => image::ImageFormat::Jpeg,
+        _ => return Err("Not a supported image attachment".into()),
+    };
+    let mut reader = image::ImageReader::with_format(io::BufReader::new(file), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().map_err(|error| error.to_string())
+}
+
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_full_size_clipboard_image_from_the_scoped_saved_copy() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let original = dir.join("wide.png");
+        image::RgbaImage::from_pixel(1040, 3, image::Rgba([5, 80, 200, 90])).save(&original).unwrap();
+        let note = board::add(dir, "default", "Note", "Note", "note", 0, 0).unwrap();
+        let issue = board::create_issue(dir, "default", "Issue", &[note], None, "").unwrap();
+        let standalone = import(dir, "default", &original, 0, 0).unwrap();
+        let attached = import_for_issue(dir, "default", &issue, &original).unwrap();
+        fs::remove_file(original).unwrap();
+        let board_image = clipboard_image(dir, "default", &standalone, None).unwrap();
+        let issue_image = clipboard_image(dir, "default", &attached, Some(&issue)).unwrap();
+        assert_eq!((issue_image.width(), issue_image.height()), (1040, 3));
+        assert_eq!(issue_image.to_rgba8(), board_image.to_rgba8());
+        assert_eq!(issue_image.to_rgba8().get_pixel(0, 0).0, [5, 80, 200, 90]);
+        assert!(clipboard_image(dir, "other", &attached, Some(&issue)).is_err());
+        assert!(clipboard_image(dir, "default", &standalone, Some(&issue)).is_err());
+    }
 
     #[test]
     fn resolves_system_openable_copies_only_for_their_board_and_issue() {
