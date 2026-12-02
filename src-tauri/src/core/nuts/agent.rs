@@ -355,6 +355,12 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
     result.map(Some)
 }
 
+#[cfg(test)]
+fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
+    static TEST_SLOT: Mutex<()> = Mutex::new(());
+    TEST_SLOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[cfg(test)] mod tests {
     use super::*;
     #[test] fn workspace_is_stable_and_legacy_transcripts_are_recovered() {
@@ -370,6 +376,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
         assert_eq!(legacy.canonicalize().unwrap(), session_workspace(dir,&db,&legacy_id,Some(&sid)).unwrap());
     }
     #[test] fn failed_reassignment_preserves_a_legacy_success() {
+        let _test_slot = serialize_agent_test();
         let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
         let id=super::super::create(dir,"Legacy","source.md","Source").unwrap();
         let first=super::super::claim(dir,&id,None).unwrap();
@@ -388,6 +395,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
         assert_eq!(db.query_row("SELECT provider FROM nuts_agent_preferences WHERE issue_id=?1",[id],|r|r.get::<_,String>(0)).unwrap(),"workbuddy");
     }
     #[test] fn cancellation_and_result_submission_are_serialized() {
+        let _test_slot = serialize_agent_test();
         let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
         let id=super::super::create(dir,"Test","source.md","Source").unwrap();
         let claim=super::super::claim(dir,&id,None).unwrap();
@@ -398,6 +406,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
         assert_eq!(super::super::list(dir).unwrap()[0].status,"review");
     }
     #[test] fn cancellation_before_process_start_is_retained() {
+        let _test_slot = serialize_agent_test();
         let _reservation=reserve("early-cancel").unwrap();
         cancel("early-cancel").unwrap();
         assert_eq!(register_child(123).unwrap_err(),"Task cancelled");
@@ -406,6 +415,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
         assert!(!temp.path().join("connected").exists());
     }
     #[test] fn disconnect_blocks_new_dispatch_and_preserves_data() {
+        let _test_slot = serialize_agent_test();
         let temp = tempfile::tempdir().unwrap(); let dir = temp.path();
         private_dir(&root(dir)).unwrap();
         fs::write(root(dir).join("connected"), "verified").unwrap();
@@ -435,6 +445,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
     }
 
     #[test] fn interrupted_runs_recover_without_stealing_external_claims() {
+        let _test_slot = serialize_agent_test();
         let temp = tempfile::tempdir().unwrap(); let dir = temp.path();
         let id = super::super::create(dir,"Recovery","source.md","Source").unwrap();
         let old = super::super::claim(dir,&id,None).unwrap();
@@ -450,6 +461,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
 
     #[test]
     fn rejected_attachment_releases_issue_before_contacting_agent() {
+        let _test_slot = serialize_agent_test();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let id = super::super::create(dir, "Attachment retry", "source.md", "Fixture source").unwrap();
@@ -470,6 +482,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
     #[test]
     #[ignore]
     fn live_document_attachment_contents() {
+        let _test_slot = serialize_agent_test();
         let sample_dir = PathBuf::from(std::env::var_os("NUTBOOK_ATTACHMENT_SAMPLES").expect("Set download sample directory"));
         let profile = PathBuf::from(std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE").expect("Set isolated WorkBuddy profile"));
         let samples = [
@@ -520,6 +533,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
     #[test]
     #[ignore]
     fn live_cancel_releases_own_claim() {
+        let _test_slot = serialize_agent_test();
         let profile = std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE").expect("Set the isolated test profile");
         let temp = tempfile::tempdir().unwrap(); let dir = temp.path(); let root = root(dir);
         private_dir(&root).unwrap();
@@ -545,6 +559,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
     #[test]
     #[ignore]
     fn live_dispatch_submits_and_revises_same_session() {
+        let _test_slot = serialize_agent_test();
         let Some(profile) = std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE") else { panic!("Set NUTBOOK_AGENT_TEST_PROFILE to the isolated test profile"); };
         let temp = tempfile::tempdir().unwrap(); let dir = temp.path(); let root = root(dir);
         private_dir(&root).unwrap();

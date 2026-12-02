@@ -190,6 +190,7 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
     }
     #[cfg(unix)]
     #[test] fn cancelling_process_does_not_report_completion() {
+        let _test_slot = super::super::serialize_agent_test();
         let (started_tx,started_rx)=std::sync::mpsc::channel();
         let (done_tx,done_rx)=std::sync::mpsc::channel();
         let handle=std::thread::spawn(move || {
@@ -207,6 +208,7 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
         handle.join().unwrap();
     }
     #[test] #[ignore] fn live_codex_two_rounds() {
+        let _test_slot = super::super::serialize_agent_test();
         assert_eq!(std::env::var("NUTBOOK_CODEX_LIVE").as_deref(),Ok("1"));
         let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
         super::super::connect_to(dir,"codex",|_|{}).unwrap();
@@ -234,6 +236,7 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
     #[cfg(target_os="macos")]
     #[test] #[ignore]
     fn live_workbuddy_to_codex_image_return() {
+        let _test_slot = super::super::serialize_agent_test();
         assert_eq!(std::env::var("NUTBOOK_IMAGE_LOOP_LIVE").as_deref(),Ok("1"));
         let profile=PathBuf::from(std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE").expect("Set the isolated WorkBuddy test profile"));
         let temp=tempfile::Builder::new().prefix("nutbook-image-loop-").tempdir().unwrap();let dir=temp.path();

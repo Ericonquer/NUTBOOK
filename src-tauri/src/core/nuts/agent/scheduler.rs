@@ -326,6 +326,7 @@ mod tests {
 
     #[test]
     fn restart_pauses_interrupted_schedule_and_keeps_the_issue_open() {
+        let _test_slot = super::super::serialize_agent_test();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let db = enable_fixture(dir);
@@ -349,6 +350,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_local_scheduler() {
+        let _test_slot = super::super::serialize_agent_test();
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let provider =
