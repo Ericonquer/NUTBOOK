@@ -1,4 +1,4 @@
-window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, refreshIssues, deleteIssue, onBoardChange, onCardRemoved, imageUsageButton, systemMaterial, openMaterial, sizeLimitNotice, skills }) {
+window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, refreshIssues, deleteIssue, onBoardChange, onCardRemoved, imageUsageButton, systemMaterial, openMaterial, copyImage, sizeLimitNotice, skills }) {
   const page = document.getElementById("nutsBoardPage");
   const visible = () => !page.hidden && !page.parentElement.hidden;
   const board = document.getElementById("nutsBoard");
@@ -445,14 +445,14 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       const cardLabel = card.issue_title ? `${label} · ${card.issue_title}` : label;
       node.setAttribute("aria-label", cardLabel);
       if (!card.issue_id) node.title = cardLabel;
-      if (["note", "markdown"].includes(card.kind) || systemMaterial(card)) {
+      if (["note", "markdown"].includes(card.kind) || systemMaterial(card) || imageKinds.has(card.kind)) {
         const openLabel = isNote ? copy("双击查看全文", "Double-click to read the full note") : card.kind === "markdown" ? copy("打开 Markdown 素材", "Open Markdown material")
           : copy("双击用系统默认应用打开", "Double-click to open in the default app");
         node.title = `${openLabel} · ${cardLabel}`;
         node.setAttribute("aria-label", node.title);
         node.addEventListener("click", event => {
           if (event.target.closest("button") === node && event.detail === 0) {
-            openMaterial(card, boardId);
+            openMaterial(card, boardId, card.issue_id);
           }
         });
       }
@@ -1258,8 +1258,8 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   viewport.addEventListener("dblclick", event => {
     if (viewport.classList.contains("is-panning")) return;
     const card = cards.get(event.target.closest(".nuts-card")?.dataset.cardId);
-    if (card && (["note", "markdown"].includes(card.kind) || systemMaterial(card))) {
-      openMaterial(card, boardId);
+    if (card && (["note", "markdown"].includes(card.kind) || systemMaterial(card) || imageKinds.has(card.kind))) {
+      openMaterial(card, boardId, card.issue_id);
     } else if (card?.kind === "link") {
       invoke("open_external_url_command", { payload: { url: card.url || card.excerpt } }).catch(report);
     } else if (!event.target.closest(".nuts-card, .nuts-group")) openForm("note", point(event));
@@ -1491,10 +1491,14 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       const at = event.detail === 0 && !event.clientX && !event.clientY ? origin() : point(event);
       const card = cards.get(target.closest(".nuts-card, .nuts-image-resize, .nuts-detach-handle")?.dataset.cardId);
       const issueId = card?.issue_id || target.closest(".nuts-group")?.dataset.issueId;
+      const image = imageKinds.has(card?.kind);
       return {
-        kind: card?.kind === "library" ? "nuts-library-card" : card?.issue_id ? "nuts-issue-card" : issueId ? "nuts-issue-group" : card ? "nuts-board-card" : "nuts-board",
+        kind: image ? card.issue_id ? "nuts-issue-image-card" : "nuts-board-image-card"
+          : card?.kind === "library" ? "nuts-library-card" : card?.issue_id ? "nuts-issue-card" : issueId ? "nuts-issue-group" : card ? "nuts-board-card" : "nuts-board",
         async run(action) {
           if (!visible() || boardId !== destination) return;
+          if (action === "nuts-copy-image" && image) await copyImage(card, destination, card.issue_id);
+          if (action === "nuts-open-image" && image) await openMaterial(card, destination, card.issue_id);
           if (action === "nuts-note") openForm("note", at, destination);
           if (action === "nuts-material") await chooseMaterials(destination, at);
           if (action === "nuts-fit") document.getElementById("nutsZoomFit").click();

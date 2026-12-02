@@ -1,6 +1,8 @@
 window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report, setIcon, confirm, configure }) {
   const providers = ['codex', 'workbuddy'];
   const names = { codex: 'Codex', workbuddy: 'WorkBuddy' };
+  const scheduled = new Map();
+  const currentProvider = id => scheduled.get(id) || running.get(id);
   const running = new Map(), cancelling = new Set(), stages = new Map(), bindings = new Map(), checking = new Set();
   const statuses = new Map(), messages = new Map(), requests = new Map(), revisions = new Map(), statusErrors = new Set();
   let selectedAgent = 'codex', connecting = null, connectionCancelled = false, subscribed, closePicker = () => {}, pickerButton = null;
@@ -11,6 +13,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   const stageText = (stage, provider) => ({
     starting: copy(`正在启动 ${names[provider]}…`, `Starting ${names[provider]}…`),
     login: copy('请在浏览器完成 WorkBuddy 登录', 'Complete WorkBuddy login in your browser'),
+    preparing_attachments: copy('正在核对附件…', 'Checking attachments…'),
     claimed: copy(`已交给 ${names[provider]}`, `Assigned to ${names[provider]}`),
     working: copy(`${names[provider]} 正在处理…`, `${names[provider]} is working…`),
     reconnecting: copy('正在重新连接模型服务…', 'Reconnecting to the model service…'),
@@ -31,7 +34,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   function paintConnection() {
     const supported = providers.includes(selectedAgent), status = statuses.get(selectedAgent), name = names[selectedAgent];
     const ownConnect = connecting === selectedAgent, connected = Boolean(status?.connected);
-    const busy = Boolean(status?.active_issue) || running.size > 0 || Boolean(connecting && !ownConnect);
+    const busy = Boolean(status?.active_issue) || running.size > 0 || scheduled.size > 0 || Boolean(connecting && !ownConnect);
     const label = ownConnect ? copy('取消连接', 'Cancel connection') : connected ? copy(`断开 ${name}`, `Disconnect ${name}`) : copy(`连接 ${name}`, `Connect ${name}`);
     connect.setAttribute('aria-label', supported ? label : copy('尚未接入任务执行', 'Task execution is not supported yet'));
     connect.dataset.tooltip = connect.getAttribute('aria-label');
@@ -44,7 +47,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   }
   function paint(id) {
     const binding = bindings.get(id); if (!binding) return;
-    const { button, status, issue, reassign } = binding, provider = running.get(id);
+    const { button, status, issue, reassign } = binding, provider = currentProvider(id);
     const previous = providers.includes(issue.agent_provider) ? issue.agent_provider : null;
     button.hidden = Boolean(issue.archived_at) || (issue.status !== 'open' && !provider);
     button.disabled = cancelling.has(id) || checking.has(id);
@@ -110,8 +113,20 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     await connectAgent(provider);
   };
   reconnect.onclick = () => connectAgent();
+  function attachmentError(detail) {
+    const match = /^NUTS_ATTACHMENT:(format|missing|limit|empty|unreadable):([\s\S]+)$/.exec(detail);
+    if (!match) return '';
+    const [, reason, name] = match;
+    switch (reason) {
+      case 'format': return copy(`“${name}” 的格式无法提取正文。请换成 PDF、DOCX、PPTX 或 XLSX，或移除后再派发。`, `Unable to extract text from “${name}” in this format. Replace it with PDF, DOCX, PPTX or XLSX, or remove it and assign again.`);
+      case 'missing': return copy(`找不到附件“${name}”。请重新添加后再派发。`, `Attachment “${name}” is missing. Add it again before assigning.`);
+      case 'limit': return copy(`“${name}” 导致本轮附件超过文件、页数或文本上限。请缩减附件后再派发。`, `Attachment “${name}” exceeds a file, page or text limit for this run. Reduce the attachments and assign again.`);
+      case 'empty': return copy(`“${name}” 没有可提取的文本。请换成含可选取文本的版本，或移除后再派发。`, `No extractable text in “${name}”. Replace it with a version containing selectable text, or remove it and assign again.`);
+      default: return copy(`无法读取“${name}” 的正文。请更换可打开且未加密的副本，或移除后再派发。`, `Unable to read text from “${name}”. Replace it with a valid, unencrypted copy, or remove it and assign again.`);
+    }
+  }
   async function dispatch(issue, provider) {
-    if (running.has(issue.id)) return;
+    if (currentProvider(issue.id)) return;
     running.set(issue.id, provider); stages.set(issue.id, 'starting'); paint(issue.id); paintConnection(); report(issue.id, '');
     try {
       await subscribe();
@@ -126,7 +141,8 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
             : detail.includes('ENOENT') ? copy('本轮文件路径不可用，请重新派发。', 'A task file is unavailable. Assign the task again.')
               : detail.includes('stopped or the task was cancelled') ? copy('任务已中断，可重新派发。', 'Task interrupted. You can assign it again.')
                 : detail.includes('did not complete the draft') ? copy('本轮未完成，请重新派发。', 'This run did not finish. Assign it again.') : errorText(error);
-      report(issue.id, message, detail);
+      const attachment = cancelling.has(issue.id) ? '' : attachmentError(detail);
+      report(issue.id, attachment || message, attachment || detail);
     } finally {
       running.delete(issue.id); cancelling.delete(issue.id); stages.delete(issue.id); paint(issue.id);
       await refreshIssues(); await refresh(provider);
@@ -134,7 +150,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   }
   async function continueTask(issue) {
     const provider = issue.agent_provider;
-    if (!providers.includes(provider) || checking.has(issue.id) || running.has(issue.id)) return;
+    if (!providers.includes(provider) || checking.has(issue.id) || currentProvider(issue.id)) return;
     checking.add(issue.id); paint(issue.id);
     report(issue.id, copy(`正在检查 ${names[provider]}…`, `Checking ${names[provider]}…`));
     let status;
@@ -145,17 +161,24 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
       report(issue.id, copy(`${names[provider]} 不可用，请到设置重新连接，或点击“重新指派”。`, `${names[provider]} is unavailable. Reconnect in Settings or choose Reassign task.`));
       return;
     }
-    if (status.active_issue || connecting || running.size) {
+    if (status.active_issue || connecting || running.size || scheduled.size) {
       report(issue.id, copy('当前有任务在运行，请先完成或取消。', 'An Agent is busy. Finish or cancel the current task first.'));
       return;
     }
     await dispatch(issue, provider);
   }
-  async function choose(issue, button) {
+  function choose(issue, button) {
+    return chooseProvider(button, {
+      available: () => issue.status === 'open',
+      select: provider => dispatch(issue, provider),
+    });
+  }
+
+  async function chooseProvider(button, { available, select, automatic = false, disable }) {
     if (pickerButton === button) { closePicker(true); return; }
     closePicker(); pickerButton = button;
     const menu = document.createElement('div'); menu.className = 'nuts-agent-picker'; menu.setAttribute('role', 'menu'); menu.addEventListener('contextmenu', event => event.preventDefault());
-    menu.setAttribute('aria-label', copy('选择执行 Agent', 'Choose an execution Agent'));
+    menu.setAttribute('aria-label', automatic ? copy('选择自动派发 Agent', 'Choose an Agent for automatic dispatch') : copy('选择执行 Agent', 'Choose an execution Agent'));
     button.setAttribute('aria-expanded', 'true');
     let closed = false;
     const close = (focus = false) => {
@@ -179,19 +202,26 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', keydown, true);
     window.addEventListener('resize', hide); window.addEventListener('scroll', hide, true); window.addEventListener('blur', hide);
     await Promise.all(providers.map(provider => refresh(provider)));
-    if (closed || !button.isConnected || !button.getClientRects().length || button.hidden || issue.status !== 'open') return close();
+    if (closed || !button.isConnected || !button.getClientRects().length || button.hidden || !available()) return close();
     for (const provider of providers) {
       const ready = statuses.get(provider)?.available && statuses.get(provider)?.connected;
-      const busy = Boolean(statuses.get(provider)?.active_issue) || running.size > 0 || Boolean(connecting);
+      const busy = !automatic && (Boolean(statuses.get(provider)?.active_issue) || running.size > 0 || scheduled.size > 0 || Boolean(connecting));
       const option = document.createElement('button'); option.type = 'button'; option.setAttribute('role', 'menuitem');
       option.dataset.agentProvider = provider; option.disabled = busy;
-      const label = busy ? copy('当前有任务在运行', 'An Agent is busy') : ready ? copy(`交给 ${names[provider]}`, `Assign to ${names[provider]}`) : copy(`连接 ${names[provider]}`, `Connect ${names[provider]}`);
+      const label = busy ? copy('当前有任务在运行', 'An Agent is busy') : ready ? (automatic ? copy(`自动派给 ${names[provider]}`, `Auto-assign to ${names[provider]}`) : copy(`交给 ${names[provider]}`, `Assign to ${names[provider]}`)) : copy(`连接 ${names[provider]}`, `Connect ${names[provider]}`);
       option.setAttribute('aria-label', label); option.dataset.tooltip = label;
       const icon = document.createElement('img'); icon.src = `assets/agent-icons/${provider}.png`; icon.alt = '';
       const text = document.createElement('span'); text.textContent = names[provider];
       const state = document.createElement('small'); state.textContent = busy ? copy('忙碌中', 'Busy') : ready ? '' : !statuses.get(provider)?.available ? copy('未检测到', 'Not detected') : copy('未连接', 'Not connected');
       option.append(icon, text, state); menu.append(option);
-      option.onclick = () => { close(true); if (ready) dispatch(issue, provider); else configure?.(provider); };
+      option.onclick = () => { close(true); if (ready) select(provider); else configure?.(provider); };
+    }
+    if (disable) {
+      const option = document.createElement('button'); option.type = 'button'; option.setAttribute('role', 'menuitem');
+      option.textContent = copy('关闭自动派发', 'Turn off automatic dispatch');
+      option.dataset.tooltip = option.textContent;
+      option.onclick = () => { close(true); disable(); };
+      menu.append(option);
     }
     document.body.append(menu);
     const rect = button.getBoundingClientRect(), size = menu.getBoundingClientRect();
@@ -203,12 +233,34 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   }
   return {
     refresh,
+    chooseForSchedule(button, available, select, disable) { return chooseProvider(button, { available, select, disable, automatic: true }); },
+    updateScheduled(payload) {
+      const { issue_id: id, provider, event } = payload;
+      if (payload.type === 'progress') {
+        const first = !scheduled.has(id);
+        scheduled.set(id, provider);
+        if (event.type === 'stage' && !cancelling.has(id)) stages.set(id, event.stage);
+        paint(id);
+        if (first) { paintConnection(); return true; }
+        return false;
+      }
+      if (!scheduled.delete(id)) return true;
+      const cancelled = cancelling.delete(id);
+      stages.delete(id); paint(id); paintConnection();
+      const message = payload.error
+        ? cancelled ? copy('已取消，自动派发已暂停。', 'Cancelled. Automatic dispatch is paused.')
+          : attachmentError(payload.error) || copy('自动派发失败，已暂停。', 'Automatic dispatch paused after a failure.')
+        : copy(`${names[provider]} 已交回第 ${payload.version} 版，请审阅。`, `${names[provider]} returned version ${payload.version}. Review the result.`);
+      report(id, message, message);
+      return true;
+    },
+    attachmentError,
     selectAgent(id) { if (selectedAgent !== id) { selectedAgent = id; refresh(); } paintConnection(); },
-    isRunning: id => running.has(id),
+    isRunning: id => Boolean(currentProvider(id)),
     bind(issue, button, status, reopen, reassign) {
       bindings.set(issue.id, { issue, button, status, reopen, reassign }); paint(issue.id);
       button.onclick = async () => {
-        if (running.has(issue.id)) {
+        if (currentProvider(issue.id)) {
           cancelling.add(issue.id); stages.set(issue.id, 'cancelling'); paint(issue.id);
           try { await invoke('nuts_agent_cancel', { issueId: issue.id }); }
           catch (error) { cancelling.delete(issue.id); report(issue.id, errorText(error)); paint(issue.id); }

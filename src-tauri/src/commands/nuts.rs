@@ -29,6 +29,37 @@ pub async fn nuts_agent_dispatch(app: tauri::AppHandle, issue_id: String, provid
 }
 
 #[tauri::command]
+pub async fn nuts_local_schedule_status(
+    state: tauri::State<'_, AppState>,
+    board_id: String,
+) -> Result<nuts::agent::scheduler::Status, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::scheduler::status(&dir, &board_id))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_local_schedule_active(
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<serde_json::Value>, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::scheduler::active_event(&dir))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_set_local_schedule(
+    state: tauri::State<'_, AppState>,
+    board_id: String,
+    provider: Option<String>,
+    expected_count: Option<i64>,
+) -> Result<(), String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::scheduler::set(&dir, &board_id, provider.as_deref(), expected_count))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub fn nuts_agent_cancel(issue_id: String) -> Result<(), String> { nuts::agent::cancel(&issue_id) }
 
 #[tauri::command]
@@ -621,6 +652,88 @@ pub async fn nuts_paste_image(app: tauri::AppHandle, board_id: String, data: Str
         let state = app.state::<AppState>();
         nuts::materials::paste_image(&state.app_data_dir, &board_id, &data, x, y)
     }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_copy_material_image(
+    webview: tauri::Webview,
+    state: tauri::State<'_, AppState>,
+    board_id: String,
+    card_id: String,
+    issue_id: Option<String>,
+) -> Result<(), String> {
+    if webview.label() != "main" {
+        return Err("Invalid caller".into());
+    }
+    #[cfg(target_os = "windows")]
+    let owner = webview.window().hwnd().map_err(|error| error.to_string())?.0 as usize;
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let image = nuts::materials::clipboard_image(&dir, &board_id, &card_id, issue_id.as_deref())?;
+        let mut output = std::io::Cursor::new(Vec::new());
+        image.write_to(&mut output, image::ImageFormat::Png).map_err(|error| error.to_string())?;
+        #[cfg(target_os = "macos")]
+        return super::formatting::write_native_image_clipboard(
+            &objc2_app_kit::NSPasteboard::generalPasteboard(), output.get_ref(),
+        );
+        #[cfg(target_os = "windows")]
+        return write_windows_material_clipboard(owner, output.get_ref(), &image);
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        Err("Native image clipboard is unavailable".into())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[cfg(target_os = "windows")]
+fn write_windows_material_clipboard(owner: usize, png: &[u8], image: &image::DynamicImage) -> Result<(), String> {
+    use windows_sys::Win32::{
+        Foundation::GlobalFree,
+        System::{
+            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData},
+            Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE},
+        },
+    };
+    // CF_DIB: the 40-byte BITMAPINFOHEADER followed by bottom-up BGR
+    // rows. Publish the registered PNG alongside it for alpha-aware clients.
+    let width = image.width() as usize;
+    let height = image.height() as usize;
+    let stride = (width * 3).next_multiple_of(4);
+    let mut dib = vec![0; 40 + stride * height];
+    dib[..4].copy_from_slice(&40u32.to_le_bytes());
+    dib[4..8].copy_from_slice(&image.width().to_le_bytes());
+    dib[8..12].copy_from_slice(&image.height().to_le_bytes());
+    dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+    dib[14..16].copy_from_slice(&24u16.to_le_bytes());
+    for (source, destination) in image.to_rgb8().rows().rev().zip(dib[40..].chunks_exact_mut(stride)) {
+        for (pixel, bgr) in source.zip(destination.chunks_exact_mut(3)) {
+            bgr.copy_from_slice(&[pixel[2], pixel[1], pixel[0]]);
+        }
+    }
+    let write = |format: u32, data: &[u8]| -> bool {
+        unsafe {
+            let handle = GlobalAlloc(GMEM_MOVEABLE, data.len());
+            if handle.is_null() { return false; }
+            let target = GlobalLock(handle).cast::<u8>();
+            if !target.is_null() {
+                std::ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
+                GlobalUnlock(handle);
+                if !SetClipboardData(format, handle).is_null() { return true; }
+            }
+            GlobalFree(handle);
+            false
+        }
+    };
+    unsafe {
+        if OpenClipboard(owner as _) == 0 { return Err("Image clipboard is busy".into()); }
+        let written = if EmptyClipboard() != 0 {
+            let png_format_name = [b'P' as u16, b'N' as u16, b'G' as u16, 0];
+            let format = RegisterClipboardFormatW(png_format_name.as_ptr());
+            let png_written = format != 0 && write(format, png);
+            const CF_DIB: u32 = 8;
+            write(CF_DIB, &dib) || png_written
+        } else { false };
+        CloseClipboard();
+        written.then_some(()).ok_or_else(|| "Image clipboard write failed".into())
+    }
 }
 
 #[tauri::command]

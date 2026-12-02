@@ -7771,14 +7771,8 @@
         color: var(--ink-soft, #5e5e63);
       }
 
-      /* 默认应用窗口级引导：首次引导和 Finder 备用说明都不能复用
-         .external-open-prompt（z-index 90）被设置窗口（z-index 540）整体
-         盖住。注意 injectExternalOpenStyles() 会在运行时向 head 追加
-         .external-open-prompt { z-index: 90; align-items: flex-start;
-         pointer-events: none }，同特异性下按源序覆盖静态 CSS——所以这里
-         必须用双类连写（0,2,0）压过运行时注入的（0,1,0），仅改数值无效。 */
-      .external-open-prompt.default-app-fallback-overlay,
-      .external-open-prompt.default-app-guide-overlay {
+      /* Keep the Finder fallback above Settings and the injected content prompt. */
+      .external-open-prompt.default-app-fallback-overlay {
         z-index: 560;
         align-items: center;
         justify-content: center;
@@ -7786,8 +7780,7 @@
         background: rgba(26, 28, 29, 0.32);
       }
 
-      .external-open-prompt.default-app-fallback-overlay .external-open-prompt-card,
-      .external-open-prompt.default-app-guide-overlay .external-open-prompt-card {
+      .external-open-prompt.default-app-fallback-overlay .external-open-prompt-card {
         position: relative;
         width: min(560px, calc(100vw - 48px));
         padding: 18px 20px;
@@ -9255,11 +9248,13 @@
                   <input type="search">
                 </label>
                 <button type="button" class="nuts-board-scope nuts-tool-icon" aria-pressed="false"></button>
+                <button type="button" class="nuts-local-schedule nuts-tool-icon" hidden></button>
                 <button type="button" class="nuts-schedule-copy nuts-tool-icon"></button>
                 <button type="button" class="nuts-archive-view nuts-tool-icon" aria-pressed="false"></button>
               </div>
             </header>
             <p role="status"></p>
+            <p role="status" data-local-schedule-status hidden></p>
             <div class="nuts-management-results"></div>
           </section>
           <section id="nutsCandidatePage" hidden></section>
@@ -11477,7 +11472,7 @@
         });
       }
 
-      function appConfirm({ title = t("actions.confirm"), message = "", note = "", detail = "", optionalCheckbox = "", confirmText = t("actions.confirm"), cancelText = t("actions.cancel"), danger = false } = {}) {
+      function appConfirm({ title = t("actions.confirm"), message = "", note = "", detail = "", optionalCheckbox = "", optionalCheckboxChecked = false, confirmText = t("actions.confirm"), cancelText = t("actions.cancel"), danger = false } = {}) {
         if (!els.confirmScrim) {
           const confirmed = window.confirm(message || title);
           return Promise.resolve(confirmed && optionalCheckbox ? { checked: false } : confirmed);
@@ -11520,7 +11515,7 @@
               <h3 id="appConfirmTitle" class="confirm-title">${escapeHtml(title)}</h3>
               <p id="appConfirmMessage" class="confirm-message">${escapeHtml(message)}</p>
               ${note ? `<p class="confirm-note">${escapeHtml(note)}</p>` : ""}
-              ${optionalCheckbox ? `<label class="confirm-optional"><input type="checkbox" data-confirm-optional /><span>${escapeHtml(optionalCheckbox)}</span></label>` : ""}
+              ${optionalCheckbox ? `<label class="confirm-optional"><input type="checkbox" data-confirm-optional${optionalCheckboxChecked ? " checked" : ""} /><span>${escapeHtml(optionalCheckbox)}</span></label>` : ""}
               ${detail ? `<div class="confirm-detail"><span class="confirm-detail-label">${escapeHtml(t("settings.originalFilePath"))}</span><span class="confirm-detail-value" data-i18n-skip>${escapeHtml(detail)}</span></div>` : ""}
               <div class="confirm-actions">
                 <button class="button button-secondary" type="button" data-confirm-cancel>${escapeHtml(cancelText)}</button>
@@ -26877,15 +26872,110 @@ if (!chipTipController) {
       let nutsManagementIssues = [];
       let nutsManagementBoard = "default";
       let nutsManagementSignature;
+      const nutsLocalSchedule = nutsManagement.querySelector(".nuts-local-schedule");
+      const nutsLocalScheduleStatus = nutsManagement.querySelector("[data-local-schedule-status]");
+      let nutsLocalScheduleState, nutsLocalScheduleRequest = 0, nutsLocalScheduleEventCount = 0;
+      const scheduleProviderName = provider => provider === "codex" ? "Codex" : "WorkBuddy";
+      const showLocalSchedule = () => appState.isTauri && /Mac/i.test(navigator.platform)
+        && nutsManagementScope.getAttribute("aria-pressed") !== "true"
+        && nutsManagementArchive.getAttribute("aria-pressed") !== "true";
+      function paintLocalSchedule() {
+        const state = nutsLocalScheduleState;
+        const name = state?.provider ? scheduleProviderName(state.provider) : "";
+        const available = showLocalSchedule();
+        nutsLocalSchedule.hidden = !available;
+        nutsLocalScheduleStatus.hidden = !available || !state?.enabled;
+        nutsLocalSchedule.setAttribute("aria-pressed", String(Boolean(state?.enabled && !state.error)));
+        if (!state?.enabled || state.error) nutsLocalSchedule.setAttribute("aria-haspopup", "menu");
+        else nutsLocalSchedule.removeAttribute("aria-haspopup");
+        setNutsIssueIcon(nutsLocalSchedule, state?.enabled && !state.error ? "stop" : "autoSend",
+          state?.error ? nutsCopy("恢复自动派发", "Resume automatic dispatch")
+            : state?.enabled ? nutsCopy("关闭自动派发", "Turn off automatic dispatch")
+              : nutsCopy("启用自动派发", "Turn on automatic dispatch"));
+        if (!state?.enabled) return;
+        const reason = state.error && (nutsAgent.attachmentError(state.error)
+          || nutsCopy("上次任务失败、取消或中断。", "The last task failed, was cancelled, or was interrupted."));
+        nutsLocalScheduleStatus.textContent = reason ? nutsCopy(`自动派发已暂停。${reason}`, `Automatic dispatch is paused. ${reason}`)
+          : state.running_issue ? nutsCopy(`${name} 正在处理自动派发的议题…`, `${name} is working on an automatically assigned issue…`)
+            : nutsCopy(`自动派发已启用 · ${name}`, `Automatic dispatch is on · ${name}`);
+      }
+      async function refreshLocalSchedule() {
+        if (!showLocalSchedule()) return;
+        const boardId = nutsManagementBoard, request = ++nutsLocalScheduleRequest;
+        const state = await invoke("nuts_local_schedule_status", { boardId });
+        if (request !== nutsLocalScheduleRequest || boardId !== nutsManagementBoard || !showLocalSchedule()) return;
+        nutsLocalScheduleState = state;
+        paintLocalSchedule();
+        return state;
+      }
+      function reportLocalScheduleError(error) {
+        const text = normalizeError(error);
+        nutsManagementMessage.textContent = text.includes("NUTS_SCHEDULE_QUEUE_CHANGED")
+          ? nutsCopy("待领取数量已变化，请重新确认。", "The number of open issues changed. Confirm again.")
+          : text.includes("NUTS_SCHEDULE_AGENT_UNAVAILABLE") ? nutsCopy("请先连接这个 Agent。", "Connect this Agent first.")
+            : text.includes("NUTS_SCHEDULE_RUNNING") ? nutsCopy("请等当前任务结束再启用。", "Wait for the current task to finish before enabling.")
+              : text;
+      }
+      async function setLocalSchedule(boardId, provider) {
+        nutsLocalSchedule.disabled = true;
+        nutsManagementMessage.textContent = "";
+        try {
+          let expectedCount = null;
+          if (provider) {
+            const current = await invoke("nuts_local_schedule_status", { boardId });
+            if (boardId !== nutsManagementBoard || !showLocalSchedule()) return;
+            expectedCount = current.open_count;
+            const confirmed = await appConfirm({
+              title: nutsCopy("启用自动派发？", "Turn on automatic dispatch?"),
+              message: nutsCopy(
+                `当前白板有 ${expectedCount} 个开放议题。NUTBOOK 运行时，已有和之后开放的议题都会派给 ${scheduleProviderName(provider)}。`,
+                `This board has ${expectedCount} open issues. While NUTBOOK is running, current and future open issues will be assigned to ${scheduleProviderName(provider)}.`),
+              confirmText: nutsCopy("启用", "Turn on"),
+            });
+            if (!confirmed) return;
+          }
+          await invoke("nuts_set_local_schedule", { boardId, provider, expectedCount });
+        } catch (error) { reportLocalScheduleError(error); }
+        finally {
+          nutsLocalSchedule.disabled = false;
+          await refreshLocalSchedule().catch(reportLocalScheduleError);
+          if (!nutsLocalSchedule.hidden) nutsLocalSchedule.focus();
+        }
+      }
+      nutsLocalSchedule.onclick = async () => {
+        const boardId = nutsManagementBoard;
+        try {
+          const state = await refreshLocalSchedule();
+          if (!state) return;
+          if (state.enabled && !state.error) return setLocalSchedule(boardId, null);
+          await nutsAgent.chooseForSchedule(nutsLocalSchedule,
+            () => showLocalSchedule() && boardId === nutsManagementBoard,
+            provider => setLocalSchedule(boardId, provider),
+            state.enabled ? () => setLocalSchedule(boardId, null) : undefined);
+        } catch (error) { reportLocalScheduleError(error); }
+      };
+      function onLocalScheduleEvent({ payload }) {
+        nutsLocalScheduleEventCount += 1;
+        if (!nutsAgent.updateScheduled(payload)) return;
+        if (payload.board_id === nutsManagementBoard && appState.activeTabId === nutsManagementId) {
+          refreshLocalSchedule().catch(reportLocalScheduleError);
+        }
+        nutsEpoch += 1;
+        loadNutsIssues().catch(console.error);
+      }
+
       for (const button of [nutsManagementScope, nutsManagementArchive]) {
         button.onclick = () => {
           button.setAttribute("aria-pressed", String(button.getAttribute("aria-pressed") !== "true"));
           renderNutsManagement(nutsManagementIssues);
+          refreshLocalSchedule().catch(reportLocalScheduleError);
         };
       }
       nutsManagementSearch.oninput = () => renderNutsManagement(nutsManagementIssues);
       async function openNutsManagement() {
         nutsManagementBoard = nutsBoard.current();
+        nutsLocalScheduleState = null;
+        nutsLocalScheduleRequest += 1;
         nutsManagementScope.setAttribute("aria-pressed", "true");
         nutsManagementArchive.setAttribute("aria-pressed", "false");
         nutsManagementSearch.value = "";
@@ -27125,6 +27215,7 @@ if (!chipTipController) {
           : nutsCopy("切到全部白板", "Show all boards"));
         setNutsIssueIcon(nutsScheduleCopy, "schedule", nutsCopy("复制定时领取指令", "Copy scheduled claim instructions"));
         nutsScheduleCopy.hidden = archive || all;
+        paintLocalSchedule();
         setNutsIssueIcon(nutsManagementArchive, archive ? "back" : "archive", archive ? nutsCopy("返回看板", "Back to board view") : nutsCopy("归档", "Archive"));
         const query = nutsManagementSearch.value.trim().toLocaleLowerCase();
         const visible = issues.filter(issue => Boolean(issue.archived_at) === archive
@@ -27246,6 +27337,8 @@ if (!chipTipController) {
         archive: '<rect x="3" y="4" width="14" height="3" rx="1"/><path d="M4.5 7v8a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1V7M8 10h4"/>',
         restore: '<path d="M10 12V3m-3 3 3-3 3 3M6 9H4a1 1 0 0 0-1 1v1h3m8 0h3v-1a1 1 0 0 0-1-1h-2M4.5 11v5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-5"/>',
         schedule: '<circle cx="10" cy="10" r="6.5"/><path d="M10 6.5V10l2.5 1.5"/>',
+        autoSend: '<path d="M11 2.5 4.5 11H9l-.5 6.5L15 9h-4.5z"/>',
+        stop: '<rect x="5" y="5" width="10" height="10" rx="2"/>',
         external: '<path d="M7 13l6-6M8 7h5v5"/>',
         imageUsage: '<path d="M4 5h12M4 10h12M4 15h12"/><path d="M7 3v4m6 1v4m-4 1v4"/>',
         back: '<path d="m9 5-5 5 5 5M4 10h12"/>',
@@ -27387,7 +27480,7 @@ if (!chipTipController) {
         return remove;
       }
 
-      function nutsMaterialRow(material, onRemove, extra, open, openLabel = nutsCopy("打开原文", "Open original")) {
+      function nutsMaterialRow(material, onRemove, extra, open, openLabel = nutsCopy("打开原文", "Open original"), copyImage) {
         const row = document.createElement("div");
         row.className = "nuts-material-link-row";
         row.append(material);
@@ -27397,6 +27490,18 @@ if (!chipTipController) {
           button.dataset.nutsMaterialAction = "open";
           setNutsIssueIcon(button, "external", openLabel);
           button.onclick = open;
+          row.append(button);
+        }
+        if (copyImage) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.dataset.nutsMaterialAction = "copy-image";
+          setNutsIssueIcon(button, "copy", nutsCopy("复制图片", "Copy image"));
+          button.onclick = async () => {
+            button.disabled = true;
+            try { await copyImage(); }
+            finally { button.disabled = false; }
+          };
           row.append(button);
         }
         if (extra) row.append(extra);
@@ -27430,6 +27535,16 @@ if (!chipTipController) {
         }
       }
 
+      async function copyNutsMaterialImage(card, boardId, issueId = null) {
+        try {
+          await invoke("nuts_copy_material_image", { boardId, cardId: card.id, issueId });
+          showToast(nutsCopy("已复制图片", "Image copied"));
+        } catch (error) {
+          const message = normalizeError(error);
+          showToast(nutsCopy(`无法复制图片：${message}`, `Could not copy image: ${message}`));
+        }
+      }
+
       function renderNutsInputs(container, entries, issueId, boardId) {
         for (const card of entries) {
           const remove = () => nutsBoard.confirmRemoval(boardId, [card.id], issueId);
@@ -27451,17 +27566,19 @@ if (!chipTipController) {
             continue;
           }
           const link = card.kind === "link";
+          const image = ["png", "jpg", "jpeg", "gif", "webp"].includes(card.kind);
           const systemFile = isNutsSystemMaterial(card);
           const action = link ? () => invoke("open_external_url_command", { payload: { url: card.body } })
             .catch(error => { nutsMessage.textContent = normalizeError(error); })
-            : card.kind === "markdown" || systemFile ? () => openNutsMaterial(card, boardId, issueId) : undefined;
-          const file = nutsIssueFile(card.title, link ? nutsCopy("链接", "Link") : card.kind.toUpperCase(), card.kind, systemFile ? undefined : action, card.body);
+            : card.kind === "markdown" || systemFile || image ? () => openNutsMaterial(card, boardId, issueId) : undefined;
+          const file = nutsIssueFile(card.title, link ? nutsCopy("链接", "Link") : card.kind.toUpperCase(), card.kind, systemFile || image ? undefined : action, card.body);
           if (link) file.classList.add("nuts-external-material");
-          const usage = ["png", "jpg", "jpeg", "gif", "webp"].includes(card.kind)
-            ? nutsImageUsageButton(card, boardId, issueId) : null;
-          const openLabel = systemFile ? nutsCopy("用系统默认应用打开", "Open in the default app")
-            : card.kind === "markdown" ? nutsCopy("打开 Markdown", "Open Markdown") : undefined;
-          container.append(nutsMaterialRow(file, remove, usage, action, openLabel));
+          const usage = image ? nutsImageUsageButton(card, boardId, issueId) : null;
+          const openLabel = image ? nutsCopy("打开图片", "Open image")
+            : systemFile ? nutsCopy("用系统默认应用打开", "Open in the default app")
+              : card.kind === "markdown" ? nutsCopy("打开 Markdown", "Open Markdown") : undefined;
+          const copyImage = image ? () => copyNutsMaterialImage(card, boardId, issueId) : null;
+          container.append(nutsMaterialRow(file, remove, usage, action, openLabel, copyImage));
         }
       }
 
@@ -27710,6 +27827,7 @@ if (!chipTipController) {
         imageUsageButton: nutsImageUsageButton,
         systemMaterial: isNutsSystemMaterial,
         openMaterial: openNutsMaterial,
+        copyImage: copyNutsMaterialImage,
         sizeLimitNotice: nutsMaterialSizeLimitNotice,
         skills: nutsSkills,
         onBoardChange: () => {
@@ -28643,10 +28761,12 @@ if (!chipTipController) {
         const material = management ? null : target.closest(".nuts-material-link-row, .nuts-issue-note");
         const remove = material?.querySelector('[data-nuts-material-action="remove"]');
         const open = material?.querySelector('[data-nuts-material-action="open"]');
+        const copyImage = material?.querySelector('[data-nuts-material-action="copy-image"]');
         const archive = nutsManagementArchive.getAttribute("aria-pressed") === "true";
         const kind = management
           ? card ? "nuts-issue-list-card" : archive ? "nuts-issue-archive-list" : "nuts-issue-list"
-          : remove ? open ? "nuts-issue-material" : "nuts-issue-material-static" : "nuts-issue-page";
+          : copyImage ? "nuts-issue-image-material"
+            : remove ? open ? "nuts-issue-material" : "nuts-issue-material-static" : "nuts-issue-page";
         return {
           kind,
           language: appState.language,
@@ -28678,6 +28798,7 @@ if (!chipTipController) {
                 } else add?.click();
               }
               if (action === "nuts-open-issue-material") open?.click();
+              if (action === "nuts-copy-image") copyImage?.click();
               if (action === "nuts-remove-issue-material") remove?.click();
             } catch (error) {
               if (getActiveTab()?.id === tab.id) (management ? nutsManagementMessage : nutsMessage).textContent = normalizeError(error);
@@ -32238,62 +32359,45 @@ if (!chipTipController) {
         }, { timeout: 4000 });
       }
 
-      function showDefaultAppGuideOverlay() {
-        injectExternalOpenStyles();
-        // Codex R4：首次引导按平台分流——Windows 直接打开系统设置页，使用
-        // Windows 专属说明，不提 macOS 系统确认对话框。
-        const isWindows = isWindowsPlatform();
-        const overlay = document.createElement("div");
-        // 首次引导与 Finder 备用说明同属窗口级默认应用 UI，必须高于
-        // document toolbar；不能退回通用 external prompt 的内容层 z-index。
-        overlay.className = "external-open-prompt default-app-guide-overlay";
-        overlay.innerHTML = `
-          <div class="external-open-prompt-card" role="dialog" aria-modal="true" aria-label="${escapeHtml(t("external.guideTitle"))}">
-            <p class="external-open-prompt-title">${escapeHtml(t("external.guideTitle"))}</p>
-            <p class="external-open-prompt-desc">${escapeHtml(t(isWindows ? "external.guideBodyWindows" : "external.guideBody"))}</p>
-            <div class="external-open-prompt-desc"><label><input type="checkbox" checked data-guide-markdown /> ${escapeHtml(t("external.guideMarkdownOption"))}</label></div>
-            <div class="external-open-prompt-actions">
-              <button type="button" class="button button-secondary" data-guide-action="later">${escapeHtml(t("external.guideLaterAction"))}</button>
-              <button type="button" class="button button-primary" data-guide-action="open">${escapeHtml(t("external.guideOpenSystemAction"))}</button>
-            </div>
-          </div>
-        `;
-        document.body.appendChild(overlay);
-        const finish = () => {
-          overlay.remove();
-          invoke("external_default_app_guide_mark_done").catch(() => {});
-        };
-        overlay.querySelector('[data-guide-action="later"]')?.addEventListener("click", finish);
-        overlay.querySelector('[data-guide-action="open"]')?.addEventListener("click", async () => {
-          const includeMarkdown = Boolean(overlay.querySelector("[data-guide-markdown]")?.checked);
-          overlay.remove();
-          invoke("external_default_app_guide_mark_done").catch(() => {});
-          if (!includeMarkdown) return;
-          // 7.1 主路径与 7.2 同源：显式点击 → macOS 系统确认 / Windows 系统
-          // 设置页分流；完成后真实状态在偏好设置中可见。失败提示含备用入口
-          // （macOS 为 Finder 备用说明，Windows 为主路径重试）。
-          try {
-            const outcome = await invoke("set_default_app", { kind: "markdown" });
-            // SetDefaultAppMode 无载荷 enum → invoke 返回字符串（Codex R5）。
-            setStatus(
-              outcome === "systemSettings"
-                ? t("settings.defaultAppWindowsOpened")
-                : t("external.guideSetDoneStatus"),
-              "ok",
-            );
-          } catch (error) {
-            const code = error?.code || "";
-            if (code === "DEFAULT_APP_ACTION_CANCELLED") {
-              setStatus(t("settings.defaultAppSetCancelled"), "warn");
-            } else {
-              setStatus(`${t("settings.defaultAppSetFailedPrefix")}${normalizeError(error)}`, "error");
-            }
-          }
+      async function showDefaultAppGuideOverlay() {
+        if (els.confirmScrim.classList.contains("open") || externalOpenCoordinator.openedExternalThisSession) return;
+        const choice = await appConfirm({
+          title: t("external.guideTitle"),
+          message: t(isWindowsPlatform() ? "external.guideBodyWindows" : "external.guideBody"),
+          optionalCheckbox: t("external.guideMarkdownOption"),
+          optionalCheckboxChecked: true,
+          confirmText: t("external.guideOpenSystemAction"),
+          cancelText: t("external.guideLaterAction"),
         });
+        invoke("external_default_app_guide_mark_done").catch(() => {});
+        if (!choice?.checked) return;
+        try {
+          const outcome = await invoke("set_default_app", { kind: "markdown" });
+          setStatus(
+            outcome === "systemSettings"
+              ? t("settings.defaultAppWindowsOpened")
+              : t("external.guideSetDoneStatus"),
+            "ok",
+          );
+        } catch (error) {
+          const code = error?.code || "";
+          if (code === "DEFAULT_APP_ACTION_CANCELLED") {
+            setStatus(t("settings.defaultAppSetCancelled"), "warn");
+          } else {
+            setStatus(`${t("settings.defaultAppSetFailedPrefix")}${normalizeError(error)}`, "error");
+          }
+        }
       }
 
       async function boot() {
         if (appState.isTauri) {
+          await listenRaw("nuts-local-schedule", onLocalScheduleEvent).catch(console.error);
+          const scheduleEventCount = nutsLocalScheduleEventCount;
+          invoke("nuts_local_schedule_active").then(payload => {
+            if (payload?.type === "progress" && scheduleEventCount === nutsLocalScheduleEventCount) {
+              onLocalScheduleEvent({ payload });
+            }
+          }).catch(console.error);
           await listenRaw("tags-changed", () => syncTagMetadata().catch(console.error)).catch(console.error);
           await listenRaw("update-settings-changed", () => {
             if (!appState.updateCheckInFlight && !appState.updateDownload.inProgress) {

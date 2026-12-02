@@ -38,20 +38,28 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
             add("reveal", label("在文件管理器中显示", "Show in File Manager"), true)?;
         }
         "tab" => add("close-tab", label("关闭标签页", "Close Tab"), true)?,
-        "nuts-board" | "nuts-board-card" => {
-            if kind == "nuts-board-card" {
+        "nuts-board" | "nuts-board-card" | "nuts-board-image-card" => {
+            if kind == "nuts-board-image-card" {
+                add("nuts-copy-image", label("复制图片", "Copy Image"), true)?;
+                add("nuts-open-image", label("打开图片", "Open Image"), true)?;
+            }
+            if kind != "nuts-board" {
                 add("nuts-remove-card", label("移除卡片", "Remove Card"), true)?;
             }
             add("nuts-note", label("记一条 NUT", "Write a NUT"), true)?;
             add("nuts-material", label("添加素材", "Add Materials"), true)?;
             add("nuts-fit", label("适应内容", "Fit Content"), true)?;
         }
-        "nuts-issue-card" | "nuts-library-card" | "nuts-issue-group" => {
+        "nuts-issue-card" | "nuts-issue-image-card" | "nuts-library-card" | "nuts-issue-group" => {
+            if kind == "nuts-issue-image-card" {
+                add("nuts-copy-image", label("复制图片", "Copy Image"), true)?;
+                add("nuts-open-image", label("打开图片", "Open Image"), true)?;
+            }
             add("nuts-open-issue", label("打开议题", "Open Issue"), true)?;
-            if kind == "nuts-issue-card" {
+            if matches!(kind, "nuts-issue-card" | "nuts-issue-image-card") {
                 add("nuts-detach-card", label("移回白板", "Move to Board"), true)?;
             }
-            if matches!(kind, "nuts-issue-card" | "nuts-library-card") {
+            if matches!(kind, "nuts-issue-card" | "nuts-issue-image-card" | "nuts-library-card") {
                 add("nuts-remove-card", label("移除卡片", "Remove Card"), true)?;
             }
             add("nuts-fit", label("适应内容", "Fit Content"), true)?;
@@ -81,9 +89,12 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
             add("nuts-copy-issue-id", label("复制议题 ID", "Copy Issue ID"), true)?;
             add("nuts-delete-issue", label("删除议题", "Delete Issue"), true)?;
         }
-        "nuts-issue-material" | "nuts-issue-material-static" => {
+        "nuts-issue-material" | "nuts-issue-material-static" | "nuts-issue-image-material" => {
             if kind == "nuts-issue-material" {
                 add("nuts-open-issue-material", label("打开素材", "Open Material"), true)?;
+            } else if kind == "nuts-issue-image-material" {
+                add("nuts-copy-image", label("复制图片", "Copy Image"), true)?;
+                add("nuts-open-issue-material", label("打开图片", "Open Image"), true)?;
             }
             add("nuts-remove-issue-material", label("移除素材", "Remove Material"), true)?;
         }

@@ -1496,8 +1496,8 @@ assert.doesNotMatch(
 );
 assert.match(
   INDEX_HTML,
-  /\.external-open-prompt\.default-app-fallback-overlay,\s*\.external-open-prompt\.default-app-guide-overlay\s*\{[\s\S]{0,200}?z-index: 560;/,
-  "both default-app dialogs must stack above the settings window (z-index 540); their two-class selectors are required because injectExternalOpenStyles() re-injects .external-open-prompt (z-index 90) later in the DOM, which would override a same-specificity static rule"
+  /\.external-open-prompt\.default-app-fallback-overlay\s*\{[\s\S]{0,200}?z-index: 560;/,
+  "the Finder fallback must stack above the settings window (z-index 540); its two-class selector is required because injectExternalOpenStyles() re-injects .external-open-prompt (z-index 90) later in the DOM, which would override a same-specificity static rule"
 );
 assert.doesNotMatch(
   INDEX_HTML,
@@ -1588,7 +1588,7 @@ assert.match(
 );
 assert.match(
   INDEX_HTML,
-  /t\(isWindows \? "external\.guideBodyWindows" : "external\.guideBody"\)/,
+  /t\(isWindowsPlatform\(\) \? "external\.guideBodyWindows" : "external\.guideBody"\)/,
   "the onboarding guide must split its body copy per platform (Windows opens the settings page)"
 );
 assert.match(
@@ -1972,64 +1972,29 @@ assert.match(
   "the onboarding guide flow must split its success hint on the raw string outcome too"
 );
 
-// 首次引导 VM 行为切片：真实 showDefaultAppGuideOverlay + 假 DOM——
-//   a) Windows：主按钮点击后显示 ms-settings 提示（不落入 macOS 已请求文案）；
-//   b) macOS：主按钮点击后显示「已请求设为默认」文案。
+// Exercise the first-run guide's choices and both platform outcomes.
 const guideHelper = [
   extractFunctionSource(INDEX_HTML, "function isWindowsPlatform() {"),
-  extractFunctionSource(INDEX_HTML, "function showDefaultAppGuideOverlay() {")
+  extractFunctionSource(INDEX_HTML, "async function showDefaultAppGuideOverlay() {")
 ].join("\n");
 
-async function runGuideScenario({ windows, outcome }) {
+async function runGuideScenario({ windows, outcome, choice = { checked: true }, busy = false, external = false }) {
   const statuses = [];
-  let clickHandler = null;
-  const overlay = {
-    className: "",
-    innerHTML: "",
-    removed: false,
-    querySelector: (sel) => ({
-      checked: true,
-      addEventListener: (type, fn) => {
-        if (sel === '[data-guide-action="open"]' && type === "click") clickHandler = fn;
-      }
-    }),
-    remove: () => { overlay.removed = true; }
-  };
+  const confirms = [];
   const ctx = {
-    console,
     navigator: { platform: windows ? "Win32" : "MacIntel" },
-    isWindowsPlatformGlobalPatched: false,
-    document: {
-      createElement: () => overlay,
-      body: { appendChild: () => {} }
-    },
-    injectExternalOpenStyles: () => {},
-    escapeHtml: (value) => value,
+    els: { confirmScrim: { classList: { contains: () => busy } } },
+    externalOpenCoordinator: { openedExternalThisSession: external },
+    appConfirm: async (options) => { confirms.push(options); return choice; },
     t: (key) => key,
     setStatus: (message, kind) => statuses.push({ message, kind }),
-    invoke: async (command, args) => {
-      ctx.invoked.push([command, args]);
-      return "systemSettings" === outcome || "systemDialog" === outcome ? outcome : outcome;
-    },
+    invoke: async (command, args) => { ctx.invoked.push([command, args]); return outcome; },
     invoked: []
   };
   vm.createContext(ctx);
   await vm.runInContext(`${guideHelper}\nshowDefaultAppGuideOverlay()`, ctx);
-  assert.equal(
-    overlay.className,
-    "external-open-prompt default-app-guide-overlay",
-    "the first-run default-app guide must use the window-level overlay layer"
-  );
-  assert.ok(clickHandler, "the guide primary button must register a click handler");
-  await clickHandler();
-  return { statuses, ctx };
+  return { statuses, confirms, ctx };
 }
-
-assert.match(
-  INDEX_HTML,
-  /\.external-open-prompt\.default-app-fallback-overlay,\s*\.external-open-prompt\.default-app-guide-overlay\s*\{[\s\S]*?z-index:\s*560;[\s\S]*?align-items:\s*center;[\s\S]*?pointer-events:\s*auto;/,
-  "both default-app dialogs must override the injected external-prompt content layer"
-);
 
 {
   const win = await runGuideScenario({ windows: true, outcome: "systemSettings" });
@@ -2038,6 +2003,18 @@ assert.match(
     [["settings.defaultAppWindowsOpened", "ok"]],
     "the Windows guide must surface the ms-settings hint, never the macOS requested-status wording"
   );
+  assert.equal(win.confirms[0].message, "external.guideBodyWindows");
+  assert.equal(win.confirms[0].optionalCheckbox, "external.guideMarkdownOption");
+  assert.equal(win.confirms[0].optionalCheckboxChecked, true);
+  for (const choice of [false, { checked: false }]) {
+    const dismissed = await runGuideScenario({ choice });
+    assert.deepEqual(dismissed.ctx.invoked.map(([command]) => command), ["external_default_app_guide_mark_done"]);
+  }
+  for (const guard of [{ busy: true }, { external: true }]) {
+    const skipped = await runGuideScenario(guard);
+    assert.equal(skipped.confirms.length, 0);
+    assert.equal(skipped.ctx.invoked.length, 0);
+  }
   const mac = await runGuideScenario({ windows: false, outcome: "systemDialog" });
   assert.deepEqual(
     mac.statuses.map((entry) => [entry.message, entry.kind]),

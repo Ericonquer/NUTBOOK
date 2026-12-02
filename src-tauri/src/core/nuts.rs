@@ -146,6 +146,7 @@ fn open(data_dir: &Path) -> Result<Connection> {
     ).map_err(|error| error.to_string())?;
     db.execute_batch(candidates::SCHEMA).map_err(|error| error.to_string())?;
     db.execute_batch(agent::SCHEMA).map_err(|error| error.to_string())?;
+    db.execute_batch(agent::scheduler::SCHEMA).map_err(|error| error.to_string())?;
     db.execute_batch(retro::SCHEMA).map_err(|error| error.to_string())?;
     db.execute_batch("COMMIT").map_err(|error| error.to_string())?;
     Ok(db)

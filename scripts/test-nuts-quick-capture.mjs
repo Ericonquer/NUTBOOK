@@ -13,6 +13,7 @@ try {
     window.exitRequested = false;
     const invoke = async (cmd, args) => {
       switch (cmd) {
+        case "external_default_app_guide_status": return { done: true };
         case "nuts_boards": return [{ id: "default", name: "随手记" }];
         case "nuts_board_cards": return window.notes;
         case "nuts_board_note":

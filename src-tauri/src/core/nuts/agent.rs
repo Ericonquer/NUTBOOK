@@ -1,4 +1,4 @@
-use std::{fs, io::{BufRead, BufReader, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{Mutex, OnceLock}};
+use std::{fs, io::{BufRead, BufReader, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock}};
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -6,6 +6,8 @@ use super::{open, Result};
 
 mod codex;
 mod codex_images;
+mod documents;
+pub mod scheduler;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS nuts_agent_sessions(issue_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);
@@ -25,12 +27,16 @@ CREATE VIEW IF NOT EXISTS nuts_agent_preferred_provider AS
  WHERE b.provider='codex' AND r.state='complete' AND NOT EXISTS(SELECT 1 FROM nuts_agent_preferences p WHERE p.issue_id=b.issue_id)
  AND NOT EXISTS(SELECT 1 FROM nuts_agent_sessions s WHERE s.issue_id=b.issue_id);";
 struct Active { key: String, pid: Option<u32>, cancelled: bool, submitted: bool }
+static STOPPING: AtomicBool = AtomicBool::new(false);
+fn stopping() -> bool { STOPPING.load(Ordering::Acquire) }
+fn busy() -> bool { active().lock().map_or(true, |slot| slot.is_some()) }
 static ACTIVE: OnceLock<Mutex<Option<Active>>> = OnceLock::new();
 fn active() -> &'static Mutex<Option<Active>> { ACTIVE.get_or_init(|| Mutex::new(None)) }
 struct Reservation;
 impl Drop for Reservation { fn drop(&mut self) { if let Ok(mut slot) = active().lock() { *slot = None; } } }
 fn reserve(key: &str) -> Result<Reservation> {
     let mut slot = active().lock().map_err(|e| e.to_string())?;
+    if stopping() { return Err("NUTBOOK_AGENT_STOPPING".into()); }
     if slot.is_some() { return Err("An Agent is busy. Finish or cancel the current task first".into()); }
     *slot = Some(Active { key: key.into(), pid: None, cancelled: false, submitted: false }); Ok(Reservation)
 }
@@ -177,7 +183,25 @@ fn submit_agent_file(dir: &Path, id: &str, token: &str, path: &Path, provider: &
     task.submitted=true;
     Ok(version)
 }
-pub fn shutdown() { if let Ok(slot) = active().lock() { if let Some(pid) = slot.as_ref().and_then(|a| a.pid) { terminate(pid); } } }
+pub fn shutdown() {
+    STOPPING.store(true, Ordering::Release);
+    if let Ok(mut slot) = active().lock() {
+        if let Some(task) = slot.as_mut() {
+            task.cancelled = true;
+            if let Some(pid) = task.pid { terminate(pid); }
+        }
+    }
+}
+
+fn available_and_connected(dir: &Path, provider: &str) -> bool {
+    if provider == "codex" {
+        let status = codex::status(dir, None);
+        status.available && status.connected
+    } else {
+        let root = root(dir);
+        root.join("connected").is_file() && !root.join("disconnected").is_file() && runtime().is_ok()
+    }
+}
 
 fn bridge(dir: &Path, mut config: Value, mut event: impl FnMut(&Value) -> Result<()>) -> Result<()> {
     let (node, cli) = runtime()?;
@@ -248,14 +272,26 @@ fn release(dir: &Path, id: &str, token: &str, error: &str) -> Result<()> {
 
 pub fn dispatch(dir: &Path, id: &str, progress: impl FnMut(Value)) -> Result<i64> { dispatch_to(dir,id,"workbuddy",progress) }
 
-pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMut(Value)) -> Result<i64> {
+pub fn dispatch_to(dir: &Path, id: &str, provider: &str, progress: impl FnMut(Value)) -> Result<i64> {
+    dispatch_inner(dir, id, provider, None, progress)?.ok_or_else(|| "Issue is no longer available".into())
+}
+
+fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&scheduler::Candidate>, mut progress: impl FnMut(Value)) -> Result<Option<i64>> {
     validate_provider(provider)?;
-    let _reservation = reserve(id)?;
+    let _reservation = match reserve(id) {
+        Ok(reservation) => reservation,
+        Err(_) if schedule.is_some() => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    if schedule.is_some() && !available_and_connected(dir, provider) { return Ok(None); }
     if provider=="codex" && !codex::status(dir,None).connected { return Err("CODEX_LOGIN_REQUIRED".into()); }
     if provider=="workbuddy" && root(dir).join("disconnected").is_file() { return Err("WORKBUDDY_LOGIN_REQUIRED".into()); }
     let claim = {
         let mut db = open(dir)?;
         let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+        if let Some(candidate) = schedule {
+            if !scheduler::begin(&tx, candidate)? { return Ok(None); }
+        }
         let claim = super::claim_in(dir,&tx,id,None)?;
         // Persist a uniquely known legacy assignment before a new attempt replaces
         // its run state; a failed reassignment must keep that previous success.
@@ -268,8 +304,11 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
     };
     let token = claim.token.clone();
     let result: Result<i64> = (|| {
+        progress(json!({"type":"stage","stage":"preparing_attachments"}));
+        let attachments = documents::prepare(dir, &claim)?;
+        progress(json!({"type":"stage","stage":"claimed"}));
         if provider=="codex" {
-            let version=codex::dispatch(dir,id,&token,&claim,&mut progress)?;
+            let version=codex::dispatch(dir,id,&token,&claim,&attachments,&mut progress)?;
             open(dir)?.execute("UPDATE nuts_agent_runs SET state='complete' WHERE issue_id=?1 AND token=?2",params![id,token]).map_err(|e|e.to_string())?;
             return Ok(version);
         }
@@ -280,6 +319,7 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         let context = round.join("context.json"); let output = round.join("draft.md");
         let mut snapshot = serde_json::to_value(&claim).map_err(|e|e.to_string())?;
         snapshot.as_object_mut().ok_or("Invalid claim")?.remove("token");
+        snapshot["document_attachments"] = serde_json::to_value(&attachments).map_err(|error| error.to_string())?;
         fs::write(&context,serde_json::to_vec_pretty(&snapshot).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         let mut readable: Vec<_> = snapshot["library_references"].as_array().into_iter().flatten()
             .chain(snapshot["images"].as_array().into_iter().flatten())
@@ -290,15 +330,12 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
             rows.collect::<rusqlite::Result<_>>().map_err(|e|e.to_string())?
         };
         for card_id in card_ids {
-            // Resolve only explicit issue attachments through the existing
-            // ownership/existence validators, never by scraping paths from prose.
-            if let Ok(path) = super::materials::system_path(dir,&claim.issue.board_id,&card_id,Some(id)) {
-                readable.push(path.to_string_lossy().into_owned());
-            } else if let Ok(path) = super::materials::markdown_path(dir,&claim.issue.board_id,&card_id,Some(id)) {
+            // Office attachments are supplied as extracted text. Only the
+            // existing Markdown material paths still need direct Read access.
+            if let Ok(path) = super::materials::markdown_path(dir,&claim.issue.board_id,&card_id,Some(id)) {
                 readable.push(path.to_string_lossy().into_owned());
             }
         }
-        progress(json!({"type":"stage","stage":"claimed"}));
         bridge(dir,json!({"mode":"dispatch","workspace":workspace,"context":context,"output":output,"readable":readable,"session_id":session}), |value| {
             if let Some(sid) = value["session_id"].as_str() {
                 db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,?2) ON CONFLICT(issue_id) DO UPDATE SET session_id=excluded.session_id",params![id,sid]).map_err(|e|e.to_string())?;
@@ -312,7 +349,16 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         Ok(version)
     })();
     if let Err(error) = &result { let _ = release(dir,id,&token,error); }
-    result
+    if let Some(candidate) = schedule {
+        scheduler::finish(&open(dir)?, candidate, result.as_ref().err().map(String::as_str))?;
+    }
+    result.map(Some)
+}
+
+#[cfg(test)]
+fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
+    static TEST_SLOT: Mutex<()> = Mutex::new(());
+    TEST_SLOT.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 #[cfg(test)] mod tests {
@@ -330,6 +376,7 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         assert_eq!(legacy.canonicalize().unwrap(), session_workspace(dir,&db,&legacy_id,Some(&sid)).unwrap());
     }
     #[test] fn failed_reassignment_preserves_a_legacy_success() {
+        let _test_slot = serialize_agent_test();
         let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
         let id=super::super::create(dir,"Legacy","source.md","Source").unwrap();
         let first=super::super::claim(dir,&id,None).unwrap();
@@ -348,6 +395,7 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         assert_eq!(db.query_row("SELECT provider FROM nuts_agent_preferences WHERE issue_id=?1",[id],|r|r.get::<_,String>(0)).unwrap(),"workbuddy");
     }
     #[test] fn cancellation_and_result_submission_are_serialized() {
+        let _test_slot = serialize_agent_test();
         let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
         let id=super::super::create(dir,"Test","source.md","Source").unwrap();
         let claim=super::super::claim(dir,&id,None).unwrap();
@@ -358,6 +406,7 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         assert_eq!(super::super::list(dir).unwrap()[0].status,"review");
     }
     #[test] fn cancellation_before_process_start_is_retained() {
+        let _test_slot = serialize_agent_test();
         let _reservation=reserve("early-cancel").unwrap();
         cancel("early-cancel").unwrap();
         assert_eq!(register_child(123).unwrap_err(),"Task cancelled");
@@ -366,6 +415,7 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         assert!(!temp.path().join("connected").exists());
     }
     #[test] fn disconnect_blocks_new_dispatch_and_preserves_data() {
+        let _test_slot = serialize_agent_test();
         let temp = tempfile::tempdir().unwrap(); let dir = temp.path();
         private_dir(&root(dir)).unwrap();
         fs::write(root(dir).join("connected"), "verified").unwrap();
@@ -395,6 +445,7 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
     }
 
     #[test] fn interrupted_runs_recover_without_stealing_external_claims() {
+        let _test_slot = serialize_agent_test();
         let temp = tempfile::tempdir().unwrap(); let dir = temp.path();
         let id = super::super::create(dir,"Recovery","source.md","Source").unwrap();
         let old = super::super::claim(dir,&id,None).unwrap();
@@ -408,12 +459,81 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
         super::super::submit(dir,&id,&external.token,"External draft").unwrap();
     }
 
+    #[test]
+    fn rejected_attachment_releases_issue_before_contacting_agent() {
+        let _test_slot = serialize_agent_test();
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let id = super::super::create(dir, "Attachment retry", "source.md", "Fixture source").unwrap();
+        let path = dir.join("Legacy: sample.doc");
+        #[cfg(target_os = "windows")]
+        let path = path.with_file_name("Legacy sample.doc");
+        fs::write(&path, "Legacy fixture").unwrap();
+        super::super::materials::import_for_issue(dir, "default", &id, &path).unwrap();
+        assert_eq!(
+            dispatch_to(dir, &id, "workbuddy", |_| {}).unwrap_err(),
+            format!("NUTS_ATTACHMENT:format:{}", path.file_name().unwrap().to_str().unwrap())
+        );
+        assert_eq!(super::super::list(dir).unwrap()[0].status, "open");
+        assert!(super::super::drafts(dir, &id).unwrap().is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn live_document_attachment_contents() {
+        let _test_slot = serialize_agent_test();
+        let sample_dir = PathBuf::from(std::env::var_os("NUTBOOK_ATTACHMENT_SAMPLES").expect("Set download sample directory"));
+        let profile = PathBuf::from(std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE").expect("Set isolated WorkBuddy profile"));
+        let samples = [
+            ("Sample PDF.pdf", "moss-kite-4061"),
+            ("Sample Word.docx", "kelp-tram-1937"),
+            ("Sample Slides.pptx", "iris-pier-5728"),
+            ("Sample Sheet.xlsx", "fern-depot-8642"),
+        ];
+        let mut failures = Vec::new();
+        for provider in ["codex", "workbuddy"] {
+            let temp = tempfile::tempdir().unwrap();
+            let dir = temp.path();
+            if provider == "workbuddy" {
+                private_dir(&root(dir)).unwrap();
+                for name in ["login-profile", "login-home"] {
+                    let destination = name.trim_start_matches("login-");
+                    std::os::unix::fs::symlink(profile.join(name), root(dir).join(destination)).unwrap();
+                }
+            }
+            if let Err(error) = connect_to(dir, provider, |_| {}) {
+                failures.push(format!("{provider} connection: {error}"));
+                continue;
+            }
+            let id = super::super::create(dir, "Fictional attachment verification", "source.md",
+                "Return a Markdown bullet per attached file, with its original filename and the exact fictional identifier from inside that file. Mark an unavailable content value as unreadable. Do not guess.").unwrap();
+            for (name, _) in samples {
+                super::super::materials::import_for_issue(dir, "default", &id, &sample_dir.join(name)).unwrap();
+            }
+            if let Err(error) = dispatch_to(dir, &id, provider, |_| {}) {
+                failures.push(format!("{provider} dispatch: {error}"));
+                continue;
+            }
+            let draft = super::super::drafts(dir, &id).unwrap().remove(0).markdown;
+            for (name, expected) in samples {
+                let matched = draft.lines().any(|line| line.contains(name) && line.contains(expected));
+                eprintln!("{provider} {name}: {}", if matched { "matched" } else { "missing" });
+                if !matched { failures.push(format!("{provider}: {name} content missing")); }
+            }
+            let saved = super::super::save_result(dir, &id, 1, None, |path| Ok(path.to_path_buf())).unwrap();
+            assert_eq!(fs::read_to_string(saved).unwrap().trim(), draft.trim());
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
+    }
+
     // Explicit opt-in: uses the already authenticated temporary test profile,
     // and sends only the synthetic source below to the real WorkBuddy service.
     #[cfg(target_os = "macos")]
     #[test]
     #[ignore]
     fn live_cancel_releases_own_claim() {
+        let _test_slot = serialize_agent_test();
         let profile = std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE").expect("Set the isolated test profile");
         let temp = tempfile::tempdir().unwrap(); let dir = temp.path(); let root = root(dir);
         private_dir(&root).unwrap();
@@ -439,6 +559,7 @@ pub fn dispatch_to(dir: &Path, id: &str, provider: &str, mut progress: impl FnMu
     #[test]
     #[ignore]
     fn live_dispatch_submits_and_revises_same_session() {
+        let _test_slot = serialize_agent_test();
         let Some(profile) = std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE") else { panic!("Set NUTBOOK_AGENT_TEST_PROFILE to the isolated test profile"); };
         let temp = tempfile::tempdir().unwrap(); let dir = temp.path(); let root = root(dir);
         private_dir(&root).unwrap();

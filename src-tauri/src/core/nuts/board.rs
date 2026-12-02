@@ -106,6 +106,7 @@ pub fn remove_empty_board(data_dir: &Path, board_id: &str, check_only: bool) -> 
         tx.execute("DELETE FROM nuts_board_locales WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_scenes WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_file_initialized WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
+        tx.execute("DELETE FROM nuts_agent_schedules WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_boards WHERE id = ?1", [board_id]).map_err(|error| error.to_string())?;
     }
     tx.commit().map_err(|error| error.to_string())?;
