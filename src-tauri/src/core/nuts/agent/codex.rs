@@ -3,6 +3,33 @@
 use super::*;
 
 pub(super) fn root(dir: &Path) -> PathBuf { dir.join("nuts-agent/codex") }
+const PROVIDER: [&str; 4] = [
+    "-c",
+    r#"model_provider="nutbook_codex_https""#,
+    "-c",
+    r#"model_providers.nutbook_codex_https={name="OpenAI",base_url="https://chatgpt.com/backend-api/codex",wire_api="responses",requires_openai_auth=true,supports_websockets=false}"#,
+];
+
+pub(super) fn models() -> Result<Vec<ModelOption>> {
+    let output = Command::new(binary()?)
+        .args(["debug", "models"])
+        .args(PROVIDER)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err("CODEX_MODEL_CATALOG_UNAVAILABLE".into());
+    }
+    let catalog: Value = serde_json::from_slice(&output.stdout).map_err(|error| error.to_string())?;
+    let entries = catalog["models"].as_array().ok_or("CODEX_MODEL_CATALOG_UNAVAILABLE")?;
+    Ok(entries.iter()
+        .filter(|entry| entry["visibility"] == "list")
+        .filter_map(|entry| entry["slug"].as_str())
+        .map(|id| ModelOption { id: id.to_owned(), name: id.to_owned() })
+        .collect())
+}
+
 fn binary() -> Result<PathBuf> {
     if !cfg!(target_os = "macos") { return Err("Codex execution is currently available on macOS".into()); }
     let home = crate::core::cli::home_dir().map_err(|e|e.message)?;
@@ -38,13 +65,16 @@ fn workspace(dir: &Path, db: &rusqlite::Connection, id: &str) -> Result<(PathBuf
     Ok((path,session))
 }
 
-fn command(binary: &Path, workspace: &Path, output: &Path, session: Option<&str>, migrate: bool, images: &[PathBuf]) -> Command {
+fn command(binary: &Path, workspace: &Path, output: &Path, session: Option<&str>, migrate: bool, images: &[PathBuf], model: &str) -> Command {
     let mut command = Command::new(binary);
     // A custom profile is required: built-in OpenAI transport fields are not
     // overridable. This still targets the official service with its normal auth.
-    command.args(["exec","--ignore-user-config","--ignore-rules","--skip-git-repo-check","--json","-c","sandbox_mode=\"read-only\"","-c","web_search=\"disabled\"","-c","model_provider=\"nutbook_codex_https\"","-c",r#"model_providers.nutbook_codex_https={name="OpenAI",base_url="https://chatgpt.com/backend-api/codex",wire_api="responses",requires_openai_auth=true,supports_websockets=false}"#,"--disable","shell_tool","--disable","unified_exec","--disable","memories","--enable","image_generation"]);
+    command.args(["exec","--ignore-user-config","--ignore-rules","--skip-git-repo-check","--json","-c","sandbox_mode=\"read-only\"","-c","web_search=\"disabled\""])
+        .args(PROVIDER)
+        .args(["--disable","shell_tool","--disable","unified_exec","--disable","memories","--enable","image_generation"]);
     command.arg("-C").arg(workspace);
     if let Some(sid) = session { command.arg(if migrate { "fork" } else { "resume" }).arg(sid); }
+    if !model.is_empty() { command.args(["--model", model]); }
     for image in images { command.arg("--image").arg(image); }
     command.arg("-o").arg(output).arg("-").current_dir(workspace)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
@@ -117,7 +147,8 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
     let cache_home=super::codex_images::home()?;
     let mut cache=if !migrate {session.as_deref().map(|sid|super::codex_images::GeneratedImages::capture(&cache_home,sid,true)).transpose()?} else {None};
     let mut thread_seen=false;
-    run(command(&binary()?,&workspace,&output,session.as_deref(),migrate,&images),&prompt,|value| {
+    let model = model(dir, "codex")?;
+    run(command(&binary()?,&workspace,&output,session.as_deref(),migrate,&images,&model),&prompt,|value| {
         if value["type"]=="error" && value["message"].as_str().is_some_and(|v|v.starts_with("Reconnecting")) { progress(json!({"type":"stage","stage":"reconnecting"})); }
         if value["type"]=="thread.started" {
             let sid=value["thread_id"].as_str().ok_or("Codex did not return a session ID")?;
@@ -174,19 +205,37 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
         assert_eq!(workspace(dir,&db,&id).unwrap().1,Some(old));
     }
     #[test] fn command_keeps_resume_scope_and_read_only_policy() {
-        let cmd=command(Path::new("codex"),Path::new("/workspace"),Path::new("/workspace/result.md"),Some("test-session"),false,&[]);
+        let cmd=command(Path::new("codex"),Path::new("/workspace"),Path::new("/workspace/result.md"),Some("test-session"),false,&[],"gpt-6.2-astra");
         let args:Vec<_>=cmd.get_args().map(|v|v.to_string_lossy().to_string()).collect();
         assert!(args.contains(&"sandbox_mode=\"read-only\"".into())); assert!(args.contains(&"shell_tool".into()));
         assert!(args.windows(2).any(|p|p==["--enable","image_generation"]));
         for feature in ["shell_tool","unified_exec","memories"] {assert!(args.windows(2).any(|p|p==["--disable",feature]));}
         assert!(args.windows(2).any(|p|p==["resume","test-session"]));
+        assert!(args.windows(2).any(|p|p==["--model","gpt-6.2-astra"]));
         assert!(!args.iter().any(|a|a.contains("bypass")));
         assert!(args.contains(&"model_provider=\"nutbook_codex_https\"".into()));
         assert!(args.iter().any(|a|a.contains("https://chatgpt.com/backend-api/codex") && a.contains("supports_websockets=false")));
         assert!(!args.iter().any(|a|a.starts_with("model_providers.openai.")));
-        let migrating=command(Path::new("codex"),Path::new("/workspace"),Path::new("/workspace/result.md"),Some("legacy-session"),true,&[]);
+        let migrating=command(Path::new("codex"),Path::new("/workspace"),Path::new("/workspace/result.md"),Some("legacy-session"),true,&[],"");
         let args:Vec<_>=migrating.get_args().map(|v|v.to_string_lossy().to_string()).collect();
         assert!(args.windows(2).any(|p|p==["fork","legacy-session"]));
+        assert!(!args.iter().any(|arg| arg == "--model"));
+    }
+    #[test]
+    fn model_preference_can_be_saved_cleared_and_read() {
+        let folder = tempfile::tempdir().unwrap();
+        let dir = folder.path();
+        assert_eq!(model(dir, "codex").unwrap(), "");
+        assert_eq!(save_model(dir, "codex", " gpt-6.2-astra ").unwrap(), "gpt-6.2-astra");
+        assert!(save_model(dir, "codex", "--unsupported option").is_err());
+        assert_eq!(model(dir, "codex").unwrap(), "gpt-6.2-astra");
+        assert_eq!(model(dir, "workbuddy").unwrap(), "");
+        save_model(dir, "workbuddy", "kimi-k2.5").unwrap();
+        save_model(dir, "codex", "").unwrap();
+        assert_eq!(model(dir, "codex").unwrap(), "");
+        assert_eq!(model(dir, "workbuddy").unwrap(), "kimi-k2.5");
+        save_model(dir, "workbuddy", "auto").unwrap();
+        assert_eq!(model(dir, "workbuddy").unwrap(), "");
     }
     #[cfg(unix)]
     #[test] fn cancelling_process_does_not_report_completion() {
@@ -212,6 +261,10 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
         assert_eq!(std::env::var("NUTBOOK_CODEX_LIVE").as_deref(),Ok("1"));
         let temp=tempfile::tempdir().unwrap(); let dir=temp.path();
         super::super::connect_to(dir,"codex",|_|{}).unwrap();
+        if let Ok(configured_model) = std::env::var("NUTBOOK_CODEX_LIVE_MODEL") {
+            assert!(models().unwrap().iter().any(|model| model.id == configured_model));
+            save_model(dir, "codex", &configured_model).unwrap();
+        }
         let id=super::super::super::create(dir,"虚构调研摘要","sample.md","以下是虚构验收数据：A组12张反馈卡中8张有具体疑问，B组10张中4张有具体疑问。没有随机分配和基线。写两句研究摘要，不能推断因果或补造文献。").unwrap();
         let legacy=std::env::var("NUTBOOK_CODEX_LEGACY_TEST_SESSION").ok();
         if let Some(sid)=legacy.as_deref() {

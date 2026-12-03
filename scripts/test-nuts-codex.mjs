@@ -11,6 +11,7 @@ try {
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     window.agentCalls = []; window.connected = false; window.agentAvailable = true;
+    window.codexModel = ""; window.catalogCalls = 0; window.failModelCatalog = true;
     window.localStorage.setItem("nutbook.agentIntegrationGuideShown", "1");
     window.testIssue = { id: "agent-test", title: "虚构课堂验收", status: "open", source_name: "sample.md", board_id: "default", result_version: null, latest_version: null };
     window.__TAURI__ = { event: { listen: async (name, listener) => { if (name === "nuts-agent-progress") window.agentListener = listener; return () => {}; } } };
@@ -26,6 +27,15 @@ try {
         case "nuts_agent_disconnect": window.connected = false; return;
         case "nuts_agent_status": return { available: args?.provider === "codex" ? window.agentAvailable : false, connected: args?.provider === "codex" ? window.connected : false, active_issue: null };
         case "nuts_agent_connect": window.connected = true; return;
+        case "nuts_agent_model": return args.provider === "codex" ? window.codexModel : "";
+        case "nuts_agent_models":
+          if (args.provider !== "codex") throw new Error("Unexpected model provider");
+          window.catalogCalls++;
+          if (window.failModelCatalog) throw new Error("Catalog unavailable");
+          return ["gpt-6.2-sol", "gpt-6.2-astra"].map(id => ({id, name: id}));
+        case "nuts_save_agent_model":
+          if (window.failModelSave) throw new Error("Failed to save");
+          return (window.codexModel = args.model);
         case "nuts_agent_dispatch": {
           window.agentCalls.push(args);
           window.agentListener({ payload: { issue_id: args.issueId, event: { type: "stage", stage: "working" } } });
@@ -42,6 +52,43 @@ try {
   await page.locator("#settingsButton").click();
   await page.locator('#settingsMenu [data-open-settings-tab="agents"]').click();
   await page.locator('[data-nbskill-agent-id="codex"]').click();
+  const model = page.locator("#nutsAgentModelPicker");
+  assert.equal(await page.locator("#nutsAgentModelSave").count(), 0);
+  assert.equal(await model.locator("svg").count(), 1);
+  assert.equal(await model.evaluate(node => getComputedStyle(node).borderRadius), "7px");
+  assert.equal(await page.locator("#nutsAgentModelLabel").textContent(), "任务模型");
+  const modelBounds = await model.boundingBox();
+  assert.equal(modelBounds.width, 174);
+  assert.equal(modelBounds.height, 30);
+  await model.click();
+  await page.getByText("读取模型列表失败。", { exact: true }).waitFor();
+  await page.evaluate(() => { window.failModelCatalog = false; });
+  await page.getByRole("menuitem", { name: "重试", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "gpt-6.2-astra", exact: true }).waitFor();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: /选择 Codex 模型.*gpt-6.2-astra/ }).waitFor();
+  assert.equal(await page.evaluate(() => window.codexModel), "gpt-6.2-astra");
+  await page.locator('[data-nbskill-agent-id="workbuddy"]').click();
+  await page.getByRole("button", { name: /选择 WorkBuddy 模型/ }).waitFor();
+  await page.locator('[data-nbskill-agent-id="codex"]').click();
+  assert.equal(await model.locator("span").textContent(), "gpt-6.2-astra");
+  await model.click();
+  await page.getByRole("menuitemradio", { name: "gpt-6.2-astra", checked: true }).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await model.evaluate(node => node === document.activeElement), true);
+  await page.evaluate(() => { window.failModelSave = true; });
+  await model.click();
+  const defaultModel = page.getByRole("menuitemradio", { name: "使用 Codex 默认模型", exact: true });
+  await defaultModel.click();
+  await page.getByText("模型未保存，请重新选择。", { exact: true }).waitFor();
+  assert.equal(await model.locator("span").textContent(), "gpt-6.2-astra");
+  await page.evaluate(() => { window.failModelSave = false; });
+  await model.click();
+  await defaultModel.click();
+  await page.getByRole("button", { name: /选择 Codex 模型.*使用 Codex 默认模型/ }).waitFor();
+  assert.equal(await page.evaluate(() => window.codexModel), "");
+  assert.equal(await page.evaluate(() => window.catalogCalls), 2);
   const connect = page.locator("#nutsAgentConnect");
   await connect.waitFor();
   await connect.click();

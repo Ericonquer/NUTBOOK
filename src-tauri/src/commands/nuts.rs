@@ -1,6 +1,24 @@
 use crate::{core::nuts, state::AppState};
 
 #[tauri::command]
+pub async fn nuts_agent_models(state: tauri::State<'_, AppState>, provider: String) -> Result<Vec<nuts::agent::ModelOption>, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::models(&dir, &provider))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn nuts_agent_model(state: tauri::State<'_, AppState>, provider: String) -> Result<String, String> {
+    nuts::agent::model(&state.app_data_dir, &provider)
+}
+
+#[tauri::command]
+pub fn nuts_save_agent_model(state: tauri::State<'_, AppState>, provider: String, model: String) -> Result<String, String> {
+    nuts::agent::save_model(&state.app_data_dir, &provider, &model)
+}
+
+#[tauri::command]
 pub fn nuts_agent_status(state: tauri::State<'_, AppState>, provider: Option<String>) -> Result<nuts::agent::Status, String> {
     nuts::agent::status_for(&state.app_data_dir,provider.as_deref().unwrap_or("workbuddy"))
 }
