@@ -19,6 +19,8 @@
   let composing = false;
   let saved = false;
   let resetOnOpen = false;
+  let boards = [];
+  const inbox = "capture-inbox";
 
   const copy = (zh, en) => english ? en : zh;
   const action = (action, session = generation) => invoke("quick_nut_window_action", { action, generation: session });
@@ -33,7 +35,7 @@
     document.title = document.getElementById("quickNutTitle").textContent = copy("记 NUT", "New NUT");
     field.placeholder = copy("我刚想到……", "I just thought of…");
     field.readOnly = saving || saved;
-    boardLabel.textContent = copy("收进白板", "Save to");
+    boardLabel.textContent = copy("保存到", "Save to");
     pin.disabled = pinning || saving || closing;
     pin.setAttribute("aria-pressed", String(pinned));
     label(pin, pinned ? copy("取消置顶", "Unpin window") : copy("置顶", "Keep on top"));
@@ -44,6 +46,16 @@
     label(save, title);
     save.setAttribute("aria-keyshortcuts", mac ? "Meta+Enter" : "Control+Enter");
     save.disabled = saving || pinning || closing || (!saved && (!field.value.trim() || !picker.value));
+  }
+
+  function setDestinations(destination = inbox) {
+    picker.setOptions([
+      { value: inbox, label: copy("收件箱", "Inbox") },
+      ...boards.map(board => ({
+        value: board.id,
+        label: board.id === "default" && board.name === "随手记" ? copy("随手记", "Quick notes") : board.name,
+      })),
+    ], destination);
   }
 
   async function open(session) {
@@ -59,13 +71,11 @@
     if (!saved) field.focus({ preventScroll: true });
     try {
       const useEnglish = await invoke("quick_nut_language");
-      const boards = await invoke("nuts_boards");
+      const nextBoards = await invoke("nuts_boards");
       if (session !== generation || closing) return;
       english = useEnglish;
-      picker.setOptions(boards.map(board => ({
-        value: board.id,
-        label: board.id === "default" && board.name === "随手记" ? copy("随手记", "Quick notes") : board.name,
-      })), picker.value || "default");
+      boards = nextBoards;
+      setDestinations(picker.value);
       render();
     } catch (value) { if (session === generation && !closing) error(value); }
   }
@@ -91,6 +101,7 @@
     saved = false;
     field.value = "";
     status.textContent = "";
+    setDestinations();
     render();
     field.focus({ preventScroll: true });
   }
@@ -100,8 +111,9 @@
     if (saving || pinning || closing || composing) return;
     if (saved) { newNote(); return; }
     const markdown = field.value.trim();
-    const boardId = picker.value;
-    if (!markdown || !boardId) return;
+    const destination = picker.value;
+    if (!markdown || !destination) return;
+    const boardId = destination === inbox ? null : destination;
     saving = true;
     render();
     try {
@@ -156,6 +168,7 @@
   });
   window.__NUTBOOK_QUICK_NUT_OPEN__ = open;
   window.__NUTBOOK_QUICK_NUT_CLOSE__ = dismiss;
+  setDestinations();
   render();
   invoke("quick_nut_generation").then(session => {
     if (session > generation) return open(session);

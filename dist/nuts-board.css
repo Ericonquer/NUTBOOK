@@ -1433,3 +1433,47 @@
 }
 .nuts-candidate-review-record { margin-top: 12px; }
 .nuts-candidate-previous-draft { padding-block-start: 12px; }
+
+.nuts-drawer-capture {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px;
+  padding-inline-end: 4px;
+  border-radius: 6px;
+  background: var(--surface-variant);
+}
+.nuts-drawer-capture .nuts-drawer-item { background: transparent; cursor: grab; user-select: none; }
+#nutsWorkspace .nuts-drawer-capture-place {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+}
+#nutsWorkspace .nuts-drawer-capture-place:not(:disabled):is(:hover, :focus-visible) { background: var(--surface-muted); }
+#nutsWorkspace .nuts-drawer-capture-place[data-tooltip]::after {
+  left: auto;
+  right: 0;
+  top: auto;
+  bottom: calc(100% + 4px);
+  transform: none;
+}
+#nutsDrawerShade.nuts-capture-dragging { background: transparent; backdrop-filter: none; pointer-events: none; }
+#nutsBoardViewport.nuts-capture-drop-target { outline: 2px solid var(--ink-soft); outline-offset: -2px; }
+.nuts-capture-drag-preview {
+  position: fixed;
+  z-index: 5;
+  max-width: 220px;
+  padding: 6px 10px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.nuts-note-action-message { flex: 1; min-width: 0; color: var(--ink-soft); font-size: 12px; }

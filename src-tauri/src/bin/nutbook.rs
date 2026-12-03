@@ -89,6 +89,12 @@ fn run_nuts(args: &[String], json: bool) {
             [operation, id] if operation == "board-config" => {
                 Ok(nuts::settings::config(&app_data, id)?)
             }
+            [operation, id, version, path] if operation == "save-templates" => {
+                let expected = version.parse().map_err(|_| "Expected an issue template version number")?;
+                let text = nuts::read_markdown(std::path::Path::new(path))?;
+                let items = serde_json::from_str(&text).map_err(|error| format!("Invalid issue templates: {error}"))?;
+                serde_json::to_value(nuts::settings::save_issue_templates(&app_data, id, expected, items)?)
+            }
             [operation, id, version, name, path] if operation == "save-rules" => {
                 let expected = version.parse().map_err(|_| "Expected a rules version number")?;
                 let text = nuts::read_markdown(std::path::Path::new(path))?;
@@ -123,5 +129,5 @@ fn exit_failure(json: bool, error: CliFailure) -> ! {
 }
 
 fn print_help() {
-    println!("Nutbook CLI\n\nUsage:\n  nutbook add <path> [--json]\n  nutbook remove <path> [--json]\n  nutbook add-project <path> [--json]\n  nutbook remove-project <path> [--json]\n  nutbook doctor [--json]\n  nutbook nuts list [--json]\n  nutbook nuts claim-next [--board <board-id>] [--json]\n  nutbook nuts claim-task [--board <board-id>] [--json]\n  nutbook nuts finish-retro <id> <token> <proposal.json> [--json]\n  nutbook nuts undo-retro <id> [--json]\n  nutbook nuts retros [--board <board-id>] [--json]\n  nutbook nuts intake <board-id> <batch.json> [--json]\n  nutbook nuts candidates <board-id> [--json]\n  nutbook nuts claim-candidate <board-id> [<candidate-id>] [--json]\n  nutbook nuts submit-candidate <board-id> <candidate-id> <token> <item.json> [--json]\n  nutbook nuts boards [--json]\n  nutbook nuts create-board <name> <quick|article|research|product|custom> [--json]\n  nutbook nuts board-config <board-id> [--json]\n  nutbook nuts save-rules <board-id> <version> <name> <path.md> [--json]\n  nutbook nuts claim <issue-id> [--json]\n  nutbook nuts revise <issue-id> <supplement.md> [--json]\n  nutbook nuts recommend <issue-id> <url> <title> <reason> [--json]\n  nutbook nuts submit <issue-id> <token> <draft.md> [--json]\n  nutbook --version\n  nutbook --help");
+    println!("Nutbook CLI\n\nUsage:\n  nutbook add <path> [--json]\n  nutbook remove <path> [--json]\n  nutbook add-project <path> [--json]\n  nutbook remove-project <path> [--json]\n  nutbook doctor [--json]\n  nutbook nuts list [--json]\n  nutbook nuts claim-next [--board <board-id>] [--json]\n  nutbook nuts claim-task [--board <board-id>] [--json]\n  nutbook nuts finish-retro <id> <token> <proposal.json> [--json]\n  nutbook nuts undo-retro <id> [--json]\n  nutbook nuts retros [--board <board-id>] [--json]\n  nutbook nuts intake <board-id> <batch.json> [--json]\n  nutbook nuts candidates <board-id> [--json]\n  nutbook nuts claim-candidate <board-id> [<candidate-id>] [--json]\n  nutbook nuts submit-candidate <board-id> <candidate-id> <token> <item.json> [--json]\n  nutbook nuts boards [--json]\n  nutbook nuts create-board <name> <quick|article|research|product|custom> [--json]\n  nutbook nuts board-config <board-id> [--json]\n  nutbook nuts save-rules <board-id> <version> <name> <path.md> [--json]\n  nutbook nuts save-templates <board-id> <version> <templates.json> [--json]\n  nutbook nuts claim <issue-id> [--json]\n  nutbook nuts revise <issue-id> <supplement.md> [--json]\n  nutbook nuts recommend <issue-id> <url> <title> <reason> [--json]\n  nutbook nuts submit <issue-id> <token> <draft.md> [--json]\n  nutbook --version\n  nutbook --help");
 }

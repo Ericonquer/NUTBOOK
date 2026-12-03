@@ -1,4 +1,4 @@
-window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagement, openCandidate, report }) {
+window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagement, openCandidate, openCapture, placeCapture, setIcon, report }) {
   const cabinet = document.getElementById("nutsCabinet");
   const buttons = document.getElementById("nutsDrawerButtons");
   const pane = document.getElementById("nutsDrawer");
@@ -11,15 +11,67 @@ window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagem
   let labels = [];
   let groups = [[], [], [], []];
   let signature = "";
+  const viewport = document.getElementById("nutsBoardViewport");
+  let drag;
+
+  function finishDrag() {
+    if (!drag) return;
+    const { row, pointerId, preview } = drag;
+    drag = null;
+    if (row.hasPointerCapture(pointerId)) row.releasePointerCapture(pointerId);
+    preview?.remove();
+    shade.classList.remove("nuts-capture-dragging");
+    viewport.classList.remove("nuts-capture-drop-target");
+  }
+
+  function wireCaptureDrag(row, capture, submit) {
+    let ignoreClick = false;
+    row.addEventListener("pointerdown", event => {
+      if (event.button !== 0 || event.pointerType === "touch" || drag) return;
+      ignoreClick = false;
+      drag = { row, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
+      row.setPointerCapture(event.pointerId);
+    });
+    row.addEventListener("pointermove", event => {
+      if (drag?.row !== row || drag.pointerId !== event.pointerId) return;
+      if (!drag.preview) {
+        if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
+        ignoreClick = true;
+        drag.preview = document.createElement("div");
+        drag.preview.className = "nuts-capture-drag-preview";
+        drag.preview.textContent = capture.title;
+        drag.preview.setAttribute("aria-hidden", "true");
+        cabinet.append(drag.preview);
+        shade.classList.add("nuts-capture-dragging");
+      }
+      drag.preview.style.left = `${event.clientX + 10}px`;
+      drag.preview.style.top = `${event.clientY + 10}px`;
+      viewport.classList.toggle("nuts-capture-drop-target", viewport.contains(document.elementFromPoint(event.clientX, event.clientY)));
+    });
+    const end = event => {
+      if (drag?.row !== row || drag.pointerId !== event.pointerId) return;
+      const dropped = event.type === "pointerup" && drag.preview
+        && viewport.contains(document.elementFromPoint(event.clientX, event.clientY));
+      finishDrag();
+      if (dropped) void submit(event);
+      else render();
+    };
+    row.addEventListener("pointerup", end);
+    row.addEventListener("pointercancel", end);
+    row.addEventListener("lostpointercapture", end);
+    return event => event.detail !== 0 && ignoreClick;
+  }
 
   function close(restoreFocus = true) {
     const previous = current;
+    finishDrag();
     current = -1;
     render();
     if (restoreFocus && previous >= 0) buttons.children[previous]?.focus();
   }
 
   function render() {
+    if (drag) return;
     for (const [index, button] of [...buttons.children].entries()) {
       const entries = groups[index];
       const [label, count, dot] = button.querySelector(".nuts-drawer-caption").children;
@@ -58,16 +110,46 @@ window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagem
         review: copy("待审阅", "Ready for review"),
         done: copy("已入库", "In library"),
       }[entry.status] || entry.status.toUpperCase();
+      if (entry.capture) state.textContent = copy("快记", "Quick NUT");
       if (entry.candidate) state.textContent = copy("Agent 投递", "From agent") + copy(` · ${entry.candidate.items.length} 个选题`, ` · ${entry.candidate.items.length} topics`);
       row.append(title, state);
       row.title = entry.title;
-      row.addEventListener("click", () => {
+      let ignoreClick;
+      if (entry.capture) {
+        const line = document.createElement("div");
+        line.className = "nuts-drawer-capture";
+        const place = document.createElement("button");
+        place.type = "button";
+        setIcon(place, "attach", copy("放到白板", "Place on board"));
+        place.className = "nuts-tool-icon nuts-drawer-capture-place";
+        const submit = async event => {
+          if (place.disabled) return;
+          place.disabled = true;
+          row.disabled = true;
+          try {
+            await placeCapture(entry.capture, event);
+          } catch (error) {
+            report(error);
+          } finally {
+            row.disabled = place.disabled = false;
+            render();
+          }
+        };
+        place.onclick = () => submit();
+        ignoreClick = wireCaptureDrag(row, entry.capture, submit);
+        line.append(row, place);
+        items.append(line);
+      } else {
+        items.append(row);
+      }
+      row.addEventListener("click", event => {
+        if (ignoreClick?.(event)) return;
         const open = current === 0 ? locateCard : openIssue;
-        const action = entry.candidate ? () => openCandidate(entry.candidate) : () => open(entry.id);
+        const action = entry.candidate ? () => openCandidate(entry.candidate)
+          : entry.capture ? () => openCapture(entry.capture) : () => open(entry.id);
         close(false);
         action().catch(report);
       });
-      items.append(row);
     }
     if (current === 3) {
       const more = document.createElement("button");
@@ -116,10 +198,11 @@ window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagem
       render();
       closeButton.focus();
     },
-    update(issues, cards, deliveries = []) {
+    update(issues, cards, deliveries = [], captures = []) {
       labels = [copy("收件箱", "Inbox"), copy("待推进", "Next up"), copy("进行中", "In progress"), copy("成果", "Results")];
       groups = [
         [
+          ...captures.slice().reverse().map(capture => ({ id: capture.id, title: capture.title, status: "note", capture })),
           ...deliveries.map(delivery => ({ id: delivery.id, title: delivery.title,
             status: "delivery", candidate: delivery })),
           ...cards.filter(card => !deliveries.some(delivery => delivery.items.some(entry => entry.card_id === card.id)))

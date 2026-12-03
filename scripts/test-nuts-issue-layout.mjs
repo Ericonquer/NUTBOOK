@@ -21,7 +21,8 @@ try {
         case "external_default_app_guide_status": return { done: true };
         case "nuts_boards": return [{ id: "default", name: "随手记" }];
         case "nuts_scene_catalog": return { scenes: [{ id: "quick", tasks: [] }] };
-        case "nuts_board_config": return { scene: "quick", rules: { name: "随手记" } };
+        case "nuts_board_config": return { scene: "quick", rules: { name: "随手记" },
+          issue_templates: { version: 1, items: [{ key: "compare-teaching", name: "比较两种教法", goal: "比较适用条件与评估方式" }] } };
         case "nuts_board_cards": return window.layoutRows;
         case "nuts_choose_materials": return files;
         case "nuts_board_file": {
@@ -72,6 +73,9 @@ try {
   await create.click();
   await field.fill("课堂观察议题");
   await page.getByText("使用「随手记」的白板规则").waitFor();
+  await page.locator("#nutsIssueTemplate").getByRole("button").first().click();
+  await page.getByRole("option", { name: "比较两种教法" }).click();
+  assert.equal(await page.locator("#nutsIssueGoal").inputValue(), "比较适用条件与评估方式");
   await page.evaluate(() => { window.rejectLayout = true; });
   await submit.click();
   await page.locator("#nutsCaptureError").getByText("测试保存失败").waitFor();
@@ -82,6 +86,7 @@ try {
   await page.locator(".tab-chip.active").getByText("课堂观察议题").waitFor();
   const [first, second] = await page.evaluate(() => window.layoutCalls);
   assert.deepEqual(second, first);
+  assert.equal(second.template, "custom:compare-teaching");
   const [a, b, c] = second.positions;
   assert.equal(a.y, b.y);
   assert.equal(b.x - a.x, 244);

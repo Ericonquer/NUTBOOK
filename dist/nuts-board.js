@@ -1,4 +1,4 @@
-window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, refreshIssues, deleteIssue, onBoardChange, onCardRemoved, imageUsageButton, systemMaterial, openMaterial, copyImage, sizeLimitNotice, skills }) {
+window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, refreshIssues, refreshInbox, deleteIssue, onBoardChange, onCardRemoved, imageUsageButton, systemMaterial, openMaterial, copyImage, sizeLimitNotice, skills }) {
   const page = document.getElementById("nutsBoardPage");
   const visible = () => !page.hidden && !page.parentElement.hidden;
   const board = document.getElementById("nutsBoard");
@@ -10,6 +10,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   const marquee = document.getElementById("nutsMarquee");
   const groupLayer = document.getElementById("nutsGroupLayer");
   const groupHeaderSpace = 40;
+  const captureInbox = "capture-inbox";
   let focusedIssueId = null;
   const cardLayer = document.getElementById("nutsCardLayer");
   const makeIssue = document.getElementById("nutsMakeIssue");
@@ -68,6 +69,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   let scale = 1;
   let cameraX = 0, cameraY = 0;
   let captureDraft = "";
+  let captureDraftDestination;
   let composingNote = false;
   let spaceDown = false;
   let dropSubscription;
@@ -671,10 +673,10 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     captureDestination.hidden = kind !== "note";
     if (kind === "note") {
       const choices = boardChoices.length ? boardChoices : [{ id: "default" }];
-      captureBoard.setOptions(choices.map(choice => ({
-        value: choice.id,
-        label: boardLabel(choice),
-      })), destination);
+      captureBoard.setOptions([
+        { value: captureInbox, label: copy("收件箱", "Inbox") },
+        ...choices.map(choice => ({ value: choice.id, label: boardLabel(choice) })),
+      ], captureDraft ? (captureDraftDestination ?? destination) : destination);
       document.getElementById("nutsCaptureDestinationLabel").textContent = copy("收进白板", "Save to board");
     }
     issueTemplate.setOptions([]);
@@ -707,6 +709,9 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       issueTemplate.setOptions([
         { value: "", label: copy("自定义议题", "Custom issue") },
         ...scenario.tasks.map(task => ({ value: task.key || task.name, label: task.name, goal: task.goal })),
+        ...(config.issue_templates?.items ?? []).map(task => ({
+          value: `custom:${task.key}`, label: task.name, goal: task.goal,
+        })),
       ]);
       document.getElementById("nutsIssueRuleHint").textContent = copy(
         `使用「${config.rules.name}」的白板规则`, `Uses board rules: ${config.rules.name}`);
@@ -722,6 +727,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   function closeForm(result = null) {
     const onComplete = editor?.onComplete;
     const returningFromNote = editor?.kind === "note";
+    if (returningFromNote) captureDraftDestination = captureDraft ? captureBoard.value : undefined;
     editor = null;
     if (formPanel.open) {
       formPanel.close();
@@ -776,12 +782,18 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         const start = field.getBoundingClientRect();
         const destination = captureBoard.value || editor.boardId;
         const position = destination === boardId ? editor.point : { x: 30, y: 52 };
-        await invoke("nuts_board_note", { boardId: destination, markdown: input, ...position });
+        await invoke("nuts_board_note", {
+          boardId: destination === captureInbox ? null : destination, markdown: input, ...position,
+        });
         captureDraft = "";
         closeForm();
         if (destination === boardId) {
           animateCapture(start, input.split("\n")[0]);
           await reload();
+        } else if (destination === captureInbox) {
+          animateCapture(start, input.split("\n")[0]);
+          notify(copy("NUT 已保存到收件箱。", "NUT saved to the inbox."));
+          refreshInbox();
         } else {
           report(copy("NUT 已保存到所选白板。", "NUT saved to the selected board."));
         }
@@ -1612,11 +1624,12 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     async capture(destination = boardId) {
       if (!visible() || boardDialog.open || rulesDialog.open) return;
       if (!boardChoices.length) boardChoices = await invoke("nuts_boards", { language: copy("zh-CN", "en-US") });
-      if (!boardChoices.some(choice => choice.id === destination)) {
-        destination = boardChoices.find(choice => choice.id === boardId)?.id ?? boardChoices[0]?.id;
+      if (destination === null || !boardChoices.some(choice => choice.id === destination)) {
+        destination = captureInbox;
       }
       if (visible() && destination) openForm("note", destination === boardId ? origin() : { x: 30, y: 52 }, destination);
     },
+    point,
     async locate(id, destination = boardId) {
       if (!cards.has(id)) await reload();
       return visible() && destination === boardId && focusCard(id);

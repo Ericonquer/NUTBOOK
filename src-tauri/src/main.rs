@@ -431,6 +431,8 @@ fn main() {
             commands::nuts::nuts_candidate_decide,
             commands::nuts::nuts_search_cards,
             commands::nuts::nuts_board_note,
+            commands::nuts::nuts_capture_inbox,
+            commands::nuts::nuts_place_inbox_capture,
             commands::nuts::nuts_board_file,
             commands::nuts::nuts_choose_materials,
             commands::nuts::nuts_open_markdown_material,

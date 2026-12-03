@@ -27819,6 +27819,7 @@ if (!chipTipController) {
         invoke, copy: nutsCopy, confirm: appConfirm, notify: showToast,
         report: error => { (nutsBoardPage.hidden ? nutsMessage : nutsBoardMessage).textContent = normalizeError(error); },
         refreshIssues: openNutsIssue,
+        refreshInbox: loadNutsIssues,
         deleteIssue: async id => {
           const issue = (await invoke("nuts_list")).find(entry => entry.id === id);
           if (issue) await deleteNutsIssue(issue);
@@ -27838,13 +27839,32 @@ if (!chipTipController) {
           loadNutsIssues();
         },
       });
+      async function placeInboxCapture(id, boardId, position) {
+        await invoke("nuts_place_inbox_capture", { id, boardId, ...position });
+        const tab = getOpenTab(`nuts:note:${id}`);
+        if (tab?.nutsNote?.capture) tab.nutsNote = { ...tab.nutsNote, capture: false, boardId };
+      }
+
       const nutsDrawers = window.NutbookNutsDrawers({
         copy: nutsCopy,
         openIssue: openNutsIssue,
         openCandidate: candidate => activateNutsTab(null, false, candidate),
+        openCapture: capture => activateNutsTab(null, false, null, { ...capture, capture: true, boardId: nutsBoard.current() }),
+        setIcon: setNutsIssueIcon,
+        async placeCapture(capture, event) {
+          const boardId = nutsBoard.current();
+          await placeInboxCapture(capture.id, boardId, event ? nutsBoard.point(event) : undefined);
+          if (appState.activeTabId !== nutsBoardId || nutsBoard.current() !== boardId) return;
+          nutsEpoch += 1;
+          await Promise.all([nutsBoard.reload(), loadNutsIssues()]);
+          if (appState.activeTabId === nutsBoardId && nutsBoard.current() === boardId) {
+            nutsDrawers.close(false);
+            if (!event) await nutsBoard.locate(capture.id, boardId);
+          }
+        },
         locateCard: id => nutsBoard.locate(id),
         openManagement: openNutsManagement,
-        report: error => { nutsBoardMessage.textContent = normalizeError(error); },
+        report: error => showToast(normalizeError(error)),
       });
 
       const nutsCandidateReader = window.createNutsCandidateReader({
@@ -27981,21 +28001,21 @@ if (!chipTipController) {
           }
           if (active.id === nutsBoardId) {
             const boardId = nutsBoard.current();
-            const [cards, candidates] = await Promise.all([
-              invoke("nuts_board_cards", { boardId }), invoke("nuts_candidate_batches", { boardId }),
+            const [cards, candidates, captures] = await Promise.all([
+              invoke("nuts_board_cards", { boardId }), invoke("nuts_candidate_batches", { boardId }), invoke("nuts_capture_inbox"),
             ]);
             if (epoch === nutsEpoch && boardId === nutsBoard.current()) {
-              nutsDrawers.update(issues.filter(issue => !issue.archived_at && (issue.board_id || "default") === boardId), cards.filter(card => !card.issue_id), candidates);
+              nutsDrawers.update(issues.filter(issue => !issue.archived_at && (issue.board_id || "default") === boardId), cards.filter(card => !card.issue_id), candidates, captures);
             }
             return;
           }
           if (active.preview?.fileType === "nuts-note") {
             const note = active.nutsNote;
-            const cards = await invoke("nuts_board_cards", { boardId: note.boardId });
+            const cards = await (note.capture ? invoke("nuts_capture_inbox") : invoke("nuts_board_cards", { boardId: note.boardId }));
             if (epoch !== nutsEpoch || getActiveTab()?.id !== active.id) return;
             const card = cards.find(entry => entry.id === note.id);
             const page = document.getElementById("nutsCandidatePage");
-            const snapshot = JSON.stringify([note.id, card?.excerpt]);
+            const snapshot = JSON.stringify([note.id, note.capture, note.boardId, card?.excerpt, nutsCopy("zh", "en")]);
             if (page.dataset.noteSnapshot === snapshot && page.firstChild) return;
             page.dataset.noteSnapshot = snapshot;
             const article = document.createElement("article");
@@ -28005,13 +28025,37 @@ if (!chipTipController) {
             const back = document.createElement("button");
             back.type = "button";
             back.className = "nuts-issue-back";
-            setNutsIssueIcon(back, "back", nutsCopy("返回白板", "Back to board"));
+            setNutsIssueIcon(back, "back", note.capture
+              ? nutsCopy("返回收件箱", "Back to inbox") : nutsCopy("返回白板", "Back to board"));
             back.onclick = async () => {
               await activateNutsTab();
               await nutsBoard.switchBoard(note.boardId);
-              if (card) await nutsBoard.locate(card.id, note.boardId);
+              if (note.capture) nutsDrawers.openInbox();
+              else if (card) await nutsBoard.locate(card.id, note.boardId);
             };
             toolbar.append(back);
+            if (note.capture && card) {
+              const place = document.createElement("button");
+              place.type = "button";
+              setNutsIssueIcon(place, "attach", nutsCopy("放到白板", "Place on board"));
+              const message = document.createElement("span");
+              message.setAttribute("role", "status");
+              place.onclick = async () => {
+                place.disabled = true;
+                try {
+                  await placeInboxCapture(note.id, note.boardId);
+                  if (getActiveTab()?.id !== active.id) return;
+                  await activateNutsTab();
+                  await nutsBoard.switchBoard(note.boardId);
+                  await nutsBoard.locate(note.id, note.boardId);
+                } catch (error) {
+                  message.textContent = normalizeError(error);
+                  place.disabled = false;
+                }
+              };
+              message.className = "nuts-note-action-message";
+              toolbar.append(message, place);
+            }
             const body = document.createElement("div");
             body.className = "nuts-issue-section nuts-candidate-body";
             if (card) body.innerHTML = markdownToHtml(card.excerpt);
@@ -28316,11 +28360,11 @@ if (!chipTipController) {
         }
         openingCapture = true;
         try {
-          const fallback = !isNutsTab(getActiveTab());
+          const fallback = appState.activeTabId !== nutsBoardId;
           await activateNutsTab();
           if (appState.activeTabId !== nutsBoardId) return;
           await nutsBoardOpening;
-          if (appState.activeTabId === nutsBoardId) await nutsBoard.capture(fallback ? "default" : undefined);
+          if (appState.activeTabId === nutsBoardId) await nutsBoard.capture(fallback ? null : undefined);
         } catch (error) {
           showToast(normalizeError(error));
         } finally {
@@ -28328,9 +28372,11 @@ if (!chipTipController) {
         }
       }
       window.__NUTBOOK_QUICK_NUT_SAVED__ = boardId => {
-        if (appState.activeTabId === nutsBoardId && nutsBoard.current() === boardId) {
+        if (appState.activeTabId !== nutsBoardId) return;
+        if (nutsBoard.current() === boardId) {
           nutsBoard.reload().catch(error => { nutsBoardMessage.textContent = normalizeError(error); });
         }
+        if (boardId === null || nutsBoard.current() === boardId) loadNutsIssues();
       };
       document.addEventListener("keydown", event => {
         if (!appState.isTauri || appState.isSettingsOverlay || event.defaultPrevented
