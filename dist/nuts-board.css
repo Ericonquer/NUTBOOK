@@ -195,16 +195,6 @@
 #nutsFormPanel[data-kind="issue"] .nuts-mascot { display: none; }
 #nutsBoardInput { box-sizing: border-box; display: block; width: 100%; color: var(--ink); resize: vertical; min-height: 156px; max-height: 45vh; padding: 4px 24px 18px; background: transparent; border: 0; border-radius: 0; font-size: 14px; line-height: 1.65; }
 #nutsBoardInput:focus { outline: none; box-shadow: none; }
-#nutsFormPanel[data-kind="note"] #nutsBoardInput {
-  width: calc(100% - 32px);
-  margin: 0 16px 4px;
-  padding-inline: 8px;
-  border-radius: 7px;
-}
-#nutsFormPanel[data-kind="note"] #nutsBoardInput:focus-visible {
-  outline: 1px solid var(--ink-soft) !important;
-  outline-offset: -1px;
-}
 #nutsFormPanel[data-kind="issue"] #nutsBoardInput {
   width: calc(100% - 48px);
   min-height: 0;
@@ -217,8 +207,7 @@
 }
 #nutsFormPanel[data-kind="issue"] #nutsBoardInput:focus { border-color: var(--ink-soft); }
 .nuts-capture-actions { display: flex; justify-content: flex-end; gap: 8px; align-items: center; padding: 12px 20px; border-top: 1px solid var(--line); background: var(--surface-variant); }
-.nuts-capture-actions kbd { margin-right: auto; color: var(--ink-soft); }
-#nutsWorkspace :is(#nutsBoardSubmit, #quickNutSave),
+#nutsWorkspace #nutsFormPanel[data-kind="issue"] #nutsBoardSubmit,
 #nutsWorkspace #nutsCandidateFeedback button[type="submit"] { background: var(--ink); color: var(--surface); }
 #nutsCaptureError:empty { display: none; }
 #nutsCaptureError { color: #ad2935; margin: 4px 24px 12px; }
@@ -1478,3 +1467,130 @@
   pointer-events: none;
 }
 .nuts-note-action-message { flex: 1; min-width: 0; color: var(--ink-soft); font-size: 12px; }
+
+#nutsFormPanel[data-kind="note"] {
+  width: min(356px, calc(100% - 24px));
+  height: min(304px, calc(100% - 24px));
+  max-height: none;
+  box-sizing: border-box;
+}
+#nutsWorkspace .nuts-note-capture {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px;
+  font-size: 13px;
+}
+.nuts-note-capture :is(.nuts-note-capture-header, .nuts-note-capture-title, .nuts-note-capture-footer, .nuts-note-capture-destination) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-title {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
+}
+.nuts-note-capture-title img { width: 22px; height: 22px; object-fit: contain; }
+.nuts-note-capture-title h1 { margin: 0; font: inherit; }
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-icon {
+  appearance: none;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: var(--ink);
+  background: transparent;
+  font: inherit;
+}
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-icon:not(:disabled):is(:hover, :focus-visible, [aria-pressed="true"]) {
+  background: var(--surface-muted);
+}
+.nuts-note-capture-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#nutsWorkspace .nuts-note-capture-icon[data-tooltip]::after { right: 0; left: auto; transform: none; }
+#nutsWorkspace .nuts-note-capture :is(#nutsBoardInput, #quickNutText) {
+  box-sizing: border-box;
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  width: 100%;
+  margin: 0;
+  padding: 10px;
+  resize: none;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.65;
+}
+#nutsWorkspace .nuts-note-capture :is(#nutsBoardInput, #quickNutText):focus-visible {
+  outline: 1px solid var(--ink-soft) !important;
+  outline-offset: -2px;
+}
+.nuts-note-capture-input::placeholder { color: var(--ink-soft); opacity: 1; }
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-status { margin: 0; line-height: 1.25; overflow-wrap: anywhere; }
+.nuts-note-capture-status:empty { display: none; }
+.nuts-note-capture .nuts-note-capture-footer {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-destination {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  color: var(--ink-soft);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-destination .nuts-picker { flex: 1; max-width: none; }
+#nutsWorkspace .nuts-note-capture .nuts-picker-trigger { font: inherit; line-height: 18px; }
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-save {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 7px 10px;
+  white-space: nowrap;
+  border: 1px solid var(--ink);
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--surface);
+  font-family: inherit;
+  line-height: 16px;
+}
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-save[data-tooltip]::after {
+  top: auto;
+  bottom: calc(100% + 7px);
+  right: 0;
+  left: auto;
+  transform: none;
+}
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-save:hover:not(:disabled) { background: var(--ink-soft); border-color: var(--ink-soft); }
+#nutsWorkspace .nuts-note-capture .nuts-note-capture-save:disabled {
+  opacity: 1;
+  color: var(--ink-soft);
+  background: var(--surface-muted);
+  border-color: var(--line);
+}

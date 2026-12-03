@@ -7,6 +7,9 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   const form = document.getElementById("nutsBoardForm");
   const field = document.getElementById("nutsBoardInput");
   const submit = document.getElementById("nutsBoardSubmit");
+  const cancel = document.getElementById("nutsBoardCancel");
+  const captureHeader = form.querySelector("header");
+  const captureFooter = form.querySelector(".nuts-capture-actions");
   const marquee = document.getElementById("nutsMarquee");
   const groupLayer = document.getElementById("nutsGroupLayer");
   const groupHeaderSpace = 40;
@@ -71,6 +74,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   let captureDraft = "";
   let captureDraftDestination;
   let composingNote = false;
+  let savingForm = false;
   let spaceDown = false;
   let dropSubscription;
   let dropTarget = Promise.resolve();
@@ -677,7 +681,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         { value: captureInbox, label: copy("收件箱", "Inbox") },
         ...choices.map(choice => ({ value: choice.id, label: boardLabel(choice) })),
       ], captureDraft ? (captureDraftDestination ?? destination) : destination);
-      document.getElementById("nutsCaptureDestinationLabel").textContent = copy("收进白板", "Save to board");
+      document.getElementById("nutsCaptureDestinationLabel").textContent = copy("保存到", "Save to");
     }
     issueTemplate.setOptions([]);
     issueGoal.value = "";
@@ -685,16 +689,40 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     if (kind === "issue") prepareIssueFields(editor);
 
     formPanel.dataset.kind = kind;
-    const shortcut = document.getElementById("nutsCaptureShortcut");
-    shortcut.hidden = kind !== "note";
-    shortcut.textContent = navigator.platform.includes("Mac") ? "⌘↵" : "Ctrl+Enter";
-    field.value = kind === "note" ? captureDraft : candidate?.item.title || "";
-    field.placeholder = kind === "note" ? copy("我刚想到……", "I just thought of…") : "";
+    const note = kind === "note";
+    form.classList.toggle("nuts-note-capture", note);
+    field.value = note ? captureDraft : candidate?.item.title || "";
+    field.placeholder = note ? copy("我刚想到……", "I just thought of…") : "";
+    field.spellcheck = !note;
     document.getElementById("nutsCaptureError").textContent = "";
-    field.rows = kind === "note" ? 3 : 1;
-    document.getElementById("nutsBoardInputLabel").textContent = kind === "note" ? copy("写下一条 NUT", "Write a NUT") : copy("议题名称", "Issue title");
-    button("nutsBoardSubmit", kind === "note" ? copy("收下 NUT", "Save NUT") : copy("创建议题", "Create issue"));
-    button("nutsBoardCancel", copy("取消", "Cancel"));
+    field.rows = note ? 3 : 1;
+    document.getElementById("nutsBoardInputLabel").textContent = note ? copy("记 NUT", "New NUT") : copy("议题名称", "Issue title");
+    const saveLabel = note ? copy("收下 NUT", "Save NUT") : copy("创建议题", "Create issue");
+    const cancelLabel = note ? copy("关闭", "Close") : copy("取消", "Cancel");
+    cancel.classList.toggle("nuts-tool-icon", note);
+    cancel.classList.toggle("nuts-note-capture-icon", note);
+    submit.classList.toggle("nuts-text-action", note);
+    cancel.setAttribute("aria-label", cancelLabel);
+    submit.setAttribute("aria-label", saveLabel);
+    submit.textContent = saveLabel;
+    if (note) {
+      captureHeader.append(cancel);
+      cancel.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>';
+      cancel.dataset.tooltip = cancelLabel;
+      submit.dataset.tooltip = saveLabel;
+      cancel.removeAttribute("title");
+      submit.removeAttribute("title");
+      submit.setAttribute("aria-keyshortcuts", navigator.platform.includes("Mac") ? "Meta+Enter" : "Control+Enter");
+    } else {
+      captureFooter.insertBefore(cancel, submit);
+      cancel.textContent = cancelLabel;
+      cancel.title = cancelLabel;
+      submit.title = saveLabel;
+      delete cancel.dataset.tooltip;
+      delete submit.dataset.tooltip;
+      submit.removeAttribute("aria-keyshortcuts");
+    }
+    syncCaptureSubmit();
     paintSelection();
     formPanel.showModal();
     field.focus();
@@ -745,14 +773,22 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   viewport.addEventListener("blur", clearCaptureFocusReturn);
   viewport.addEventListener("keydown", clearCaptureFocusReturn);
 
-  document.getElementById("nutsBoardCancel").onclick = () => closeForm();
+  function syncCaptureSubmit() {
+    submit.disabled = savingForm || (editor?.kind === "note" && !field.value.trim());
+    cancel.disabled = savingForm;
+  }
+
+  cancel.onclick = () => { if (!savingForm && !composingNote) closeForm(); };
   formPanel.addEventListener("cancel", event => {
     event.preventDefault();
-    if (!submit.disabled) closeForm();
+    if (!savingForm && !composingNote) closeForm();
   });
   field.addEventListener("compositionstart", () => { composingNote = true; });
   field.addEventListener("compositionend", () => { composingNote = false; });
-  field.addEventListener("input", () => { if (editor?.kind === "note") captureDraft = field.value; });
+  field.addEventListener("input", () => {
+    if (editor?.kind === "note") captureDraft = field.value;
+    syncCaptureSubmit();
+  });
   field.addEventListener("keydown", event => {
     if (!event.isComposing && event.keyCode !== 229 && event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
@@ -774,8 +810,8 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     if (!editor?.ready || submit.disabled || composingNote) return;
     const input = field.value.trim();
     if (!input) { field.focus(); return; }
-    submit.disabled = true;
-    document.getElementById("nutsBoardCancel").disabled = true;
+    savingForm = true;
+    syncCaptureSubmit();
     field.readOnly = true;
     try {
       if (editor.kind === "note") {
@@ -814,8 +850,8 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       if (editor?.kind === "issue" && !editor.candidate && visible()) void reload().catch(report);
     }
     finally {
-      submit.disabled = false;
-      document.getElementById("nutsBoardCancel").disabled = false;
+      savingForm = false;
+      syncCaptureSubmit();
       field.readOnly = false;
     }
   });
@@ -1612,7 +1648,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       return choice ? boardLabel(choice) : undefined;
     },
     prepareCaptureExit() {
-      if (submit.disabled || composingNote) {
+      if (savingForm || composingNote) {
         document.getElementById("nutsCaptureError").textContent = composingNote
           ? copy("请先确认输入法候选文字。", "Confirm the composed text first.")
           : copy("正在保存，请稍候。", "Saving. Please wait.");

@@ -9112,14 +9112,20 @@
 
       <dialog id="nutsFormPanel" aria-labelledby="nutsBoardInputLabel">
         <form id="nutsBoardForm">
-          <label><span class="nuts-capture-heading"><img class="nuts-mascot" src="./assets/nuts/nut-icon-v7.png" alt="" draggable="false"><span id="nutsBoardInputLabel"></span></span><textarea id="nutsBoardInput" required></textarea></label>
-          <div id="nutsCaptureDestination" hidden><span id="nutsCaptureDestinationLabel"></span><div class="nuts-picker" id="nutsCaptureBoard"></div></div>
+          <header class="nuts-note-capture-header">
+            <label for="nutsBoardInput" class="nuts-capture-heading nuts-note-capture-title"><img class="nuts-mascot" src="./assets/nuts/nut-icon-v7.png" alt="" draggable="false"><span id="nutsBoardInputLabel"></span></label>
+          </header>
+          <textarea id="nutsBoardInput" class="nuts-note-capture-input" required></textarea>
           <div id="nutsIssueTemplateFields" hidden>
             <div class="nuts-picker-field"><span id="nutsIssueTemplateLabel">议题模板</span><div class="nuts-picker" id="nutsIssueTemplate"></div></div>
             <label><span id="nutsIssueGoalLabel">这次想做成什么？</span><textarea id="nutsIssueGoal" rows="3"></textarea></label>
             <p id="nutsIssueRuleHint"></p>
           </div>
-          <p id="nutsCaptureError" role="status"></p><div class="nuts-capture-actions"><kbd id="nutsCaptureShortcut" hidden></kbd><button id="nutsBoardCancel" type="button">取消</button><button id="nutsBoardSubmit" type="submit"></button></div>
+          <p id="nutsCaptureError" class="nuts-note-capture-status" role="status"></p>
+          <div class="nuts-capture-actions nuts-note-capture-footer">
+            <div id="nutsCaptureDestination" class="nuts-note-capture-destination" hidden><span id="nutsCaptureDestinationLabel"></span><div class="nuts-picker" id="nutsCaptureBoard"></div></div>
+            <button id="nutsBoardCancel" type="button">取消</button><button id="nutsBoardSubmit" class="nuts-note-capture-save" type="submit"></button>
+          </div>
         </form>
       </dialog>
           <section id="nutsBoardPage" aria-label="NUTS">

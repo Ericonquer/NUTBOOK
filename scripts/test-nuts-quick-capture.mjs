@@ -164,6 +164,38 @@ try {
     await window.__NUTBOOK_QUICK_NUT_OPEN__(1);
   });
   await assertSaveFits("收下 NUT");
+  const measureCapture = target => target.locator(".nuts-note-capture").evaluate(form => {
+    const origin = (form.closest("dialog") ?? form).getBoundingClientRect();
+    return Object.fromEntries(["header", "title", "input", "destination", "save", "icon:last-of-type"].map(part => {
+      const [name, pseudo = ""] = part.split(":");
+      const node = form.querySelector(".nuts-note-capture-" + name + (pseudo ? ":" + pseudo : ""));
+      const rect = node.getBoundingClientRect();
+      const css = getComputedStyle(node);
+      return [name, {
+        x: Math.round(rect.x - origin.x), y: Math.round(rect.y - origin.y),
+        width: name === "title" ? undefined : Math.round(rect.width), height: Math.round(rect.height),
+        color: css.color, fill: css.backgroundColor, font: css.fontSize,
+      }];
+    }));
+  });
+  await page.mouse.move(2, 2);
+  await quick.mouse.move(2, 2);
+  assert.deepEqual(await measureCapture(page), await measureCapture(quick));
+  assert.equal(await page.locator("#nutsBoardInputLabel").textContent(), "记 NUT");
+  assert.equal(await page.locator("#nutsCaptureDestinationLabel").textContent(), "保存到");
+  assert.equal(await page.locator("#nutsBoardSubmit").isDisabled(), true);
+  assert.equal(await page.locator("#nutsBoardCancel").getAttribute("data-tooltip"), "关闭");
+  assert.equal(await page.locator("#nutsBoardInput").evaluate(el => getComputedStyle(el).outlineWidth), "1px");
+  await field.fill("两处窗口都可以直接记下这条想法");
+  await quickField.fill("两处窗口都可以直接记下这条想法");
+  assert.equal(await page.locator("#nutsBoardSubmit").isEnabled(), true);
+  assert.equal(await quickSave.isEnabled(), true);
+  assert.deepEqual(await measureCapture(page), await measureCapture(quick));
+  await field.clear();
+  await quickField.clear();
+  await page.keyboard.press("Escape");
+  await page.locator("#nutsFormPanel").waitFor({ state: "hidden" });
+
   await quick.evaluate(async () => {
     window.captureEnglish = true;
     await window.__NUTBOOK_QUICK_NUT_OPEN__(1);

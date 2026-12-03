@@ -40,7 +40,7 @@
     pin.setAttribute("aria-pressed", String(pinned));
     label(pin, pinned ? copy("取消置顶", "Unpin window") : copy("置顶", "Keep on top"));
     close.disabled = saving || closing;
-    label(close, copy("收起", "Hide"));
+    label(close, copy("关闭", "Close"));
     const title = saved ? copy("再记一条", "New NUT") : copy("收下 NUT", "Save NUT");
     save.textContent = title;
     label(save, title);
