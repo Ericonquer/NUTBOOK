@@ -36,7 +36,8 @@
 }
 #nutsWorkspace button:disabled { opacity: .5; cursor: default; }
 .nuts-board-toolbar { display: flex; justify-content: space-between; gap: 8px; align-items: center; margin: 0; }
-.nuts-board-toolbar h1 { margin: 0; font-size: 25px; }
+.nuts-board-wordmark { display: flex; flex: none; align-items: center; height: 28px; margin: 0; }
+.nuts-board-wordmark img { display: block; width: auto; height: 18px; }
 .nuts-board-actions { display: flex; align-items: center; gap: 4px; }
 #nutsBoardHint { grid-row: 5; margin: 0; color: var(--ink-soft); font-size: 13px; }
 #nutsBoardViewport { position: relative; overflow: clip; touch-action: none; height: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-variant); }
