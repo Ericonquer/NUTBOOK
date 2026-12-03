@@ -23,6 +23,13 @@ try {
           (args.boardId === null ? window.captures : window.notes).push(entry);
           return entry.id;
         }
+        case "nuts_update_note": {
+          if (args.boardId !== null) throw new Error("Expected an inbox note");
+          const entry = window.captures.find(item => item.id === args.id);
+          if (entry?.excerpt !== args.expected) throw new Error("NUT_NOTE_CHANGED");
+          entry.excerpt = args.markdown;
+          return;
+        }
         case "nuts_place_inbox_capture": {
           const index = window.captures.findIndex(entry => entry.id === args.id);
           const [entry] = window.captures.splice(index, 1);
@@ -60,6 +67,11 @@ try {
   await page.locator(".nuts-drawer-toggle").first().click();
   await page.locator(".nuts-drawer-item").filter({ hasText: "下次观察分组讨论" }).click();
   await page.locator("#nutsCandidatePage").getByText("下次观察分组讨论").waitFor();
+  await page.getByRole("button", { name: "编辑灵感" }).click();
+  await field.fill("下次观察分组讨论\n\n补记观察时间");
+  await page.getByRole("button", { name: "保存修改" }).click();
+  await page.locator("#nutsCandidatePage").getByText("补记观察时间").waitFor();
+  assert.equal(await page.evaluate(() => window.captures.length), 1);
   const detailPlace = page.locator("#nutsCandidatePage").getByRole("button", { name: "放到白板" });
   const position = await detailPlace.evaluate(button => {
     const toolbar = button.closest(".nuts-issue-toolbar").getBoundingClientRect();
@@ -68,6 +80,7 @@ try {
   assert.ok(position < 2);
   await detailPlace.click();
   await page.locator(".nuts-note-card").getByText("下次观察分组讨论").waitFor();
+  await page.locator(".nuts-note-card").getByText("补记观察时间", { exact: false }).waitFor();
   assert.deepEqual(await page.evaluate(() => [window.notes.map(n => n.boardId), window.captures.length]), [["default"], 0]);
   await page.evaluate(() => {
     for (const [id, text] of [["direct", "直接上板"], ["drag", "拖到指定位置"]]) {

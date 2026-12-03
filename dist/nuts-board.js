@@ -1,4 +1,4 @@
-window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, refreshIssues, refreshInbox, deleteIssue, onBoardChange, onCardRemoved, imageUsageButton, systemMaterial, openMaterial, copyImage, sizeLimitNotice, skills }) {
+window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, refreshIssues, refreshInbox, deleteIssue, onBoardChange, onCardRemoved, onNoteSaved, imageUsageButton, systemMaterial, openMaterial, copyImage, sizeLimitNotice, skills }) {
   const page = document.getElementById("nutsBoardPage");
   const visible = () => !page.hidden && !page.parentElement.hidden;
   const board = document.getElementById("nutsBoard");
@@ -63,14 +63,25 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     }
     return catalogRequests.get(language);
   }
-  let boardId = "default";
+  const lastBoardKey = "nutbook.nuts.lastBoard";
+  const viewportKey = id => `nutbook.nuts.viewport:${id}`;
+  function readPreference(key) {
+    try { return localStorage.getItem(key); } catch { return null; }
+  }
+  function writePreference(key, value) {
+    try { localStorage.setItem(key, value); } catch {}
+  }
+  let boardId = readPreference(lastBoardKey) || "default";
   let boardChoices = [];
   const selected = new Set();
   const cards = new Map();
   let gesture, editor, suppressClick, loading = 0;
   let savingGroup = false;
+  const minZoom = .01;
   let scale = 1;
   let cameraX = 0, cameraY = 0;
+  let restoreViewportOnLoad = true;
+  let viewportSaveTimer, pendingViewport;
   let captureDraft = "";
   let captureDraftDestination;
   let composingNote = false;
@@ -606,6 +617,10 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     void loadThumbnails().catch(report);
     void refreshPreviews().catch(report);
     renderGroups();
+    if (restoreViewportOnLoad && viewport.clientWidth && viewport.clientHeight) {
+      restoreViewportOnLoad = false;
+      restoreViewport();
+    }
     paintSelection();
   }
 
@@ -670,9 +685,10 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       ? copy("随手记", "Quick notes") : choice.name;
   }
 
-  function openForm(kind, point = origin(), destination = boardId, candidate = null) {
+  function openForm(kind, point = origin(), destination = boardId, candidate = null, noteCard = null) {
     if (editor) return;
-    editor = { kind, point, boardId: destination, ids: [...selected], candidate, ready: kind === "note" };
+    const note = kind === "note" || kind === "edit-note";
+    editor = { kind, point, boardId: destination, ids: [...selected], candidate, noteCard, ready: note };
     issueFields.hidden = kind !== "issue";
     captureDestination.hidden = kind !== "note";
     if (kind === "note") {
@@ -689,16 +705,18 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     if (kind === "issue") prepareIssueFields(editor);
 
     formPanel.dataset.kind = kind;
-    const note = kind === "note";
     form.classList.toggle("nuts-note-capture", note);
-    field.value = note ? captureDraft : candidate?.item.title || "";
-    field.placeholder = note ? copy("我刚想到……", "I just thought of…") : "";
+    field.value = noteCard?.excerpt ?? (note ? captureDraft : candidate?.item.title || "");
+    editor.baseline = field.value;
+    field.placeholder = kind === "note" ? copy("我刚想到……", "I just thought of…") : "";
     field.spellcheck = !note;
     document.getElementById("nutsCaptureError").textContent = "";
     field.rows = note ? 3 : 1;
-    document.getElementById("nutsBoardInputLabel").textContent = note ? copy("记 NUT", "New NUT") : copy("议题名称", "Issue title");
-    const saveLabel = note ? copy("收下 NUT", "Save NUT") : copy("创建议题", "Create issue");
-    const cancelLabel = note ? copy("关闭", "Close") : copy("取消", "Cancel");
+    document.getElementById("nutsBoardInputLabel").textContent = noteCard ? copy("编辑灵感", "Edit idea")
+      : note ? copy("记 NUT", "New NUT") : copy("议题名称", "Issue title");
+    const saveLabel = noteCard ? copy("保存修改", "Save changes")
+      : note ? copy("收下 NUT", "Save NUT") : copy("创建议题", "Create issue");
+    const cancelLabel = kind === "note" ? copy("关闭", "Close") : copy("取消", "Cancel");
     cancel.classList.toggle("nuts-tool-icon", note);
     cancel.classList.toggle("nuts-note-capture-icon", note);
     submit.classList.toggle("nuts-text-action", note);
@@ -728,6 +746,11 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
   }
+  function editNote(card, destination, trigger) {
+    if (editor) return;
+    openForm("edit-note", undefined, destination, null, card);
+    editor.returnFocus = trigger;
+  }
 
   async function prepareIssueFields(session) {
     try {
@@ -754,11 +777,13 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
 
   function closeForm(result = null) {
     const onComplete = editor?.onComplete;
+    const returnFocus = editor?.returnFocus;
     const returningFromNote = editor?.kind === "note";
     if (returningFromNote) captureDraftDestination = captureDraft ? captureBoard.value : undefined;
     editor = null;
     if (formPanel.open) {
       formPanel.close();
+      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
       if (returningFromNote && document.activeElement === viewport) {
         viewport.setAttribute("data-capture-focus-return", "");
       }
@@ -774,7 +799,9 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   viewport.addEventListener("keydown", clearCaptureFocusReturn);
 
   function syncCaptureSubmit() {
-    submit.disabled = savingForm || (editor?.kind === "note" && !field.value.trim());
+    submit.disabled = savingForm
+      || (editor?.kind === "note" && !field.value.trim())
+      || (editor?.kind === "edit-note" && (!field.value.trim() || field.value === editor.baseline));
     cancel.disabled = savingForm;
   }
 
@@ -814,6 +841,20 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     syncCaptureSubmit();
     field.readOnly = true;
     try {
+      if (editor.kind === "edit-note") {
+        const { noteCard, boardId: destination, returnFocus } = editor;
+        await invoke("nuts_update_note", { id: noteCard.id, boardId: destination, expected: noteCard.excerpt, markdown: field.value });
+        closeForm();
+        if (visible() && boardId === destination) {
+          const restoreCardFocus = returnFocus === document.activeElement;
+          await reload().catch(report);
+          if (restoreCardFocus && visible() && boardId === destination && document.activeElement === document.body) {
+            cards.get(noteCard.id)?.node.focus({ preventScroll: true });
+          }
+        }
+        await onNoteSaved();
+        return;
+      }
       if (editor.kind === "note") {
         const start = field.getBoundingClientRect();
         const destination = captureBoard.value || editor.boardId;
@@ -846,7 +887,12 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         return;
       }
     } catch (error) {
-      document.getElementById("nutsCaptureError").textContent = String(error);
+      const detail = String(error);
+      document.getElementById("nutsCaptureError").textContent = detail.includes("NUT_NOTE_CHANGED")
+        ? copy("灵感已在别处更改或移走。请保留这次输入，再重新打开灵感。", "This idea changed or moved elsewhere. Keep your text and reopen the idea.")
+        : detail.includes("NUT_NOTE_ISSUE_SOURCE_CHANGED")
+          ? copy("无法定位议题里的原素材。你的修改仍在编辑框里。", "The original issue material could not be located. Your changes are still in the editor.")
+          : detail;
       if (editor?.kind === "issue" && !editor.candidate && visible()) void reload().catch(report);
     }
     finally {
@@ -885,11 +931,50 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     viewport.style.backgroundPosition = `${cameraX}px ${cameraY}px`;
   }
 
+  function flushViewport() {
+    clearTimeout(viewportSaveTimer);
+    if (!pendingViewport) return;
+    writePreference(viewportKey(pendingViewport.id), JSON.stringify(pendingViewport.view));
+    pendingViewport = null;
+  }
+
+  function rememberViewport() {
+    if (!viewport.clientWidth || !viewport.clientHeight) return;
+    restoreViewportOnLoad = false;
+    pendingViewport = { id: boardId, view: {
+      x: (viewport.clientWidth / 2 - cameraX) / scale,
+      y: (viewport.clientHeight / 2 - cameraY) / scale,
+      scale,
+    } };
+    clearTimeout(viewportSaveTimer);
+    viewportSaveTimer = setTimeout(flushViewport, 150);
+  }
+  window.addEventListener("pagehide", flushViewport);
+
+  function restoreViewport() {
+    let saved;
+    try { saved = JSON.parse(readPreference(viewportKey(boardId))); } catch {}
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)
+      && Number.isFinite(saved.scale) && saved.scale >= minZoom && saved.scale <= 2) {
+      const width = viewport.clientWidth / saved.scale, height = viewport.clientHeight / saved.scale;
+      const left = saved.x - width / 2, top = saved.y - height / 2;
+      const showsContent = [...cards.values()].some(card => card.x < left + width
+        && card.x + cardWidth(card) > left && card.y < top + height && card.y + cardHeight(card) > top);
+      if (!cards.size || showsContent) {
+        cameraX = viewport.clientWidth / 2 - saved.x * saved.scale;
+        cameraY = viewport.clientHeight / 2 - saved.y * saved.scale;
+        setZoom(saved.scale);
+        return;
+      }
+    }
+    fitContent();
+  }
+
   function setZoom(next) {
-    scale = Math.min(2, Math.max(.35, next));
+    scale = Math.min(2, Math.max(minZoom, next));
     paintCamera();
     zoom.textContent = `${Math.round(scale * 100)}%`;
-    document.getElementById("nutsZoomOut").disabled = scale <= .35;
+    document.getElementById("nutsZoomOut").disabled = scale <= minZoom;
     document.getElementById("nutsZoomIn").disabled = scale >= 2;
   }
   function zoomAt(next, clientX, clientY) {
@@ -900,6 +985,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     cameraX += (clientX - before.left) - x * scale;
     cameraY += (clientY - before.top) - y * scale;
     paintCamera();
+    rememberViewport();
   }
   function zoomFromCenter(change) {
     const bounds = viewport.getBoundingClientRect();
@@ -918,9 +1004,10 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       cameraX -= event.deltaX * unit;
       cameraY -= event.deltaY * unit;
       paintCamera();
+      rememberViewport();
     }
   }, { passive: false });
-  document.getElementById("nutsZoomFit").onclick = () => {
+  function fitContent() {
     const entries = [...cards.values()];
     if (!entries.length) { cameraX = cameraY = 0; setZoom(1); return; }
     const left = Math.min(...entries.map(card => card.x)) - 16;
@@ -931,7 +1018,8 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     cameraX = (viewport.clientWidth - (right - left) * scale) / 2 - left * scale;
     cameraY = (viewport.clientHeight - (bottom - top) * scale) / 2 - top * scale;
     paintCamera();
-  };
+  }
+  document.getElementById("nutsZoomFit").onclick = () => { fitContent(); rememberViewport(); };
 
   const tabGestureLabel = () => copy("双击标签改名 · 长按显示删除按钮", "Double-click the tab to rename · Hold to show the Delete button");
   let gestureHint;
@@ -1157,7 +1245,10 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   async function switchBoard(id) {
     if (id === boardId) return;
     hideGestureHint();
+    flushViewport();
     boardId = id;
+    writePreference(lastBoardKey, id);
+    restoreViewportOnLoad = true;
     focusIssue(null);
     gesture = null;
     marquee.hidden = true;
@@ -1538,6 +1629,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     cameraX = (viewport.clientWidth - cardWidth(card) * scale) / 2 - card.x * scale;
     cameraY = (viewport.clientHeight - cardHeight(card) * scale) / 2 - card.y * scale;
     paintCamera();
+    rememberViewport();
     card.node.focus({ preventScroll: true });
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
       card.node.animate([{ outline: "3px solid var(--ink)" }, { outline: "3px solid transparent" }], 1400);
@@ -1567,6 +1659,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     groupLayer.querySelector(".nuts-group-drop")?.classList.remove("nuts-group-drop");
     if (!current.moved) return;
     suppressClick = true;
+    if (current.panning) { rememberViewport(); return; }
     if (cancelled) { restoreGesture(current); return; }
     if (current.members.length) {
       if (!current.dx && !current.dy) return;
@@ -1616,13 +1709,18 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       const issueId = card?.issue_id || target.closest(".nuts-group")?.dataset.issueId;
       const image = imageKinds.has(card?.kind);
       return {
-        kind: image ? card.issue_id ? "nuts-issue-image-card" : "nuts-board-image-card"
+        kind: card?.kind === "note" ? card.issue_id ? "nuts-issue-note-card" : "nuts-board-note-card"
+          : image ? card.issue_id ? "nuts-issue-image-card" : "nuts-board-image-card"
           : card?.kind === "library" ? "nuts-library-card" : card?.issue_id ? "nuts-issue-card" : issueId ? "nuts-issue-group" : card ? "nuts-board-card" : "nuts-board",
         async run(action) {
           if (!visible() || boardId !== destination) return;
           if (action === "nuts-copy-image" && image) await copyImage(card, destination, card.issue_id);
           if (action === "nuts-open-image" && image) await openMaterial(card, destination, card.issue_id);
           if (action === "nuts-note") openForm("note", at, destination);
+          if (action === "nuts-edit-note" && card?.kind === "note") {
+            const current = cards.get(card.id);
+            if (current?.kind === "note") editNote(current, destination, current.node);
+          }
           if (action === "nuts-material") await chooseMaterials(destination, at);
           if (action === "nuts-fit") document.getElementById("nutsZoomFit").click();
           if (action === "nuts-detach-card" && card) await moveBackToBoard(card);
@@ -1633,6 +1731,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       };
     },
     confirmRemoval,
+    editNote,
     createCandidateIssue(candidate, destination) {
       if (editor) return Promise.resolve(null);
       return new Promise(resolve => {
@@ -1648,13 +1747,14 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       return choice ? boardLabel(choice) : undefined;
     },
     prepareCaptureExit() {
+      flushViewport();
       if (savingForm || composingNote) {
         document.getElementById("nutsCaptureError").textContent = composingNote
           ? copy("请先确认输入法候选文字。", "Confirm the composed text first.")
           : copy("正在保存，请稍候。", "Saving. Please wait.");
         return false;
       }
-      if (editor?.kind === "note") closeForm();
+      if (editor?.kind === "note" || editor?.kind === "edit-note") closeForm();
       return true;
     },
     async capture(destination = boardId) {
@@ -1684,10 +1784,16 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         dropTarget = dropTarget.catch(() => {}).then(() => invoke("nuts_board_drop_target", { active: visible() }));
         await dropTarget;
       }
-      if (boardChoices.some(choice => choice.id === boardId)) await reload();
-      else await switchBoard(boardChoices[0].id);
+      if (!visible()) return;
+      if (boardChoices.some(choice => choice.id === boardId)) {
+        writePreference(lastBoardKey, boardId);
+        await reload();
+      } else if (boardChoices.length) await switchBoard(boardChoices[0].id);
     },
     close() {
+      if (gesture?.panning && gesture.moved) rememberViewport();
+      flushViewport();
+      restoreViewportOnLoad = true;
       hideGestureHint();
       loading += 1;
       restoreGesture(gesture);

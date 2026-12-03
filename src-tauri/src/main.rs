@@ -515,6 +515,7 @@ fn main() {
             commands::nuts::nuts_candidate_decide,
             commands::nuts::nuts_search_cards,
             commands::nuts::nuts_board_note,
+            commands::nuts::nuts_update_note,
             commands::nuts::nuts_capture_inbox,
             commands::nuts::nuts_place_inbox_capture,
             commands::nuts::nuts_board_file,

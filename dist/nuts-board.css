@@ -1468,7 +1468,7 @@
 }
 .nuts-note-action-message { flex: 1; min-width: 0; color: var(--ink-soft); font-size: 12px; }
 
-#nutsFormPanel[data-kind="note"] {
+#nutsFormPanel:is([data-kind="note"], [data-kind="edit-note"]) {
   width: min(356px, calc(100% - 24px));
   height: min(304px, calc(100% - 24px));
   max-height: none;

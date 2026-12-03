@@ -38,7 +38,10 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
             add("reveal", label("在文件管理器中显示", "Show in File Manager"), true)?;
         }
         "tab" => add("close-tab", label("关闭标签页", "Close Tab"), true)?,
-        "nuts-board" | "nuts-board-card" | "nuts-board-image-card" => {
+        "nuts-board" | "nuts-board-card" | "nuts-board-image-card" | "nuts-board-note-card" => {
+            if kind == "nuts-board-note-card" {
+                add("nuts-edit-note", label("编辑灵感", "Edit Idea"), true)?;
+            }
             if kind == "nuts-board-image-card" {
                 add("nuts-copy-image", label("复制图片", "Copy Image"), true)?;
                 add("nuts-open-image", label("打开图片", "Open Image"), true)?;
@@ -50,16 +53,19 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
             add("nuts-material", label("添加素材", "Add Materials"), true)?;
             add("nuts-fit", label("适应内容", "Fit Content"), true)?;
         }
-        "nuts-issue-card" | "nuts-issue-image-card" | "nuts-library-card" | "nuts-issue-group" => {
+        "nuts-issue-card" | "nuts-issue-image-card" | "nuts-issue-note-card" | "nuts-library-card" | "nuts-issue-group" => {
+            if kind == "nuts-issue-note-card" {
+                add("nuts-edit-note", label("编辑灵感", "Edit Idea"), true)?;
+            }
             if kind == "nuts-issue-image-card" {
                 add("nuts-copy-image", label("复制图片", "Copy Image"), true)?;
                 add("nuts-open-image", label("打开图片", "Open Image"), true)?;
             }
             add("nuts-open-issue", label("打开议题", "Open Issue"), true)?;
-            if matches!(kind, "nuts-issue-card" | "nuts-issue-image-card") {
+            if matches!(kind, "nuts-issue-card" | "nuts-issue-image-card" | "nuts-issue-note-card") {
                 add("nuts-detach-card", label("移回白板", "Move to Board"), true)?;
             }
-            if matches!(kind, "nuts-issue-card" | "nuts-issue-image-card" | "nuts-library-card") {
+            if matches!(kind, "nuts-issue-card" | "nuts-issue-image-card" | "nuts-issue-note-card" | "nuts-library-card") {
                 add("nuts-remove-card", label("移除卡片", "Remove Card"), true)?;
             }
             add("nuts-fit", label("适应内容", "Fit Content"), true)?;

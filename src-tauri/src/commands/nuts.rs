@@ -240,15 +240,7 @@ pub fn nuts_board_note(
     x: Option<i64>,
     y: Option<i64>,
 ) -> Result<String, String> {
-    let title: String = markdown
-        .trim()
-        .lines()
-        .next()
-        .unwrap_or("")
-        .trim()
-        .chars()
-        .take(100)
-        .collect();
+    let title = nuts::board::note_title(&markdown);
     nuts::board::add_card(
         &state.app_data_dir,
         board_id.as_deref().unwrap_or(nuts::board::CAPTURE_INBOX),
@@ -258,6 +250,23 @@ pub fn nuts_board_note(
         board_id.as_ref().and(x.zip(y)),
         None,
         None,
+    )
+}
+
+#[tauri::command]
+pub fn nuts_update_note(
+    state: tauri::State<'_, AppState>,
+    board_id: Option<String>,
+    id: String,
+    expected: String,
+    markdown: String,
+) -> Result<(), String> {
+    nuts::board::update_note(
+        &state.app_data_dir,
+        board_id.as_deref().unwrap_or(nuts::board::CAPTURE_INBOX),
+        &id,
+        &expected,
+        &markdown,
     )
 }
 

@@ -27897,6 +27897,10 @@ if (!chipTipController) {
           if (issue) await deleteNutsIssue(issue);
         },
         onCardRemoved: loadNutsIssues,
+        onNoteSaved: () => {
+          nutsEpoch += 1;
+          return loadNutsIssues();
+        },
         imageUsageButton: nutsImageUsageButton,
         systemMaterial: isNutsSystemMaterial,
         openMaterial: openNutsMaterial,
@@ -28087,9 +28091,14 @@ if (!chipTipController) {
             if (epoch !== nutsEpoch || getActiveTab()?.id !== active.id) return;
             const card = cards.find(entry => entry.id === note.id);
             const page = document.getElementById("nutsCandidatePage");
-            const snapshot = JSON.stringify([note.id, note.capture, note.boardId, card?.excerpt, nutsCopy("zh", "en")]);
+            const snapshot = JSON.stringify([note.id, note.capture, note.boardId, card?.title, card?.excerpt, nutsCopy("zh", "en")]);
             if (page.dataset.noteSnapshot === snapshot && page.firstChild) return;
             page.dataset.noteSnapshot = snapshot;
+            if (card && active.item.fileName !== card.title) {
+              active.item.fileName = card.title;
+              renderTabs();
+            }
+            const restoreEditFocus = page.contains(document.activeElement) && document.activeElement.dataset.icon === "revise";
             const article = document.createElement("article");
             article.className = "nuts-issue-content";
             const toolbar = document.createElement("div");
@@ -28101,11 +28110,19 @@ if (!chipTipController) {
               ? nutsCopy("返回收件箱", "Back to inbox") : nutsCopy("返回白板", "Back to board"));
             back.onclick = async () => {
               await activateNutsTab();
+              await nutsBoardOpening;
               await nutsBoard.switchBoard(note.boardId);
               if (note.capture) nutsDrawers.openInbox();
-              else if (card) await nutsBoard.locate(card.id, note.boardId);
             };
             toolbar.append(back);
+            let edit;
+            if (card) {
+              edit = document.createElement("button");
+              edit.type = "button";
+              setNutsIssueIcon(edit, "revise", nutsCopy("编辑灵感", "Edit idea"));
+              edit.onclick = () => nutsBoard.editNote(card, note.capture ? null : note.boardId, edit);
+              toolbar.append(edit);
+            }
             if (note.capture && card) {
               const place = document.createElement("button");
               place.type = "button";
@@ -28134,6 +28151,7 @@ if (!chipTipController) {
             else body.textContent = nutsCopy("这条 NUT 已被移除。", "This NUT has been removed.");
             article.append(toolbar, body);
             page.replaceChildren(article);
+            if (restoreEditFocus) edit?.focus({ preventScroll: true });
             return;
           }
           if (active.preview?.fileType === "nuts-candidate") {
