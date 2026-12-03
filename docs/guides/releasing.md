@@ -28,6 +28,8 @@ updates in repository settings.
 
 ## Required Release Notes Format
 
+Use `NUTBOOK X.Y.Z — English Feature / 中文功能` as the GitHub Release title. Name the main feature or change in English first and Chinese second. Use an em dash after the version and a spaced slash between the two languages. For example, `NUTBOOK 1.5.2 — HTML Export Center / HTML 导出中心`.
+
 Production bundles contain the pinned Playwright driver (about 13 MB uncompressed), descriptor, discovery/setup scripts and workers, with no Node or browser binaries. Reuse system Node.js 22 / 24 and validated browsers; only explicit setup installs missing Chromium into the default shared cache. Test browser preparation stays separate from packaging. Verify final resources contain the publishing-runtime driver/scripts, no wechat-runtime, Node or browser tree, and report measured installer growth.
 
 Follow the bilingual navigation used in 1.3.0. Automatically generated change lists are input, not the final release body.
@@ -36,5 +38,5 @@ Follow the bilingual navigation used in 1.3.0. Automatically generated change li
 2. Put Chinese first: a standalone `<a id="zh"></a>`, `## 中文`, `### 新增功能`, and `### 安装说明`.
 3. Separate languages with `---`; use `<a id="en"></a>`, `## English`, `### What's new`, and `### Installation` for English.
 4. Each language includes feature changes, all three installer names, SHA-256 and first-launch guidance, and the previous-to-current comparison link.
-5. Preserve the historical `user-content-` navigation prefix. Read back the remote draft and check navigation and anchors, section order, version, asset names, and links.
+5. Preserve the historical `user-content-` navigation prefix. Before publishing, read back the remote draft and check the Release title (the `name` field from `gh release view <tag> --json name`), navigation and anchors, section order, version, asset names, and links.
 6. Do not highlight the license when it has not changed, and never replace the existing declaration from a template. Keep the release as a draft until formatting and installer checks are complete; uploading assets is not publication.
