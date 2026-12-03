@@ -27588,11 +27588,21 @@ if (!chipTipController) {
         return remove;
       }
 
+      function wireNutsMaterialOpen(button, open) {
+        button.removeAttribute("title");
+        button.onclick = event => { if (event.detail === 0) return open(); };
+        button.ondblclick = event => {
+          event.preventDefault();
+          return open();
+        };
+      }
+
       function nutsMaterialRow(material, onRemove, extra, open, openLabel = nutsCopy("打开原文", "Open original"), copyImage) {
         const row = document.createElement("div");
         row.className = "nuts-material-link-row";
         row.append(material);
         if (open) {
+          wireNutsMaterialOpen(material, open);
           const button = document.createElement("button");
           button.type = "button";
           button.dataset.nutsMaterialAction = "open";
@@ -27629,7 +27639,10 @@ if (!chipTipController) {
       }
 
       async function openNutsMaterial(card, boardId, issueId = null) {
-        if (card.kind === "note") return activateNutsTab(null, false, null, { ...card, boardId });
+        if (card.kind === "note") {
+          const returnIssueId = issueId && getActiveTab()?.nutsIssueId === issueId ? issueId : null;
+          return activateNutsTab(null, false, null, { ...card, boardId, returnIssueId });
+        }
         const epoch = nutsEpoch;
         const command = card.kind === "markdown" ? "nuts_open_markdown_material" : "nuts_open_system_material";
         try {
@@ -27653,23 +27666,43 @@ if (!chipTipController) {
         }
       }
 
-      function renderNutsInputs(container, entries, issueId, boardId) {
+      function renderNutsInputs(container, entries, issueId, boardId, canEditNotes) {
         for (const card of entries) {
           const remove = () => nutsBoard.confirmRemoval(boardId, [card.id], issueId);
           if (card.kind === "note") {
             const note = document.createElement("div");
             note.className = "nuts-issue-note";
+            note.dataset.nutsNoteId = card.id;
+            const open = document.createElement("button");
+            open.type = "button";
+            open.className = "nuts-issue-note-open";
+            open.dataset.nutsMaterialAction = "open";
+            const openLabel = nutsCopy(`打开灵感全文 · ${card.title}`, `Read full idea · ${card.title}`);
+            open.setAttribute("aria-label", openLabel);
+            wireNutsMaterialOpen(open, () => openNutsMaterial(card, boardId, issueId));
             const label = document.createElement("span");
             label.className = "nuts-note-label";
             label.textContent = nutsCopy("灵感", "NUT");
-            const body = document.createElement("p");
+            const body = document.createElement("span");
+            body.className = "nuts-issue-note-body";
             body.textContent = card.body || card.title;
             const icon = document.createElement("img");
             icon.src = "./assets/nuts/nut-icon-v7.png";
             icon.alt = "";
-            const content = document.createElement("div");
+            const content = document.createElement("span");
             content.append(label, body);
-            note.append(icon, content, nutsMaterialRemoveButton(remove));
+            open.append(icon, content);
+            note.append(open);
+            if (canEditNotes) {
+              const edit = document.createElement("button");
+              edit.type = "button";
+              edit.dataset.nutsMaterialAction = "edit-note";
+              edit.dataset.nutsNoteEdit = "";
+              setNutsIssueIcon(edit, "revise", nutsCopy("编辑灵感", "Edit idea"));
+              edit.onclick = event => nutsBoard.editNote({ ...card, excerpt: card.body }, boardId, edit, event.detail === 0);
+              note.append(edit);
+            }
+            note.append(nutsMaterialRemoveButton(remove));
             container.append(note);
             continue;
           }
@@ -27679,7 +27712,7 @@ if (!chipTipController) {
           const action = link ? () => invoke("open_external_url_command", { payload: { url: card.body } })
             .catch(error => { nutsMessage.textContent = normalizeError(error); })
             : card.kind === "markdown" || systemFile || image ? () => openNutsMaterial(card, boardId, issueId) : undefined;
-          const file = nutsIssueFile(card.title, link ? nutsCopy("链接", "Link") : card.kind.toUpperCase(), card.kind, systemFile || image ? undefined : action, card.body);
+          const file = nutsIssueFile(card.title, link ? nutsCopy("链接", "Link") : card.kind.toUpperCase(), card.kind, action, card.body);
           if (link) file.classList.add("nuts-external-material");
           const usage = image ? nutsImageUsageButton(card, boardId, issueId) : null;
           const openLabel = image ? nutsCopy("打开图片", "Open image")
@@ -27690,11 +27723,14 @@ if (!chipTipController) {
         }
       }
 
-      function renderNutsReferences(container, issueId, boardId, entries, libraryRefs, materials) {
-        const signature = JSON.stringify([entries, libraryRefs, materials, nutsCopy("资料", "Materials")]);
+      function renderNutsReferences(container, issueId, boardId, entries, libraryRefs, materials, canEditNotes) {
+        const signature = JSON.stringify([entries, libraryRefs, materials, canEditNotes, nutsCopy("资料", "Materials")]);
         if (container.dataset.signature === signature) return;
         container.dataset.signature = signature;
         const queryToRestore = container.querySelector(".nuts-reference-search:not([hidden]) input")?.value;
+        const focused = container.contains(document.activeElement) ? document.activeElement : null;
+        const focusedNote = focused?.closest("[data-nuts-note-id]")?.dataset.nutsNoteId;
+        const focusedAction = focused?.dataset.nutsMaterialAction;
         container.replaceChildren();
 
         const related = document.createElement("section");
@@ -27817,7 +27853,7 @@ if (!chipTipController) {
 
         const list = document.createElement("div");
         list.className = "nuts-material-list";
-        renderNutsInputs(list, materials, issueId, boardId);
+        renderNutsInputs(list, materials, issueId, boardId, canEditNotes);
         if (count) related.append(list);
         for (const ref of libraryRefs) {
           const open = async () => {
@@ -27849,11 +27885,12 @@ if (!chipTipController) {
           const open = () => invoke("open_external_url_command", { payload: { url: reference.url } })
             .catch(error => { nutsMessage.textContent = normalizeError(error); });
           const row = nutsIssueFile(reference.title, reference.reason || nutsCopy("链接", "Link"),
-            "link", reference.adopted ? undefined : open, reference.url);
+            "link", open, reference.url);
           const wrapper = document.createElement("div");
           wrapper.className = reference.adopted ? "nuts-material-link-row" : "nuts-issue-recommendation";
           wrapper.append(row);
           if (reference.adopted) {
+            wireNutsMaterialOpen(row, open);
             const openButton = document.createElement("button");
             openButton.type = "button";
             setNutsIssueIcon(openButton, "external", nutsCopy("打开原文", "Open original"));
@@ -27877,6 +27914,9 @@ if (!chipTipController) {
         }
         container.append(related);
         if (entries.some(ref => !ref.adopted)) container.append(pending);
+        if (focusedNote && focusedAction) {
+          container.querySelector(`[data-nuts-note-id="${CSS.escape(focusedNote)}"] [data-nuts-material-action="${CSS.escape(focusedAction)}"]`)?.focus({ preventScroll: true });
+        }
       }
 
       function isNutsTab(tab) {
@@ -27894,7 +27934,9 @@ if (!chipTipController) {
           if (appState.activeTabId !== previous) return;
           captureActiveMarkdownScroll();
           captureActiveMarkdownDraft();
-          if (!getOpenTab(id)) {
+          const existingTab = getOpenTab(id);
+          if (existingTab && note) existingTab.nutsNote = note;
+          if (!existingTab) {
             appState.tabs.push({
               id, item: { fileName: note ? note.title : candidate ? candidate.title : management ? nutsCopy("全部议题", "Issues") : issue?.title || "NUTS" },
               preview: { fileType: note ? "nuts-note" : candidate ? "nuts-candidate" : management ? "nuts-management" : issue ? "nuts-issue" : "nuts-board" },
@@ -28126,11 +28168,19 @@ if (!chipTipController) {
           }
           if (active.preview?.fileType === "nuts-note") {
             const note = active.nutsNote;
-            const cards = await (note.capture ? invoke("nuts_capture_inbox") : invoke("nuts_board_cards", { boardId: note.boardId }));
+            const returnIssue = issues.find(issue => issue.id === note.returnIssueId);
+            let card;
+            if (returnIssue) {
+              const context = await invoke("nuts_issue_context", { issueId: returnIssue.id, language: nutsCopy("zh-CN", "en-US") });
+              const material = context.materials?.find(entry => entry.kind === "note" && entry.id === note.id);
+              if (material) card = { ...material, excerpt: material.body };
+            } else {
+              const cards = await (note.capture ? invoke("nuts_capture_inbox") : invoke("nuts_board_cards", { boardId: note.boardId }));
+              card = cards.find(entry => entry.id === note.id);
+            }
             if (epoch !== nutsEpoch || getActiveTab()?.id !== active.id) return;
-            const card = cards.find(entry => entry.id === note.id);
             const page = document.getElementById("nutsCandidatePage");
-            const snapshot = JSON.stringify([note.id, note.capture, note.boardId, card?.title, card?.excerpt, nutsCopy("zh", "en")]);
+            const snapshot = JSON.stringify([note.id, note.capture, note.boardId, returnIssue?.id, returnIssue?.archived_at, card?.title, card?.excerpt, nutsCopy("zh", "en")]);
             if (page.dataset.noteSnapshot === snapshot && page.firstChild) return;
             page.dataset.noteSnapshot = snapshot;
             if (card && active.item.fileName !== card.title) {
@@ -28145,9 +28195,16 @@ if (!chipTipController) {
             const back = document.createElement("button");
             back.type = "button";
             back.className = "nuts-issue-back";
-            setNutsIssueIcon(back, "back", note.capture
-              ? nutsCopy("返回收件箱", "Back to inbox") : nutsCopy("返回白板", "Back to board"));
+            setNutsIssueIcon(back, "back", returnIssue ? nutsCopy("返回议题", "Back to issue")
+              : note.capture ? nutsCopy("返回收件箱", "Back to inbox") : nutsCopy("返回白板", "Back to board"));
             back.onclick = async () => {
+              if (returnIssue) {
+                await activateNutsTab(returnIssue);
+                if (getActiveTab()?.nutsIssueId === returnIssue.id) {
+                  nutsById.get(returnIssue.id)?.querySelector(`[data-nuts-note-id="${CSS.escape(note.id)}"] [data-nuts-material-action="open"]`)?.focus();
+                }
+                return;
+              }
               await activateNutsTab();
               await nutsBoardOpening;
               await nutsBoard.switchBoard(note.boardId);
@@ -28155,11 +28212,12 @@ if (!chipTipController) {
             };
             toolbar.append(back);
             let edit;
-            if (card) {
+            if (card && !returnIssue?.archived_at) {
               edit = document.createElement("button");
               edit.type = "button";
+              edit.dataset.nutsNoteEdit = "";
               setNutsIssueIcon(edit, "revise", nutsCopy("编辑灵感", "Edit idea"));
-              edit.onclick = () => nutsBoard.editNote(card, note.capture ? null : note.boardId, edit);
+              edit.onclick = event => nutsBoard.editNote(card, note.capture ? null : note.boardId, edit, event.detail === 0);
               toolbar.append(edit);
             }
             if (note.capture && card) {
@@ -28387,7 +28445,7 @@ if (!chipTipController) {
               rulesPane.replaceChildren(rules);
               if (skills) rulesPane.append(skills);
             }
-            renderNutsReferences(references, issue.id, issue.board_id || "default", suggestions, context.library_refs || [], context.materials || []);
+            renderNutsReferences(references, issue.id, issue.board_id || "default", suggestions, context.library_refs || [], context.materials || [], !issue.archived_at);
             for (const draft of drafts.slice().sort((a, b) => a.version - b.version)) {
               let version = versions.querySelector(`[data-version="${Number(draft.version)}"]`);
               if (!version) {

@@ -521,7 +521,7 @@
 .nuts-issue-note, #nutsIssuePage .nuts-issue-file { width: 100%; max-width: 560px; box-sizing: border-box; margin-top: 6px; }
 .nuts-issue-note { border-radius: 8px; padding: 8px 12px; background: var(--surface-variant); }
 .nuts-issue-note summary { cursor: pointer; font-size: 13px; font-weight: 600; }
-#nutsIssues .nuts-issue-note p { white-space: pre-wrap; font-size: 13px; }
+#nutsIssues .nuts-issue-note-body { display:block; white-space:pre-wrap; overflow-wrap:anywhere; font-size:13px; }
 #nutsIssuePage .nuts-issue-file { display: flex; align-items: center; gap: 9px; text-align: left; padding: 10px 12px; background: var(--surface-variant); border-radius: 8px; }
 #nutsIssuePage button.nuts-issue-file:hover { background: var(--surface-muted); }
 .nuts-issue-file strong, .nuts-issue-file small { display: block; overflow-wrap: anywhere; }
@@ -791,11 +791,13 @@
 .nuts-reference-sources { display: flex; gap: 8px; margin-block: 10px; }
 #nutsIssuePage .nuts-reference-sources button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--ink-soft); }
 .nuts-note-label { color: var(--ink-soft); font-size: 11px; font-weight: 600; }
-#nutsIssues .nuts-issue-note p { margin: 3px 0 0; }
+#nutsIssues .nuts-issue-note-body { margin: 3px 0 0; }
 
 #nutsIssuePage .nuts-material-list .nuts-issue-note {
   display: grid;
-  grid-template-columns: 26px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
   align-items: start;
   gap: 10px;
   width: auto;
@@ -806,6 +808,19 @@
   border-radius: 8px;
 }
 #nutsIssuePage .nuts-issue-note > .nuts-issue-icon-button { align-self: center; }
+#nutsIssuePage .nuts-issue-note-open {
+  display:grid;
+  grid-template-columns:26px minmax(0, 1fr);
+  align-items:start;
+  gap:10px;
+  min-width:0;
+  padding:0;
+  border:0;
+  background:transparent;
+  font-weight:400;
+  text-align:start;
+  cursor:pointer;
+}
 .nuts-issue-note img { width: 24px; height: 24px; object-fit: contain; }
 
 .nuts-draft-version {
@@ -1049,6 +1064,7 @@
 :is(#nutsIssuePage, #nutsCandidatePage) .nuts-issue-back::after { inset-inline: 0 auto; }
 :is(#nutsIssuePage, #nutsCandidatePage) .nuts-issue-icon-button:is(:hover, :focus-visible) { z-index: 3; }
 :is(#nutsIssuePage, #nutsCandidatePage) .nuts-issue-icon-button:is(:hover, :focus-visible)::after { visibility: visible; }
+#nutsWorkspace[data-note-tooltip-dismissed] [data-nuts-note-edit]::after { visibility:hidden; }
 
 :is(#nutsIssuePage, #nutsCandidatePage) button.nuts-issue-icon-button {
   appearance: none;

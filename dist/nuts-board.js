@@ -4,6 +4,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   const board = document.getElementById("nutsBoard");
   const viewport = document.getElementById("nutsBoardViewport");
   const formPanel = document.getElementById("nutsFormPanel");
+  const workspace = document.getElementById("nutsWorkspace");
   const form = document.getElementById("nutsBoardForm");
   const field = document.getElementById("nutsBoardInput");
   const submit = document.getElementById("nutsBoardSubmit");
@@ -746,10 +747,11 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
   }
-  function editNote(card, destination, trigger) {
+  function editNote(card, destination, trigger, keyboard = true) {
     if (editor) return;
     openForm("edit-note", undefined, destination, null, card);
     editor.returnFocus = trigger;
+    editor.keyboardEdit = keyboard;
   }
 
   async function prepareIssueFields(session) {
@@ -775,15 +777,36 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     if (option.goal) issueGoal.value = option.goal;
   }
 
+  let noteTooltipReset;
+  function dismissNoteTooltip() {
+    noteTooltipReset?.abort();
+    noteTooltipReset = new AbortController();
+    workspace.setAttribute("data-note-tooltip-dismissed", "");
+    const reset = () => {
+      workspace.removeAttribute("data-note-tooltip-dismissed");
+      noteTooltipReset.abort();
+      noteTooltipReset = null;
+    };
+    const options = { signal: noteTooltipReset.signal, passive: true };
+    window.addEventListener("pointermove", reset, options);
+    window.addEventListener("focusin", reset, options);
+  }
+
   function closeForm(result = null) {
     const onComplete = editor?.onComplete;
     const returnFocus = editor?.returnFocus;
+    const pointerEdit = editor?.keyboardEdit === false;
     const returningFromNote = editor?.kind === "note";
     if (returningFromNote) captureDraftDestination = captureDraft ? captureBoard.value : undefined;
     editor = null;
     if (formPanel.open) {
       formPanel.close();
-      if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+      if (pointerEdit) {
+        if (returnFocus === document.activeElement) returnFocus.blur();
+        dismissNoteTooltip();
+      } else if (returnFocus?.isConnected) {
+        returnFocus.focus({ preventScroll: true });
+      }
       if (returningFromNote && document.activeElement === viewport) {
         viewport.setAttribute("data-capture-focus-return", "");
       }
