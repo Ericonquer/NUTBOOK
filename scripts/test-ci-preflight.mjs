@@ -12,6 +12,7 @@ const ciWorkflow = read(".github/workflows/ci.yml");
 const releasePreflight = read(".github/workflows/release-preflight.yml");
 const releaseWorkflow = read(".github/workflows/release-build.yml");
 const publishWorkflow = read(".github/workflows/publish-release.yml");
+const assetsVerifier = read("scripts/verify-release-assets.py");
 const prePushHook = read(".githooks/pre-push");
 const prepareNutbookCli = read("scripts/prepare-nutbook-cli.mjs");
 
@@ -102,16 +103,15 @@ assert.match(releaseWorkflow, /Upload verified package for the single release up
 assert.match(releaseWorkflow, /retention-days: 1/, "build artifacts must be short lived");
 assert.match(releaseWorkflow, /node scripts\/write-sha256\.mjs/, "package staging must compute checksums without relying on a platform-specific shell utility");
 assert.match(releaseWorkflow, /Re-download published draft assets and verify bytes/, "draft upload must be verified by hashing downloaded release bytes");
-assert.match(releaseWorkflow, /shasum -a 256/, "release verification must calculate installer checksums");
+assert.match(assetsVerifier, /hashlib\.sha256\(\)[\s\S]*?digest\.update\(chunk\)/, "release verification must calculate installer checksums");
 assert.match(releaseWorkflow, /gh release upload "\$TAG" --repo "\$GITHUB_REPOSITORY" release\/\* --clobber/, "the finalizer must name its repository because its artifact-only job has no checkout");
 assert.match(releaseWorkflow, /gh release download "\$TAG" --repo "\$GITHUB_REPOSITORY" --dir downloaded --clobber/, "the post-upload byte verifier must name its repository because its job has no checkout");
 
-assert.match(publishWorkflow, /gh release view "\$TAG" --repo "\$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets/, "publish must name its repository because its job has no checkout");
-assert.match(publishWorkflow, /gh release download "\$TAG" --repo "\$GITHUB_REPOSITORY" --pattern "\$asset"/, "publishing must download each installer again without relying on a checkout");
-assert.match(publishWorkflow, /gh release download "\$TAG" --repo "\$GITHUB_REPOSITORY" --pattern "\$checksum"/, "publishing must download each checksum without relying on a checkout");
+assert.match(publishWorkflow, /gh release view "\$TAG" --repo "\$GITHUB_REPOSITORY" --json isDraft,isPrerelease/, "publish must name its repository when checking the draft state");
+assert.match(publishWorkflow, /gh release download "\$TAG" --repo "\$GITHUB_REPOSITORY" --dir downloaded/, "publishing must download every asset again");
 assert.match(publishWorkflow, /gh release edit "\$TAG" --repo "\$GITHUB_REPOSITORY" --draft=false --prerelease=false/, "publish must name its repository when changing the draft state");
-assert.match(publishWorkflow, /actual_checksum=.*shasum -a 256/, "publishing must rehash downloaded installer bytes");
-assert.match(publishWorkflow, /test "\$expected_checksum" = "\$actual_checksum"/, "publishing must compare the checksum to the installer bytes");
+assert.match(publishWorkflow, /verify-release-assets\.py "\$TAG" downloaded/, "publishing must verify downloaded installers and signatures");
+assert.match(assetsVerifier, /checksum != digest/, "publishing must compare the checksum to the installer bytes");
 
 assert.match(prePushHook, /git diff-tree --check/, "pre-push must reject whitespace errors for a new remote ref");
 assert.match(prePushHook, /git diff --check/, "pre-push must inspect the exact pushed range");

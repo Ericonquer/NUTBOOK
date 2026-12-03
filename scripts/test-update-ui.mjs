@@ -14,6 +14,27 @@ assert.match(renderNotes(notes, 'en-US'), /<strong>Feature<\/strong>/);
 assert.doesNotMatch(renderNotes(notes, 'en-US'), /新功能/);
 assert.doesNotMatch(renderNotes('<script>alert(1)</script>\n\n[x](javascript:alert(1))', 'zh-CN'), /<script>|href="javascript:/);
 const html = fs.readFileSync('dist/index.html', 'utf8');
+const exitCommands = [];
+let resolveExitCheck;
+const exitContext = vm.createContext({
+  window: {}, document: { body: { inert: false } }, t: key => key, normalizeError: String,
+  setStatus: message => exitCommands.push(message),
+  confirmAppExitIfNeeded: () => new Promise(resolve => { resolveExitCheck = resolve; }),
+  invoke: async (command, { tag }) => { exitCommands.push([command, tag]); throw new Error('swap failed'); }
+});
+vm.runInContext(html.slice(html.indexOf('let appExitRequestInFlight'), html.indexOf('function normalizeMarkdownSelectionText')), exitContext);
+let requestedExit = exitContext.window.__NUTBOOK_REQUEST_UPDATE_RESTART__('v1.5.5');
+await exitContext.window.__NUTBOOK_REQUEST_APP_EXIT__();
+assert.deepEqual(exitCommands, [], 'native Quit during the exit check must not consume the update');
+resolveExitCheck(false);
+await requestedExit;
+assert.deepEqual(exitCommands, [], 'continuing to edit or a failed save must never install');
+requestedExit = exitContext.window.__NUTBOOK_REQUEST_UPDATE_RESTART__('v1.5.5');
+resolveExitCheck(true);
+await requestedExit;
+assert.deepEqual(exitCommands[0], ['finalize_update_restart_command', 'v1.5.5']);
+assert.equal(exitContext.document.body.inert, false, 'an installation error must return control to the editor');
+assert.match(exitCommands[1], /swap failed/);
 assert.match(html, /async function boot\(\)[\s\S]*?listenRaw\("update-settings-changed"/);
 assert.match(html, /__NUTBOOK_OPEN_SETTINGS_OVERLAY__[\s\S]*?mode === "update"[\s\S]*?checkForUpdates/);
 assert.match(fs.readFileSync('src-tauri/src/commands/updates.rs', 'utf8'), /save_update_settings\(&next_settings\)\?;\s*let _ = app.emit\("update-settings-changed"/);
@@ -71,6 +92,17 @@ assert.equal(downloadCalls, 1, 'subscription failure must not silently start a d
 assert.match(modal.innerHTML, /event permission denied/);
 assert.match(modal.innerHTML, /settings.downloadAndInstall/);
 console.log('Update download permission, progress and completion regressions passed.');
+
+downloadContext.appState.updateStatus.candidate.restartRequired = true;
+downloadContext.appState.updateDownload = {};
+downloadContext.appState.updateDownloadProgressListening = true;
+downloadContext.invoke = async (...args) => { exitCommands.push(args); };
+await vm.runInContext('downloadAndInstallUpdate()', downloadContext);
+assert.match(modal.innerHTML, /data-update-restart="true"/);
+await vm.runInContext('requestUpdateRestart({ currentTarget: {} })', downloadContext);
+assert.equal(exitCommands.at(-1)[0], 'request_update_restart_command');
+assert.equal(exitCommands.at(-1)[1].tag, 'v1.4.0');
+downloadContext.appState.updateStatus.candidate.restartRequired = false;
 
 // Recreated dialogs hydrate host state, and stale snapshots cannot regress it.
 downloadContext.appState.isTauri = true;

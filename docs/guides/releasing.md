@@ -26,6 +26,14 @@ dependencies and compile intermediates, clears cached installers before packagin
 and uploads through one final release-writer job. Protect `v*` tags from force
 updates in repository settings.
 
+## macOS signed updates
+
+Set the repository Actions variable `NUTBOOK_UPDATE_PUBLIC_KEY` to the complete `.pub` value from Tauri's signer. Store the matching private key in the Actions secret `NUTBOOK_UPDATE_PRIVATE_KEY` and its password in `NUTBOOK_UPDATE_PRIVATE_KEY_PASSWORD`. Keep an encrypted offline backup of the key and password. Keep the same signing key across releases so installed versions can verify future updates. The macOS compile step embeds the public key. Only its bundle step receives the private key.
+
+The two `.app.tar.gz` archives and their `.sig` sidecars accompany the three installers and their SHA-256 sidecars. The build verifies all ten assets, uploads them to the draft, downloads them again, verifies both architectures and signatures, and compares the bytes. The separate manual publish workflow downloads and verifies the draft assets again. [Tauri updater signing](https://v2.tauri.app/plugin/updater/#signing)
+
+Install the first version with the embedded key from its DMG. From then on, **Preferences → Check for updates** can offer **Restart and update** after download and verification. Updates replace the app in its existing folder. Use the DMG for first installs and when the installed app folder cannot be updated. The macOS app bundle continues to use ad-hoc signing.
+
 ## Required Release Notes Format
 
 Use `NUTBOOK X.Y.Z — English Feature / 中文功能` as the GitHub Release title. Name the main feature or change in English first and Chinese second. Use an em dash after the version and a spaced slash between the two languages. For example, `NUTBOOK 1.5.2 — HTML Export Center / HTML 导出中心`.

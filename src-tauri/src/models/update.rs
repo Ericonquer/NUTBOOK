@@ -67,6 +67,7 @@ pub struct UpdateCandidate {
     pub asset_key: String,
     pub name: String,
     pub size: u64,
+    pub restart_required: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]

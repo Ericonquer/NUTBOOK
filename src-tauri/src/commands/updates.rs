@@ -1,4 +1,6 @@
 use tauri::Emitter;
+#[cfg(target_os = "macos")]
+use tauri::Manager;
 use crate::{
     commands::window::open_downloaded_installer,
     core::update::{
@@ -82,6 +84,28 @@ pub async fn check_for_updates(
         Err(message) => {
             state.save_update_settings(&next_settings)?;
             let _ = app.emit("update-settings-changed", ());
+            #[cfg(target_os = "macos")]
+            if request.force {
+                use crate::core::macos_update::StagedUpdate;
+                let progress = state.update_download_progress()?;
+                let staged = app.state::<StagedUpdate>();
+                let staged = staged.0.lock().map_err(|_| AppError::InternalError)?;
+                if let Some(update) = staged.as_ref().filter(|update| {
+                    progress.phase == "ready" && progress.tag == update.candidate.tag
+                }) {
+                    return Ok(UpdateCheckResponse {
+                        current_version,
+                        latest_version: Some(update.candidate.tag.clone()),
+                        release_url: Some(update.release_url.clone()),
+                        release_notes: Some(update.release_notes.clone()),
+                        has_update: true,
+                        checked_at,
+                        status: "available".to_string(),
+                        error: None,
+                        candidate: Some(update.candidate.clone()),
+                    });
+                }
+            }
             Ok(UpdateCheckResponse {
                 current_version,
                 latest_version: next_settings.last_known_latest_version,
@@ -117,14 +141,23 @@ pub async fn download_and_install_update(
     let task_tag = tag.clone();
     let task_key = asset_key.clone();
     let task = tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(target_os = "macos")]
+        if task_key == crate::core::macos_update::asset_key() {
+            use crate::core::macos_update::{prepare, StagedUpdate};
+            let prepared = prepare(&app_for_download, &task_tag)?;
+            let staged = app_for_download.state::<StagedUpdate>();
+            *staged.0.lock().map_err(|_| AppError::InternalError)? = Some(prepared);
+            return Ok("ready");
+        }
         let (cache_dir, installer_path) =
             download_and_verify_update(&app_for_download, &current_version, &task_tag, &task_key)?;
-        open_downloaded_installer(&cache_dir, &installer_path)
+        open_downloaded_installer(&cache_dir, &installer_path)?;
+        Ok("opened")
     })
     .await;
     let result = task.map_err(|_| AppError::InternalError).and_then(|result| result);
     let snapshot = state.update_download_progress().unwrap_or_default();
-    report_download_progress(&app, &tag, &asset_key, if result.is_ok() { "opened" } else { "error" }, snapshot.downloaded_bytes, snapshot.total_bytes, result.as_ref().err().map(|error| error.to_string()));
+    report_download_progress(&app, &tag, &asset_key, result.as_ref().copied().unwrap_or("error"), snapshot.downloaded_bytes, snapshot.total_bytes, result.as_ref().err().map(|error| error.to_string()));
     state.finish_update_download();
     result?;
     Ok(true)

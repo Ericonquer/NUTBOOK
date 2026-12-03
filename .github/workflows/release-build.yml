@@ -211,12 +211,30 @@ jobs:
           "$cli" --version | grep -F "tauri-cli $TAURI_CLI_VERSION"
           printf '%s/bin\n' "$TAURI_CLI_ROOT" >> "$GITHUB_PATH"
 
-      - name: Build package without publishing it
+      - name: Compile macOS with the update verification key
+        if: runner.os == 'macOS'
         shell: bash
+        env:
+          NUTBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NUTBOOK_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
-          if [ "$RUNNER_OS" = macOS ]; then
-            cat > "$RUNNER_TEMP/nutbook-sign-cli.sh" <<'SIGN_CLI'
+          test -n "$NUTBOOK_UPDATE_PUBLIC_KEY"
+          unset NUTBOOK_UPDATE_TEST_ORIGIN
+          cargo tauri build --no-bundle
+
+      - name: Bundle signed macOS update and application without publishing
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          NUTBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NUTBOOK_UPDATE_PUBLIC_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.NUTBOOK_UPDATE_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.NUTBOOK_UPDATE_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$NUTBOOK_UPDATE_PUBLIC_KEY"
+          test -n "$TAURI_SIGNING_PRIVATE_KEY"
+          unset NUTBOOK_UPDATE_TEST_ORIGIN
+          cat > "$RUNNER_TEMP/nutbook-sign-cli.sh" <<'SIGN_CLI'
           set -euo pipefail
           for binary in "$GITHUB_WORKSPACE/src-tauri/target/release/nutbook-cli-bin" "$GITHUB_WORKSPACE/src-tauri/generated-resources/nutbook-cli/nutbook"; do
             test -x "$binary"
@@ -224,11 +242,13 @@ jobs:
             codesign --verify --strict "$binary"
           done
           SIGN_CLI
-            config="$(jq -cn --arg script 'bash "$RUNNER_TEMP/nutbook-sign-cli.sh"' '{build:{beforeBundleCommand:$script}}')"
-            cargo tauri build ${{ matrix.args }} --config "$config"
-          else
-            cargo tauri build ${{ matrix.args }}
-          fi
+          config="$(jq -cn --arg script 'bash "$RUNNER_TEMP/nutbook-sign-cli.sh"' '{build:{beforeBundleCommand:$script},bundle:{createUpdaterArtifacts:true},plugins:{updater:{pubkey:env.NUTBOOK_UPDATE_PUBLIC_KEY}}}')"
+          cargo tauri bundle ${{ matrix.args }} --config "$config"
+
+      - name: Build Windows package without publishing it
+        if: runner.os == 'Windows'
+        shell: bash
+        run: cargo tauri build ${{ matrix.args }}
 
       - name: Build macOS DMG with deterministic large-icon layout
         if: runner.os == 'macOS'
@@ -304,6 +324,14 @@ jobs:
           test -s "$asset"
           node scripts/write-sha256.mjs "$asset" "$asset.sha256"
           grep -Eq '^[0-9a-f]{64}$' "$asset.sha256"
+          if [ "$RUNNER_OS" = macOS ]; then
+            archive="${asset%.dmg}.app.tar.gz"
+            source="src-tauri/target/release/bundle/macos/NUTBOOK.app.tar.gz"
+            test -s "$source"
+            test -s "$source.sig"
+            cp "$source" "$archive"
+            cp "$source.sig" "$archive.sig"
+          fi
 
       - name: Upload verified package for the single release uploader
         uses: actions/upload-artifact@v7
@@ -329,6 +357,15 @@ jobs:
       contents: write
       actions: read
     steps:
+      - name: Checkout verification code at the immutable tag
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ needs.prepare-release.outputs.tag }}
+          persist-credentials: false
+
+      - name: Install release signature verifier
+        run: sudo apt-get update && sudo apt-get install --yes minisign
+
       - name: Download all verified packages
         uses: actions/download-artifact@v7
         with:
@@ -359,22 +396,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
+          NUTBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NUTBOOK_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
-          version="${TAG#v}"
-          expected=(
-            "NUTBOOK_${version}_x64.dmg"
-            "NUTBOOK_${version}_aarch64.dmg"
-            "NUTBOOK_${version}_x64-setup.exe"
-          )
-          for asset in "${expected[@]}"; do
-            test -s "release/$asset"
-            test -s "release/$asset.sha256"
-            expected_checksum="$(tr -d '[:space:]' < "release/$asset.sha256")"
-            actual_checksum="$(shasum -a 256 "release/$asset" | awk '{print tolower($1)}')"
-            test "$expected_checksum" = "$actual_checksum"
-          done
-          test "$(find release -maxdepth 1 -type f | wc -l | tr -d '[:space:]')" -eq 6
+          python3 scripts/verify-release-assets.py "$TAG" release
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" release/* --clobber
 
       - name: Re-download published draft assets and verify bytes
@@ -382,13 +407,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare-release.outputs.tag }}
+          NUTBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NUTBOOK_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
           mkdir downloaded
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded --clobber
-          for checksum_file in release/*.sha256; do
-            asset_name="$(basename "${checksum_file%.sha256}")"
-            expected_checksum="$(tr -d '[:space:]' < "$checksum_file")"
-            actual_checksum="$(shasum -a 256 "downloaded/$asset_name" | awk '{print tolower($1)}')"
-            test "$expected_checksum" = "$actual_checksum"
+          python3 scripts/verify-release-assets.py "$TAG" downloaded
+          for asset in release/*; do
+            cmp "$asset" "downloaded/$(basename "$asset")"
           done

@@ -508,6 +508,7 @@ Material Symbols Outlined: Copyright 2026 Google LLC. All Rights Reserved. Bundl
 | memmap2 | 0.9.11 | MIT OR Apache-2.0 | [source](https://crates.io/crates/memmap2/0.9.11) | [text](#license-b733dbc79d3d6009), [text](#license-c18ee669bac9b829) |
 | memoffset | 0.9.1 | MIT | [source](https://crates.io/crates/memoffset/0.9.1) | [text](#license-3234ac55816264ee) |
 | mime | 0.3.17 | MIT OR Apache-2.0 | [source](https://crates.io/crates/mime/0.3.17) | [text](#license-954f335b8baf5e1a), [text](#license-a302dc760d97dc62) |
+| minisign-verify | 0.3.0 | MIT | [source](https://crates.io/crates/minisign-verify/0.3.0) | [text](#license-58f66933c7bba2f4) |
 | miniz_oxide | 0.8.9 | MIT OR Zlib OR Apache-2.0 | [source](https://crates.io/crates/miniz_oxide/0.8.9) | [text](#license-4bf96504d6e83ce5), [text](#license-7427abc630365f63), [text](#license-ac9859ce4e9a80a4), [text](#license-eac3911cc3d41ffb) |
 | mio | 1.2.0 | MIT | [source](https://crates.io/crates/mio/1.2.0) | [text](#license-c804065b0956d00a) |
 | moxcms | 0.8.1 | BSD-3-Clause OR Apache-2.0 | [source](https://crates.io/crates/moxcms/0.8.1) | [text](#license-2aa92cada6431e75), [text](#license-836a9c1227c64469) |
@@ -10630,6 +10631,72 @@ Used by: Rust: core_detect 1.0.0 (LICENSE-MIT)
 
 ````text
 Copyright (c) 2017-2020 The Rust Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+````
+
+<a id="license-58f66933c7bba2f4"></a>
+
+Used by: Rust: minisign-verify 0.3.0 (LICENSE)
+
+````text
+Copyright (c) 2019-2025 Frank Denis
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+--
+
+Code in the src/crypto folder is derived from the rust-crypto project:
+https://github.com/DaGenix/rust-crypto
+
+Original ISC license follows:
+
+Copyright (c) 2006-2009 Graydon Hoare
+Copyright (c) 2009-2013 Mozilla Foundation
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated

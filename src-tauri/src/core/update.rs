@@ -23,6 +23,17 @@ const LATEST_RELEASE_URL: &str = "https://api.github.com/repos/Ericonquer/NUTBOO
 const MAX_INSTALLER_SIZE: u64 = 2 * 1024 * 1024 * 1024;
 const UPDATE_EVENT: &str = "update-download-progress";
 
+fn release_api_base() -> &'static str {
+    #[cfg(target_os = "macos")]
+    if let Some(origin) = option_env!("NUTBOOK_UPDATE_TEST_ORIGIN") {
+        let parsed = url::Url::parse(origin).expect("invalid update test origin");
+        assert_eq!(parsed.host_str(), Some("127.0.0.1"));
+        assert_eq!(parsed.scheme(), "http");
+        return origin;
+    }
+    LATEST_RELEASE_URL.strip_suffix("/latest").unwrap()
+}
+
 #[derive(Debug, Clone, Copy)]
 struct PlatformAssetSpec {
     key: &'static str,
@@ -179,7 +190,7 @@ fn copy_installer(
 
 pub fn fetch_latest_github_release() -> Result<GitHubRelease, String> {
     github_agent()
-        .get(LATEST_RELEASE_URL)
+        .get(&format!("{}/latest", release_api_base()))
         .set("User-Agent", "Nutbook Update Checker")
         .set("Accept", "application/vnd.github+json")
         .call()
@@ -196,7 +207,7 @@ pub fn fetch_github_release_by_tag(tag: &str) -> Result<GitHubRelease, String> {
     {
         return Err("invalid release tag".to_string());
     }
-    let url = format!("https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/tags/{tag}");
+    let url = format!("{}/tags/{tag}", release_api_base());
     github_agent()
         .get(&url)
         .set("User-Agent", "Nutbook Update Installer")
@@ -208,6 +219,10 @@ pub fn fetch_github_release_by_tag(tag: &str) -> Result<GitHubRelease, String> {
 }
 
 fn release_candidate(release: &GitHubRelease) -> Option<UpdateCandidate> {
+    #[cfg(target_os = "macos")]
+    if let Some(candidate) = super::macos_update::release_candidate(release) {
+        return Some(candidate);
+    }
     let spec = platform_asset_spec()?;
     let expected_name = expected_asset_name(&release.tag_name, spec);
     let assets: Vec<&GitHubReleaseAsset> = release
@@ -222,6 +237,7 @@ fn release_candidate(release: &GitHubRelease) -> Option<UpdateCandidate> {
         asset_key: spec.key.to_string(),
         name: expected_name,
         size: assets[0].size,
+        restart_required: false,
     })
 }
 
@@ -340,7 +356,7 @@ pub fn cleanup_update_cache(app: &AppHandle) -> Result<(), AppError> {
     Ok(())
 }
 
-fn checked_asset<'a>(
+pub(super) fn checked_asset<'a>(
     release: &'a GitHubRelease,
     expected_name: &str,
 ) -> Result<&'a GitHubReleaseAsset, AppError> {
@@ -379,7 +395,25 @@ fn asset_download_url(asset: &GitHubReleaseAsset) -> Result<String, AppError> {
     if asset.id == 0 {
         return Err(AppError::UpdateFailed("release asset is missing its GitHub ID".to_string()));
     }
+    #[cfg(target_os = "macos")]
+    if option_env!("NUTBOOK_UPDATE_TEST_ORIGIN").is_some() {
+        return Ok(format!("{}/assets/{}", release_api_base(), asset.id));
+    }
     Ok(format!("https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/assets/{}", asset.id))
+}
+
+#[cfg(target_os = "macos")]
+pub(super) fn download_asset(asset: &GitHubReleaseAsset) -> Result<impl Read, AppError> {
+    let url = asset_download_url(asset)?;
+    let response = asset_request(&installer_agent(Duration::from_secs(30)), &url)
+        .call()
+        .map_err(|error| AppError::UpdateFailed(format!("cannot download update asset: {error}")))?;
+    if response.header("Content-Length").and_then(|size| size.parse::<u64>().ok())
+        .is_some_and(|size| size != asset.size)
+    {
+        return Err(AppError::UpdateFailed("update asset size does not match release metadata".into()));
+    }
+    Ok(response.into_reader())
 }
 
 fn asset_request(agent: &ureq::Agent, url: &str) -> ureq::Request {
