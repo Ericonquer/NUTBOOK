@@ -20,42 +20,35 @@ jobs:
     name: Confirm and publish verified draft
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Install release signature verifier
+        run: sudo apt-get update && sudo apt-get install --yes minisign
+
       - name: Recheck the exact draft inventory
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
+          NUTBOOK_UPDATE_PUBLIC_KEY: ${{ vars.NUTBOOK_UPDATE_PUBLIC_KEY }}
         run: |
           set -euo pipefail
-          test "${TAG#v}" != "$TAG"
-          version="${TAG#v}"
-          expected=(
-            "NUTBOOK_${version}_x64.dmg"
-            "NUTBOOK_${version}_aarch64.dmg"
-            "NUTBOOK_${version}_x64-setup.exe"
-          )
-          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease,assets)"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.-]+)?$ ]]
+          release="$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease)"
           test "$(jq -r .isDraft <<<"$release")" = "true"
           test "$(jq -r .isPrerelease <<<"$release")" = "false"
-          for asset in "${expected[@]}"; do
-            entry="$(jq -cer --arg name "$asset" '[.assets[] | select(.name == $name)] | if length == 1 then .[0] else error("missing or duplicate asset") end' <<<"$release")"
-            test "$(jq -r .size <<<"$entry")" -gt 0
-            checksum="${asset}.sha256"
-            checksum_entry="$(jq -cer --arg name "$checksum" '[.assets[] | select(.name == $name)] | if length == 1 then .[0] else error("missing or duplicate checksum") end' <<<"$release")"
-            test "$(jq -r .size <<<"$checksum_entry")" -gt 0
-            mkdir -p downloaded
-            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$asset" --dir downloaded --clobber
-            gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern "$checksum" --dir downloaded --clobber
-            expected_checksum="$(tr -d '[:space:]' < "downloaded/$checksum")"
-            actual_checksum="$(shasum -a 256 "downloaded/$asset" | awk '{print tolower($1)}')"
-            grep -Eq '^[0-9a-f]{64}$' <<<"$expected_checksum"
-            test "$expected_checksum" = "$actual_checksum"
-          done
-          test "$(jq '.assets | length' <<<"$release")" -eq 6
+          mkdir downloaded
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir downloaded --clobber
+          python3 scripts/verify-release-assets.py "$TAG" downloaded
 
       - name: Publish the confirmed draft
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-        run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false
+        run: |
+          set -euo pipefail
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease=false
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,isPrerelease | jq -e '.isDraft == false and .isPrerelease == false'

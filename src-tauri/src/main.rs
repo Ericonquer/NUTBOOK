@@ -46,6 +46,10 @@ struct HtmlEditAppExitState {
     allow_exit_once: Mutex<bool>,
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Clone, Default)]
+struct UpdateRelaunch(std::sync::Arc<Mutex<Option<PathBuf>>>);
+
 fn consume_html_edit_app_exit_allowance(app: &tauri::AppHandle) -> bool {
     let state = app.state::<HtmlEditAppExitState>();
     let Ok(mut allow_exit_once) = state.allow_exit_once.lock() else {
@@ -73,6 +77,81 @@ fn finalize_html_edit_app_exit_command(
         *allow_exit_once = true;
     }
     app.exit(0);
+}
+
+#[tauri::command]
+fn request_update_restart_command(app: tauri::AppHandle, webview: tauri::Webview, tag: String) -> Result<(), AppError> {
+    #[cfg(target_os = "macos")]
+    {
+        use nutbook_backend::core::macos_update::StagedUpdate;
+        if webview.label() != "settings-overlay" {
+            return Err(AppError::InvalidParams);
+        }
+        let staged = app.state::<StagedUpdate>();
+        if !staged.0.lock().map_err(|_| AppError::InternalError)?.as_ref().is_some_and(|update| update.candidate.tag == tag) {
+            return Err(AppError::UpdateFailed("this update is no longer ready; download it again".into()));
+        }
+        let main = app.get_webview("main").ok_or(AppError::InternalError)?;
+        webview.hide().map_err(|_| AppError::InternalError)?;
+        webview.close().map_err(|_| AppError::InternalError)?;
+        if commands::native_presentation::stop_native_presentation_on_main_close(&app) {
+            return Ok(());
+        }
+        quick_capture::hide_for_quit(&app);
+        let _ = quick_capture::reveal(&app);
+        let tag = serde_json::to_string(&tag).map_err(|_| AppError::InternalError)?;
+        main.eval(format!("window.__NUTBOOK_REQUEST_UPDATE_RESTART__?.({tag});"))
+            .map_err(|_| AppError::InternalError)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, webview, tag);
+        Err(AppError::UnsupportedFileType)
+    }
+}
+
+#[tauri::command]
+async fn finalize_update_restart_command(app: tauri::AppHandle, webview: tauri::Webview, tag: String) -> Result<(), AppError> {
+    #[cfg(target_os = "macos")]
+    {
+        use nutbook_backend::core::{macos_update::{asset_key, StagedUpdate}, update::report_download_progress};
+        if webview.label() != "main" {
+            return Err(AppError::InvalidParams);
+        }
+        let state = app.state::<AppState>();
+        state.begin_update_download()?;
+        let staged = app.state::<StagedUpdate>();
+        let result = async {
+            let prepared = {
+                let mut slot = staged.0.lock().map_err(|_| AppError::InternalError)?;
+                if slot.as_ref().is_none_or(|update| update.candidate.tag != tag) {
+                    return Err(AppError::UpdateFailed("this update is no longer ready; download it again".into()));
+                }
+                slot.take().ok_or(AppError::InternalError)?
+            };
+            tauri::async_runtime::spawn_blocking(move || prepared.install())
+                .await.map_err(|_| AppError::InternalError)?
+        }.await;
+        match result {
+            Ok(executable) => {
+                let relaunch = app.state::<UpdateRelaunch>();
+                *relaunch.0.lock().map_err(|_| AppError::InternalError)? = Some(executable);
+                app.exit(0);
+                Ok(())
+            }
+            Err(error) => {
+                let snapshot = state.update_download_progress().unwrap_or_default();
+                report_download_progress(&app, &tag, asset_key(), "error", snapshot.downloaded_bytes, snapshot.total_bytes, Some(error.to_string()));
+                state.finish_update_download();
+                Err(error)
+            }
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, webview, tag);
+        Err(AppError::UnsupportedFileType)
+    }
 }
 
 #[tauri::command]
@@ -159,7 +238,10 @@ fn main() {
         external_open::global_inbox().enqueue("cold_start", cold_start_paths);
     }
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.manage(UpdateRelaunch::default());
+    let application = builder
         .register_asynchronous_uri_scheme_protocol(nutbook_backend::core::content_resource::SCHEME, |ctx, request, responder| {
             nutbook_backend::core::content_resource::dispatch(ctx.webview_label().to_owned(), request, responder)
         })
@@ -382,6 +464,8 @@ fn main() {
                 eprintln!("Nutbook CLI IPC unavailable: {error}");
             }
             app.manage(HtmlEditAppExitState::default());
+            #[cfg(target_os = "macos")]
+            app.manage(nutbook_backend::core::macos_update::StagedUpdate::default());
             if let Err(error) = quick_capture::install(app.handle()) {
                 eprintln!("NUTBOOK quick capture setup: {error}");
             }
@@ -706,6 +790,8 @@ fn main() {
             commands::default_apps::default_app_status,
             commands::default_apps::set_default_app,
             finalize_html_edit_app_exit_command,
+            request_update_restart_command,
+            finalize_update_restart_command,
             ]);
             move |invoke: tauri::ipc::Invoke<tauri::Wry>| {
                 let label = invoke.message.webview_ref().label().to_string();
@@ -719,8 +805,8 @@ fn main() {
             }
         })
         .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app, event| match event {
+        .expect("error while building tauri application");
+    let on_event = |app: &tauri::AppHandle, event| match event {
             tauri::RunEvent::WindowEvent {
                 label,
                 event: tauri::WindowEvent::CloseRequested { api, .. },
@@ -749,7 +835,15 @@ fn main() {
                 }
                 request_html_edit_app_exit_decision(app);
             }
-            tauri::RunEvent::ExitRequested { api, .. } => {
+            tauri::RunEvent::ExitRequested { api, code: exit_code, .. } => {
+                #[cfg(target_os = "macos")]
+                if exit_code == Some(0)
+                    && app.state::<UpdateRelaunch>().0.lock().is_ok_and(|pending| pending.is_some())
+                {
+                    return;
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = exit_code;
                 if nutbook_backend::commands::native_presentation::stop_native_presentation_on_main_close(app) {
                     api.prevent_exit();
                     return;
@@ -769,6 +863,12 @@ fn main() {
                 }
             }
             tauri::RunEvent::Exit => {
+                #[cfg(target_os = "macos")]
+                if let Some(staged) = app.try_state::<nutbook_backend::core::macos_update::StagedUpdate>() {
+                    if let Ok(mut staged) = staged.0.lock() {
+                        staged.take();
+                    }
+                }
                 nutbook_backend::core::nuts::agent::shutdown();
                 quick_capture::release_shortcut();
                 commands::wechat_delivery::shutdown();
@@ -816,7 +916,25 @@ fn main() {
                 }
             }
             _ => {}
-        });
+    };
+    #[cfg(target_os = "macos")]
+    {
+        let relaunch = application.state::<UpdateRelaunch>().inner().clone();
+        let exit_code = application.run_return(on_event);
+        let executable = relaunch.0.lock().ok().and_then(|mut pending| pending.take());
+        if let Some(executable) = executable {
+            let started = nutbook_backend::core::macos_update::relaunch_command(&executable)
+                .args(std::env::args_os().skip(1))
+                .spawn();
+            if let Err(error) = started {
+                let _ = writeln!(io::stderr(), "NUTBOOK update installed but relaunch failed: {error}");
+                std::process::exit(1);
+            }
+        }
+        std::process::exit(exit_code);
+    }
+    #[cfg(not(target_os = "macos"))]
+    application.run(on_event);
 }
 
 // PR B（3.6）：允许 surface 的原生文件 Drop 统一 enqueue 一次并 emit 既有

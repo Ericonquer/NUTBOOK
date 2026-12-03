@@ -33,6 +33,9 @@ try {
   });
   await page.goto(pathToFileURL(resolve('dist/index.html')).href);
   await page.locator('#settingsButton').click();
+  const agentMenuIcon = await page.locator('[data-open-settings-tab="agents"] svg').evaluate(svg => svg.outerHTML);
+  const preferencesMenuIcon = await page.locator('[data-open-settings-tab="preferences"] svg').evaluate(svg => svg.outerHTML);
+  assert.notEqual(agentMenuIcon, preferencesMenuIcon, 'Agent and Preferences must use distinct icons');
   await page.getByRole('button',{name:'Agent 接入',exact:true}).click();
   const agent = id => page.locator(`[data-nbskill-agent-id="${id}"]`);
   const primary = page.locator('#settingsRefreshNbskillStatusButton');
@@ -141,6 +144,7 @@ try {
   await page.locator('#settingsAgentsSection').waitFor({state:'visible'});
   await page.locator('#settingsAgentName').filter({hasText:/^Codex$/}).waitFor();
   assert.equal(await page.locator('[data-host-settings-tab="agents"] .menu-option-label').textContent(),'Agent');
+  assert.equal(await page.locator('[data-host-settings-tab="agents"] svg').evaluate(svg => svg.outerHTML), agentMenuIcon, 'Both settings menus must use the same Agent icon');
   assert.deepEqual(errors,[]);
   console.log('Agent settings passed: selected scope, enable/repair/remove, connect/disconnect/reconnect, selection during login, stale guards, keyboard, tooltip bounds, discovery preserved (mock native storage).');
 } finally { await browser.close(); }

@@ -21,6 +21,14 @@ tag，再以该 tag 手动运行 **Build desktop app**。构建会拒绝没有�
 依赖与编译中间物缓存，打包前清理缓存的安装包，并由唯一最终节点写入 Release。请在仓库
 设置中保护 `v*` tag，禁止 force update。
 
+## macOS 签名更新
+
+将 Tauri 签名工具生成的完整 `.pub` 内容填入仓库 Actions 变量 `NUTBOOK_UPDATE_PUBLIC_KEY`。对应私钥保存在 Actions secret `NUTBOOK_UPDATE_PRIVATE_KEY`，密码保存在 `NUTBOOK_UPDATE_PRIVATE_KEY_PASSWORD`，并保留加密离线备份。后续版本沿用同一密钥，已安装的应用才能验证更新。macOS 编译步骤内置公钥，只有打包步骤接收私钥。
+
+两套 `.app.tar.gz` 与 `.sig` 随三个安装包及其 SHA-256 文件一起交付。构建流程核验全部十个文件后上传草稿，再重新下载并核验两种架构、签名及文件字节。独立的手动发布流程会再次下载并核验。 [Tauri 更新签名文档](https://v2.tauri.app/plugin/updater/#signing)
+
+首次通过 DMG 安装内置公钥的版本。此后可通过 **偏好设定 → 检查更新** 下载，验证通过后选择 **重启并更新**。更新会在原安装目录替换应用。首次安装或安装目录无法写入时可使用 DMG。macOS 应用包继续使用 ad-hoc 签名。
+
 ## Release 说明固定格式
 
 GitHub Release 页面标题使用 `NUTBOOK X.Y.Z — English Feature / 中文功能`。写本版主功能或主要改动，英文在前，中文在后，版本号后使用长破折号 `—`，两种语言之间使用 ` / `。例如 `NUTBOOK 1.5.2 — HTML Export Center / HTML 导出中心`。

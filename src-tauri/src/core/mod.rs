@@ -27,6 +27,8 @@ pub mod skill_discovery;
 pub mod thumbnail;
 pub mod traversal;
 pub mod update;
+#[cfg(target_os = "macos")]
+pub mod macos_update;
 pub mod watcher;
 pub mod external_open;
 
