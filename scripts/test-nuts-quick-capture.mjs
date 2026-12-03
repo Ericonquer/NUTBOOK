@@ -64,7 +64,15 @@ try {
   await field.press("Control+Enter");
   await page.waitForFunction(() => window.captures.length === 1);
   assert.equal(await page.locator(".nuts-note-card").count(), 0);
-  await page.locator(".nuts-drawer-toggle").first().click();
+  const inbox = page.locator(".nuts-drawer-toggle").first();
+  const clickInbox = async () => {
+    if (!await inbox.isVisible()) {
+      const view = await page.locator("#nutsBoardViewport").boundingBox();
+      await page.mouse.move(view.x + 24, view.y + view.height - 4);
+    }
+    await inbox.click();
+  };
+  await clickInbox();
   await page.locator(".nuts-drawer-item").filter({ hasText: "下次观察分组讨论" }).click();
   await page.locator("#nutsCandidatePage").getByText("下次观察分组讨论").waitFor();
   await page.getByRole("button", { name: "编辑灵感" }).click();
@@ -88,15 +96,14 @@ try {
     }
     window.__NUTBOOK_QUICK_NUT_SAVED__(null);
   });
-  const inbox = page.locator(".nuts-drawer-toggle").first();
-  await inbox.click();
+  await clickInbox();
   const direct = page.locator(".nuts-drawer-capture").filter({ hasText: "直接上板" }).getByRole("button", { name: "放到白板" });
   assert.equal(await direct.getAttribute("data-tooltip"), "放到白板");
   assert.equal(await direct.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
   await direct.focus();
   await page.keyboard.press("Enter");
   await page.locator('.nuts-card[data-card-id="direct"]').waitFor();
-  await inbox.click();
+  await clickInbox();
   const dragRow = page.getByRole("button", { name: /拖到指定位置/ });
   const rowBox = await dragRow.boundingBox();
   await page.mouse.move(rowBox.x + 40, rowBox.y + 12);
@@ -122,7 +129,7 @@ try {
   assert.deepEqual(await droppedCard.evaluate(node => [node.offsetLeft, node.offsetTop]), expected);
   assert.equal(await page.locator("#nutsCandidatePage").isVisible(), false);
   assert.equal(await page.evaluate(() => window.captures.length), 0);
-  await inbox.click();
+  await clickInbox();
 
   await capture();
   await field.fill("待补充的观察");

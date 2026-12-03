@@ -85,7 +85,14 @@ try {
   await page.locator("#nutsBoardCancel").click();
   assert.equal(await page.locator("#nutsCandidatesOpen").count(), 0);
   const inbox = page.locator(".nuts-drawer-toggle").first();
-  await inbox.click();
+  const clickInbox = async () => {
+    if (!await inbox.isVisible()) {
+      const view = await page.locator("#nutsBoardViewport").boundingBox();
+      await page.mouse.move(view.x + 24, view.y + view.height - 4);
+    }
+    await inbox.click();
+  };
+  await clickInbox();
   const delivery = page.locator(".nuts-drawer-item").filter({ hasText: "本周教学提案" });
   await delivery.getByText("Agent 投递 · 3 个选题", { exact: true }).waitFor();
   assert.equal(await page.locator(".nuts-drawer-item").count(), 1);
@@ -139,7 +146,7 @@ try {
   await topic(2).getByRole("button", { name: "在白板查看", exact: true }).click();
   await page.locator('.nuts-card[data-card-id="restored-c2"]').waitFor();
   assert.equal(await page.locator(".nuts-card").count(), 3);
-  await inbox.click();
+  await clickInbox();
   assert.equal(await delivery.count(), 1);
   assert.equal(await page.locator(".nuts-drawer-item").count(), 1);
   await delivery.click();
@@ -167,7 +174,7 @@ try {
   await page.keyboard.press("Control+n");
   await page.locator("#nutsBoardInput").waitFor({ state: "visible" });
   await page.locator("#nutsBoardCancel").click();
-  await inbox.click();
+  await clickInbox();
   await delivery.click();
   const create = topic(1).getByRole("button", { name: "创建议题", exact: true });
   await create.click();

@@ -26,7 +26,7 @@
 .main-shell.nuts-mode > :is(.workspace, .document-toolbar, .footer-bar),
 .main-shell.nuts-mode .topbar-right { display: none; }
 #nutsWorkspace { grid-row: 2; min-width: 0; min-height: 0; overflow: clip; }
-#nutsBoardPage { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto; gap: 10px; height: 100%; padding: 12px 16px 14px; }
+#nutsBoardPage { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr) auto auto auto; gap: 10px; height: 100%; padding: 12px 16px 14px; }
 #nutsBoardMessage:empty, #nutsIssueMessage:empty { display: none; }
 #nutsBoardMessage { grid-row: 6; color: var(--ink-soft); margin: 0; }
 #nutsBoardArea { position: relative; grid-row: 3; min-height: 0; }
@@ -137,6 +137,13 @@
 #nutsBoard .nuts-group-delete:not(:disabled):hover { color: var(--ink); }
 .nuts-references:empty { display: none; }
 #nutsCabinet { grid-row: 4; position: relative; }
+#nutsBoardPage.has-overlay-dock #nutsCabinet { position:absolute; grid-area:3 / 1 / 4 / 2; inset:auto 1px 1px; z-index:3; }
+#nutsWorkspace #nutsCabinetHandle { position:absolute; bottom:100%; left:50%; transform:translateX(-50%); display:grid; place-items:center; width:58px; height:12px; padding:0; border:1px solid var(--line); border-bottom:0; border-radius:5px 5px 0 0; background:var(--surface); color:var(--ink-soft); cursor:pointer; }
+#nutsCabinetHandle:hover { background:var(--surface-muted); }
+#nutsWorkspace #nutsCabinetHandle[data-tooltip]::after { bottom:calc(100% + 5px); top:auto; }
+.has-overlay-dock #nutsDrawerButtons:not([hidden]) { animation:nuts-dock-rise 140ms ease-out; }
+@keyframes nuts-dock-rise { from { opacity:.6; translate:0 4px; } }
+@media (prefers-reduced-motion: reduce) { .has-overlay-dock #nutsDrawerButtons:not([hidden]) { animation:none; } }
 #nutsDrawerButtons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 7px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-muted); }
 .nuts-drawer-toggle { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); box-shadow: 0 2px 0 var(--line); text-align: left; cursor: pointer; }
 .nuts-drawer-toggle:hover, .nuts-drawer-toggle[aria-expanded="true"] { background: var(--surface-variant); }

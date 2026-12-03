@@ -7639,6 +7639,25 @@
         transform: translateX(18px);
       }
 
+      .preference-toggle[data-nuts-dock-toggle] { position: relative; }
+      .preference-toggle[data-nuts-dock-toggle]:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 2px; }
+      .preference-toggle[data-nuts-dock-toggle]:is(:hover, :focus-visible)::after {
+        content: attr(data-tooltip);
+        position: absolute;
+        z-index: 5;
+        inset: auto 0 calc(100% + 6px) auto;
+        padding: 5px 8px;
+        border-radius: 6px;
+        background: #22232a;
+        color: #fff;
+        font-size: 12px;
+        white-space: nowrap;
+        pointer-events: none;
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .preference-toggle[data-nuts-dock-toggle], .preference-toggle[data-nuts-dock-toggle]::before { transition:none; }
+      }
+
       .settings-tag-toolbar {
         display: flex;
         align-items: center;
@@ -9233,6 +9252,9 @@
         <button id="nutsDrawerShade" type="button" hidden></button>
       </div>
       <div id="nutsCabinet">
+        <button id="nutsCabinetHandle" class="nuts-tool-icon" type="button" aria-controls="nutsDrawerButtons" aria-expanded="false" hidden>
+          <svg width="20" height="6" viewBox="0 0 20 6" fill="none" aria-hidden="true"><path d="M3 3h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
         <section id="nutsDrawer" aria-labelledby="nutsDrawerHeading" hidden>
           <header><h2 id="nutsDrawerHeading"></h2><button id="nutsDrawerClose" type="button">×</button></header>
           <div id="nutsDrawerItems"></div>
@@ -19521,6 +19543,13 @@
           </div>
           <div class="preference-row">
             <div class="preference-copy">
+              <div class="preference-title">${t("settings.nutsDock")}</div>
+              <div class="preference-desc" id="settingsNutsDockMode">${t(nutsDrawers.autoHide ? "settings.nutsDockAutomatic" : "settings.nutsDockAlways")}</div>
+            </div>
+            <button class="preference-toggle ${nutsDrawers.autoHide ? "active" : ""}" type="button" role="switch" aria-checked="${nutsDrawers.autoHide}" aria-describedby="settingsNutsDockMode" aria-label="${t("settings.nutsDockToggle")}" data-tooltip="${t("settings.nutsDockToggle")}" data-nuts-dock-toggle></button>
+          </div>
+          <div class="preference-row">
+            <div class="preference-copy">
               <div class="preference-title">${t("settings.autoCheckUpdates")}</div>
               <div class="preference-desc">${t("settings.autoCheckUpdatesDescription")}</div>
               <div class="settings-row-meta">
@@ -19542,6 +19571,13 @@
         });
         document.getElementById("settingsCodeBlockThemeSelect")?.addEventListener("change", (event) => {
           updateMarkdownPreference("codeBlockTheme", event.target.value === "light" ? "light" : "dark");
+        });
+        els.settingsPreferenceList.querySelector("[data-nuts-dock-toggle]")?.addEventListener("click", event => {
+          const enabled = !nutsDrawers.autoHide;
+          nutsDrawers.setAutoHide(enabled);
+          event.currentTarget.classList.toggle("active", enabled);
+          event.currentTarget.setAttribute("aria-checked", String(enabled));
+          document.getElementById("settingsNutsDockMode").textContent = t(enabled ? "settings.nutsDockAutomatic" : "settings.nutsDockAlways");
         });
         els.settingsPreferenceList.querySelector("[data-update-auto-check-toggle]")?.addEventListener("click", () => {
           setAutoCheckUpdatesEnabled(!Boolean(appState.updateSettings.autoCheckEnabled));
@@ -27923,6 +27959,8 @@ if (!chipTipController) {
 
       const nutsDrawers = window.NutbookNutsDrawers({
         copy: nutsCopy,
+        isFullscreen: () => appState.isTauri && !appState.isSettingsOverlay
+          ? invoke("plugin:window|is_fullscreen") : false,
         openIssue: openNutsIssue,
         openCandidate: candidate => activateNutsTab(null, false, candidate),
         openCapture: capture => activateNutsTab(null, false, null, { ...capture, capture: true, boardId: nutsBoard.current() }),
@@ -27996,6 +28034,7 @@ if (!chipTipController) {
         if (!id) return;
         localizeNutsTopbar();
         if (boardVisible) {
+          nutsDrawers.refreshLayout();
           nutsBoardOpening = nutsBoard.open(listenRaw).catch(error => { nutsBoardMessage.textContent = normalizeError(error); });
         } else {
           nutsIssuePage.setAttribute("aria-label", tab.item.fileName);

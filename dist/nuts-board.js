@@ -927,8 +927,12 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   window.addEventListener("keyup", event => { if (event.code === "Space") { spaceDown = false; paintPan(); } });
   function paintCamera() {
     board.style.transform = `translate(${cameraX}px, ${cameraY}px) scale(${scale})`;
-    viewport.style.backgroundSize = `${20 * scale}px ${20 * scale}px`;
-    viewport.style.backgroundPosition = `${cameraX}px ${cameraY}px`;
+    const spacing = 20 * scale;
+    // Draw every second (or fourth, etc.) grid point when the zoom would
+    // otherwise pack fixed-size dots into subpixel background tiles.
+    const grid = spacing * 2 ** Math.max(0, Math.ceil(Math.log2(10 / spacing)));
+    viewport.style.backgroundSize = `${grid}px ${grid}px`;
+    viewport.style.backgroundPosition = `${cameraX % grid}px ${cameraY % grid}px`;
   }
 
   function flushViewport() {
