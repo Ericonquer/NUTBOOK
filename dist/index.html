@@ -9112,19 +9112,25 @@
 
       <dialog id="nutsFormPanel" aria-labelledby="nutsBoardInputLabel">
         <form id="nutsBoardForm">
-          <label><span class="nuts-capture-heading"><img class="nuts-mascot" src="./assets/nuts/nut-icon-v7.png" alt="" draggable="false"><span id="nutsBoardInputLabel"></span></span><textarea id="nutsBoardInput" required></textarea></label>
-          <div id="nutsCaptureDestination" hidden><span id="nutsCaptureDestinationLabel"></span><div class="nuts-picker" id="nutsCaptureBoard"></div></div>
+          <header class="nuts-note-capture-header">
+            <label for="nutsBoardInput" class="nuts-capture-heading nuts-note-capture-title"><img class="nuts-mascot" src="./assets/nuts/nut-icon-v7.png" alt="" draggable="false"><span id="nutsBoardInputLabel"></span></label>
+          </header>
+          <textarea id="nutsBoardInput" class="nuts-note-capture-input" required></textarea>
           <div id="nutsIssueTemplateFields" hidden>
             <div class="nuts-picker-field"><span id="nutsIssueTemplateLabel">议题模板</span><div class="nuts-picker" id="nutsIssueTemplate"></div></div>
             <label><span id="nutsIssueGoalLabel">这次想做成什么？</span><textarea id="nutsIssueGoal" rows="3"></textarea></label>
             <p id="nutsIssueRuleHint"></p>
           </div>
-          <p id="nutsCaptureError" role="status"></p><div class="nuts-capture-actions"><kbd id="nutsCaptureShortcut" hidden></kbd><button id="nutsBoardCancel" type="button">取消</button><button id="nutsBoardSubmit" type="submit"></button></div>
+          <p id="nutsCaptureError" class="nuts-note-capture-status" role="status"></p>
+          <div class="nuts-capture-actions nuts-note-capture-footer">
+            <div id="nutsCaptureDestination" class="nuts-note-capture-destination" hidden><span id="nutsCaptureDestinationLabel"></span><div class="nuts-picker" id="nutsCaptureBoard"></div></div>
+            <button id="nutsBoardCancel" type="button">取消</button><button id="nutsBoardSubmit" class="nuts-note-capture-save" type="submit"></button>
+          </div>
         </form>
       </dialog>
           <section id="nutsBoardPage" aria-label="NUTS">
       <header class="nuts-board-toolbar">
-        <h1>NUTS</h1>
+        <h1 class="nuts-board-wordmark"><img src="./assets/nuts/nuts-wordmark.png" alt="NUTS" height="18" draggable="false"></h1>
         <p id="nutsTagline">随手记下，慢慢长成。</p>
       </header>
       <div class="nuts-board-strip">
@@ -9889,7 +9895,7 @@
           lastKnownReleaseNotes: null
         },
         updateStatus: {
-          currentVersion: "1.5.2",
+          currentVersion: "1.5.3",
           latestVersion: null,
           releaseUrl: null,
           releaseNotes: null,
@@ -16184,7 +16190,7 @@
 
       function normalizeUpdateStatus(value = {}) {
         return {
-          currentVersion: value.currentVersion || appState.updateStatus?.currentVersion || "1.5.2",
+          currentVersion: value.currentVersion || appState.updateStatus?.currentVersion || "1.5.3",
           latestVersion: value.latestVersion || null,
           releaseUrl: value.releaseUrl || null,
           releaseNotes: typeof value.releaseNotes === "string" && value.releaseNotes.trim()
@@ -19453,7 +19459,7 @@
               <div class="preference-title">${t("settings.autoCheckUpdates")}</div>
               <div class="preference-desc">${t("settings.autoCheckUpdatesDescription")}</div>
               <div class="settings-row-meta">
-                ${t("settings.updateCurrentVersion")} ${escapeHtml(appState.updateStatus.currentVersion || "1.5.2")}
+                ${t("settings.updateCurrentVersion")} ${escapeHtml(appState.updateStatus.currentVersion || "1.5.3")}
                 ${latestVersionHtml()}
                 ${lastUpdateCheckedHtml()}
                 ${updateStatusInlineHtml()}
@@ -19981,7 +19987,7 @@
         if (command === "check_for_updates") {
           if (mockUpdateEnabled()) {
             return {
-              currentVersion: "1.5.2",
+              currentVersion: "1.5.3",
               latestVersion: "v0.9.1",
               releaseUrl: "https://github.com/Ericonquer/NUTBOOK/releases/tag/v0.9.1",
               hasUpdate: true,
@@ -19992,8 +19998,8 @@
             };
           }
           return {
-            currentVersion: "1.5.2",
-            latestVersion: "1.5.2",
+            currentVersion: "1.5.3",
+            latestVersion: "1.5.3",
             releaseUrl: "https://github.com/Ericonquer/NUTBOOK/releases",
             hasUpdate: false,
             checkedAt: args.checkedAt || new Date().toISOString(),
@@ -27819,6 +27825,7 @@ if (!chipTipController) {
         invoke, copy: nutsCopy, confirm: appConfirm, notify: showToast,
         report: error => { (nutsBoardPage.hidden ? nutsMessage : nutsBoardMessage).textContent = normalizeError(error); },
         refreshIssues: openNutsIssue,
+        refreshInbox: loadNutsIssues,
         deleteIssue: async id => {
           const issue = (await invoke("nuts_list")).find(entry => entry.id === id);
           if (issue) await deleteNutsIssue(issue);
@@ -27838,13 +27845,32 @@ if (!chipTipController) {
           loadNutsIssues();
         },
       });
+      async function placeInboxCapture(id, boardId, position) {
+        await invoke("nuts_place_inbox_capture", { id, boardId, ...position });
+        const tab = getOpenTab(`nuts:note:${id}`);
+        if (tab?.nutsNote?.capture) tab.nutsNote = { ...tab.nutsNote, capture: false, boardId };
+      }
+
       const nutsDrawers = window.NutbookNutsDrawers({
         copy: nutsCopy,
         openIssue: openNutsIssue,
         openCandidate: candidate => activateNutsTab(null, false, candidate),
+        openCapture: capture => activateNutsTab(null, false, null, { ...capture, capture: true, boardId: nutsBoard.current() }),
+        setIcon: setNutsIssueIcon,
+        async placeCapture(capture, event) {
+          const boardId = nutsBoard.current();
+          await placeInboxCapture(capture.id, boardId, event ? nutsBoard.point(event) : undefined);
+          if (appState.activeTabId !== nutsBoardId || nutsBoard.current() !== boardId) return;
+          nutsEpoch += 1;
+          await Promise.all([nutsBoard.reload(), loadNutsIssues()]);
+          if (appState.activeTabId === nutsBoardId && nutsBoard.current() === boardId) {
+            nutsDrawers.close(false);
+            if (!event) await nutsBoard.locate(capture.id, boardId);
+          }
+        },
         locateCard: id => nutsBoard.locate(id),
         openManagement: openNutsManagement,
-        report: error => { nutsBoardMessage.textContent = normalizeError(error); },
+        report: error => showToast(normalizeError(error)),
       });
 
       const nutsCandidateReader = window.createNutsCandidateReader({
@@ -27981,21 +28007,21 @@ if (!chipTipController) {
           }
           if (active.id === nutsBoardId) {
             const boardId = nutsBoard.current();
-            const [cards, candidates] = await Promise.all([
-              invoke("nuts_board_cards", { boardId }), invoke("nuts_candidate_batches", { boardId }),
+            const [cards, candidates, captures] = await Promise.all([
+              invoke("nuts_board_cards", { boardId }), invoke("nuts_candidate_batches", { boardId }), invoke("nuts_capture_inbox"),
             ]);
             if (epoch === nutsEpoch && boardId === nutsBoard.current()) {
-              nutsDrawers.update(issues.filter(issue => !issue.archived_at && (issue.board_id || "default") === boardId), cards.filter(card => !card.issue_id), candidates);
+              nutsDrawers.update(issues.filter(issue => !issue.archived_at && (issue.board_id || "default") === boardId), cards.filter(card => !card.issue_id), candidates, captures);
             }
             return;
           }
           if (active.preview?.fileType === "nuts-note") {
             const note = active.nutsNote;
-            const cards = await invoke("nuts_board_cards", { boardId: note.boardId });
+            const cards = await (note.capture ? invoke("nuts_capture_inbox") : invoke("nuts_board_cards", { boardId: note.boardId }));
             if (epoch !== nutsEpoch || getActiveTab()?.id !== active.id) return;
             const card = cards.find(entry => entry.id === note.id);
             const page = document.getElementById("nutsCandidatePage");
-            const snapshot = JSON.stringify([note.id, card?.excerpt]);
+            const snapshot = JSON.stringify([note.id, note.capture, note.boardId, card?.excerpt, nutsCopy("zh", "en")]);
             if (page.dataset.noteSnapshot === snapshot && page.firstChild) return;
             page.dataset.noteSnapshot = snapshot;
             const article = document.createElement("article");
@@ -28005,13 +28031,37 @@ if (!chipTipController) {
             const back = document.createElement("button");
             back.type = "button";
             back.className = "nuts-issue-back";
-            setNutsIssueIcon(back, "back", nutsCopy("返回白板", "Back to board"));
+            setNutsIssueIcon(back, "back", note.capture
+              ? nutsCopy("返回收件箱", "Back to inbox") : nutsCopy("返回白板", "Back to board"));
             back.onclick = async () => {
               await activateNutsTab();
               await nutsBoard.switchBoard(note.boardId);
-              if (card) await nutsBoard.locate(card.id, note.boardId);
+              if (note.capture) nutsDrawers.openInbox();
+              else if (card) await nutsBoard.locate(card.id, note.boardId);
             };
             toolbar.append(back);
+            if (note.capture && card) {
+              const place = document.createElement("button");
+              place.type = "button";
+              setNutsIssueIcon(place, "attach", nutsCopy("放到白板", "Place on board"));
+              const message = document.createElement("span");
+              message.setAttribute("role", "status");
+              place.onclick = async () => {
+                place.disabled = true;
+                try {
+                  await placeInboxCapture(note.id, note.boardId);
+                  if (getActiveTab()?.id !== active.id) return;
+                  await activateNutsTab();
+                  await nutsBoard.switchBoard(note.boardId);
+                  await nutsBoard.locate(note.id, note.boardId);
+                } catch (error) {
+                  message.textContent = normalizeError(error);
+                  place.disabled = false;
+                }
+              };
+              message.className = "nuts-note-action-message";
+              toolbar.append(message, place);
+            }
             const body = document.createElement("div");
             body.className = "nuts-issue-section nuts-candidate-body";
             if (card) body.innerHTML = markdownToHtml(card.excerpt);
@@ -28316,11 +28366,11 @@ if (!chipTipController) {
         }
         openingCapture = true;
         try {
-          const fallback = !isNutsTab(getActiveTab());
+          const fallback = appState.activeTabId !== nutsBoardId;
           await activateNutsTab();
           if (appState.activeTabId !== nutsBoardId) return;
           await nutsBoardOpening;
-          if (appState.activeTabId === nutsBoardId) await nutsBoard.capture(fallback ? "default" : undefined);
+          if (appState.activeTabId === nutsBoardId) await nutsBoard.capture(fallback ? null : undefined);
         } catch (error) {
           showToast(normalizeError(error));
         } finally {
@@ -28328,9 +28378,11 @@ if (!chipTipController) {
         }
       }
       window.__NUTBOOK_QUICK_NUT_SAVED__ = boardId => {
-        if (appState.activeTabId === nutsBoardId && nutsBoard.current() === boardId) {
+        if (appState.activeTabId !== nutsBoardId) return;
+        if (nutsBoard.current() === boardId) {
           nutsBoard.reload().catch(error => { nutsBoardMessage.textContent = normalizeError(error); });
         }
+        if (boardId === null || nutsBoard.current() === boardId) loadNutsIssues();
       };
       document.addEventListener("keydown", event => {
         if (!appState.isTauri || appState.isSettingsOverlay || event.defaultPrevented

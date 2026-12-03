@@ -99,6 +99,8 @@ fn open(data_dir: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS nuts_board_file_initialized (board_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS nuts_board_rules (board_id TEXT PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, version INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_issue_tasks (issue_id TEXT PRIMARY KEY, template TEXT, goal TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS nuts_board_issue_templates (board_id TEXT PRIMARY KEY, version INTEGER NOT NULL, items TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS nuts_issue_template_labels (issue_id TEXT PRIMARY KEY, label TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_claim_rules (token TEXT PRIMARY KEY, issue_id TEXT NOT NULL, rules TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_markdown_sources (card_id TEXT PRIMARY KEY, path TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_card_boards (card_id TEXT PRIMARY KEY, board_id TEXT NOT NULL);
@@ -256,7 +258,7 @@ pub fn delete_issue(data_dir: &Path, id: &str, delete_cards: bool) -> Result<()>
         .map_err(|error| error.to_string())?;
     for table in [
         "nuts_archived_issues", "nuts_review_rounds", "nuts_open_order", "nuts_draft_images",
-        "nuts_issue_tasks", "nuts_claim_rules", "nuts_issue_boards", "nuts_library_refs",
+        "nuts_issue_tasks", "nuts_issue_template_labels", "nuts_claim_rules", "nuts_issue_boards", "nuts_library_refs",
         "nuts_agent_sessions", "nuts_agent_runs", "nuts_agent_workspaces", "nuts_agent_bindings", "nuts_agent_preferences", "nuts_codex_https_sessions",
         "issue_refs", "nuts_result_reference_options", "nuts_result_paths", "nuts_retros",
         "drafts", "results",

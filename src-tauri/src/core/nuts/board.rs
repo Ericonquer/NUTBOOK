@@ -6,6 +6,8 @@ use uuid::Uuid;
 
 use super::{open, validate_markdown, Result};
 
+pub const CAPTURE_INBOX: &str = "capture-inbox";
+
 #[cfg(test)]
 const DEFAULT: &str = "default";
 
@@ -102,6 +104,7 @@ pub fn remove_empty_board(data_dir: &Path, board_id: &str, check_only: bool) -> 
         return Ok(false);
     }
     if !check_only {
+        tx.execute("DELETE FROM nuts_board_issue_templates WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_rules WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_locales WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_scenes WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
@@ -157,10 +160,11 @@ pub fn search_cards(data_dir: &Path, query: &str) -> Result<Vec<SearchCard>> {
          FROM board_cards c
          LEFT JOIN nuts_link_previews p ON p.card_id = c.id
          LEFT JOIN nuts_card_boards cb ON cb.card_id = c.id
-         WHERE NOT EXISTS (SELECT 1 FROM nuts_archived_issues WHERE issue_id = c.issue_id)
+         WHERE COALESCE(cb.board_id, 'default') <> ?1
+           AND NOT EXISTS (SELECT 1 FROM nuts_archived_issues WHERE issue_id = c.issue_id)
          ORDER BY c.rowid DESC",
     ).map_err(|error| error.to_string())?;
-    let rows = statement.query_map([], |row| {
+    let rows = statement.query_map([CAPTURE_INBOX], |row| {
         Ok((SearchCard {
             id: row.get(0)?,
             title: row.get(1)?,
@@ -366,6 +370,37 @@ pub fn add(
     add_card(data_dir, board_id, title, markdown, kind, Some((x, y)), None, None)
 }
 
+fn next_card_x(db: &rusqlite::Connection, board_id: &str) -> Result<i64> {
+    db.query_row(
+        "SELECT COALESCE(MAX(x), -210) + 240
+         FROM board_cards LEFT JOIN nuts_card_boards ON card_id = board_cards.id
+         WHERE COALESCE(board_id, 'default') = ?1 AND y BETWEEN 20 AND 84",
+        [board_id],
+        |row| row.get(0),
+    ).map_err(|error| error.to_string())
+}
+
+pub fn place_capture(data_dir: &Path, id: &str, board_id: &str, point: Option<(i64, i64)>) -> Result<()> {
+    let mut db = open(data_dir)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)
+        .map_err(|error| error.to_string())?;
+    ensure_board(&tx, board_id)?;
+    let changed = tx.execute(
+        "UPDATE nuts_card_boards SET board_id=?2 WHERE card_id=?1 AND board_id=?3",
+        params![id, board_id, CAPTURE_INBOX],
+    ).map_err(|error| error.to_string())?;
+    if changed != 1 {
+        return Err("This NUT is no longer in the shared inbox".into());
+    }
+    let (x, y) = match point {
+        Some(point) => point,
+        None => (next_card_x(&tx, board_id)?, 52),
+    };
+    tx.execute("UPDATE board_cards SET x=?2, y=?3 WHERE id=?1", params![id, x, y])
+        .map_err(|error| error.to_string())?;
+    tx.commit().map_err(|error| error.to_string())
+}
+
 pub(crate) fn add_card(
     data_dir: &Path,
     board_id: &str,
@@ -381,19 +416,13 @@ pub(crate) fn add_card(
     let mut db = open(data_dir)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    ensure_board(&tx, board_id)?;
+    if board_id != CAPTURE_INBOX || kind != "note" || issue_id.is_some() || position.is_some() {
+        ensure_board(&tx, board_id)?;
+    }
     let (x, y) = match position {
         Some(point) => point,
-        None => {
-            let x = tx.query_row(
-                "SELECT COALESCE(MAX(x), -210) + 240
-                   FROM board_cards LEFT JOIN nuts_card_boards ON card_id = board_cards.id
-                  WHERE COALESCE(board_id, 'default') = ?1 AND y BETWEEN 20 AND 84",
-                [board_id],
-                |row| row.get(0),
-            ).map_err(|error| error.to_string())?;
-            (x, 52)
-        }
+        None if board_id == CAPTURE_INBOX => (0, 0),
+        None => (next_card_x(&tx, board_id)?, 52),
     };
     tx.execute(
         "INSERT INTO board_cards (id, title, markdown, kind, x, y) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -622,6 +651,32 @@ pub fn open_issue(data_dir: &Path, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn quick_capture_stays_off_boards_until_placed_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let board = create_board(data, "课题", "custom", "zh-CN").unwrap();
+        let id = add_card(
+            data, CAPTURE_INBOX, "共用快记", "原始内容", "note", None, None, None,
+        ).unwrap();
+        assert!(list(data, DEFAULT).unwrap().is_empty());
+        assert!(list(data, &board).unwrap().is_empty());
+        assert_eq!(list(data, CAPTURE_INBOX).unwrap()[0].id, id);
+        assert!(place_capture(data, &id, "absent", None).is_err());
+        assert_eq!(list(data, CAPTURE_INBOX).unwrap()[0].excerpt, "原始内容");
+        place_capture(data, &id, &board, None).unwrap();
+        assert!(place_capture(data, &id, DEFAULT, None).is_err());
+        assert!(list(data, CAPTURE_INBOX).unwrap().is_empty());
+        let cards = list(data, &board).unwrap();
+        assert_eq!((cards[0].x, cards[0].y), (30, 52));
+        assert_eq!((cards[0].id.as_str(), cards[0].excerpt.as_str()), (id.as_str(), "原始内容"));
+        let dragged = add_card(data, CAPTURE_INBOX, "Dragged", "Text", "note", None, None, None).unwrap();
+        place_capture(data, &dragged, &board, Some((-91, 240))).unwrap();
+        let reloaded = list(data, &board).unwrap();
+        let card = reloaded.iter().find(|card| card.id == dragged).unwrap();
+        assert_eq!((card.x, card.y), (-91, 240));
+    }
+
     #[test]
     fn creating_issue_commits_layout_with_membership_and_rolls_back_stale_positions() {
         let temp = tempfile::tempdir().unwrap();

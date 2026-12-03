@@ -10,15 +10,25 @@ try {
   const page = await browser.newPage();
   await page.addInitScript(() => {
     window.notes = [];
+    window.captures = [];
     window.exitRequested = false;
     const invoke = async (cmd, args) => {
       switch (cmd) {
         case "external_default_app_guide_status": return { done: true };
         case "nuts_boards": return [{ id: "default", name: "随手记" }];
         case "nuts_board_cards": return window.notes;
-        case "nuts_board_note":
-          window.notes.push({ id: "note-1", kind: "note", excerpt: args.markdown, title: args.markdown, ...args });
-          return "note-1";
+        case "nuts_capture_inbox": return window.captures;
+        case "nuts_board_note": {
+          const entry = { id: "note-1", kind: "note", excerpt: args.markdown, title: args.markdown, ...args };
+          (args.boardId === null ? window.captures : window.notes).push(entry);
+          return entry.id;
+        }
+        case "nuts_place_inbox_capture": {
+          const index = window.captures.findIndex(entry => entry.id === args.id);
+          const [entry] = window.captures.splice(index, 1);
+          window.notes.push({ ...entry, boardId: args.boardId, x: args.x ?? 30, y: args.y ?? 52 });
+          return;
+        }
         case "finalize_html_edit_app_exit_command":
           window.exitRequested = true;
           return;
@@ -45,8 +55,62 @@ try {
   assert.equal(await page.evaluate(() => window.notes.length), 0);
   await field.dispatchEvent("compositionend");
   await field.press("Control+Enter");
-  await page.locator(".nuts-note-card").getByText("下次观察分组讨论").waitFor({ timeout: 5000 });
-  assert.deepEqual(await page.evaluate(() => window.notes.map(n => n.boardId)), ["default"]);
+  await page.waitForFunction(() => window.captures.length === 1);
+  assert.equal(await page.locator(".nuts-note-card").count(), 0);
+  await page.locator(".nuts-drawer-toggle").first().click();
+  await page.locator(".nuts-drawer-item").filter({ hasText: "下次观察分组讨论" }).click();
+  await page.locator("#nutsCandidatePage").getByText("下次观察分组讨论").waitFor();
+  const detailPlace = page.locator("#nutsCandidatePage").getByRole("button", { name: "放到白板" });
+  const position = await detailPlace.evaluate(button => {
+    const toolbar = button.closest(".nuts-issue-toolbar").getBoundingClientRect();
+    return toolbar.right - button.getBoundingClientRect().right;
+  });
+  assert.ok(position < 2);
+  await detailPlace.click();
+  await page.locator(".nuts-note-card").getByText("下次观察分组讨论").waitFor();
+  assert.deepEqual(await page.evaluate(() => [window.notes.map(n => n.boardId), window.captures.length]), [["default"], 0]);
+  await page.evaluate(() => {
+    for (const [id, text] of [["direct", "直接上板"], ["drag", "拖到指定位置"]]) {
+      window.captures.push({ id, title: text, excerpt: text, kind: "note" });
+    }
+    window.__NUTBOOK_QUICK_NUT_SAVED__(null);
+  });
+  const inbox = page.locator(".nuts-drawer-toggle").first();
+  await inbox.click();
+  const direct = page.locator(".nuts-drawer-capture").filter({ hasText: "直接上板" }).getByRole("button", { name: "放到白板" });
+  assert.equal(await direct.getAttribute("data-tooltip"), "放到白板");
+  assert.equal(await direct.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+  await direct.focus();
+  await page.keyboard.press("Enter");
+  await page.locator('.nuts-card[data-card-id="direct"]').waitFor();
+  await inbox.click();
+  const dragRow = page.getByRole("button", { name: /拖到指定位置/ });
+  const rowBox = await dragRow.boundingBox();
+  await page.mouse.move(rowBox.x + 40, rowBox.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(rowBox.x + 65, rowBox.y - 8, { steps: 4 });
+  await page.mouse.move(2, 2, { steps: 5 });
+  await page.mouse.up();
+  assert.equal(await page.evaluate(() => window.captures.length), 1);
+  assert.equal(await page.locator("#nutsCandidatePage").isVisible(), false);
+  const boardBox = await page.locator("#nutsBoardViewport").boundingBox();
+  const target = { x: Math.round(boardBox.x + boardBox.width * .7), y: Math.round(boardBox.y + 130) };
+  const expected = await page.locator("#nutsBoard").evaluate((board, point) => {
+    const bounds = board.getBoundingClientRect();
+    return [Math.round(point.x - bounds.left), Math.round(point.y - bounds.top)];
+  }, target);
+  await page.mouse.move(rowBox.x + 40, rowBox.y + 12);
+  await page.mouse.down();
+  await page.mouse.move(target.x, target.y, { steps: 12 });
+  await page.locator(".nuts-capture-drag-preview").waitFor();
+  await page.mouse.up();
+  const droppedCard = page.locator('.nuts-card[data-card-id="drag"]');
+  await droppedCard.waitFor();
+  assert.deepEqual(await droppedCard.evaluate(node => [node.offsetLeft, node.offsetTop]), expected);
+  assert.equal(await page.locator("#nutsCandidatePage").isVisible(), false);
+  assert.equal(await page.evaluate(() => window.captures.length), 0);
+  await inbox.click();
+
   await capture();
   await field.fill("待补充的观察");
   await page.locator("#nutsBoardCancel").click();
@@ -100,6 +164,38 @@ try {
     await window.__NUTBOOK_QUICK_NUT_OPEN__(1);
   });
   await assertSaveFits("收下 NUT");
+  const measureCapture = target => target.locator(".nuts-note-capture").evaluate(form => {
+    const origin = (form.closest("dialog") ?? form).getBoundingClientRect();
+    return Object.fromEntries(["header", "title", "input", "destination", "save", "icon:last-of-type"].map(part => {
+      const [name, pseudo = ""] = part.split(":");
+      const node = form.querySelector(".nuts-note-capture-" + name + (pseudo ? ":" + pseudo : ""));
+      const rect = node.getBoundingClientRect();
+      const css = getComputedStyle(node);
+      return [name, {
+        x: Math.round(rect.x - origin.x), y: Math.round(rect.y - origin.y),
+        width: name === "title" ? undefined : Math.round(rect.width), height: Math.round(rect.height),
+        color: css.color, fill: css.backgroundColor, font: css.fontSize,
+      }];
+    }));
+  });
+  await page.mouse.move(2, 2);
+  await quick.mouse.move(2, 2);
+  assert.deepEqual(await measureCapture(page), await measureCapture(quick));
+  assert.equal(await page.locator("#nutsBoardInputLabel").textContent(), "记 NUT");
+  assert.equal(await page.locator("#nutsCaptureDestinationLabel").textContent(), "保存到");
+  assert.equal(await page.locator("#nutsBoardSubmit").isDisabled(), true);
+  assert.equal(await page.locator("#nutsBoardCancel").getAttribute("data-tooltip"), "关闭");
+  assert.equal(await page.locator("#nutsBoardInput").evaluate(el => getComputedStyle(el).outlineWidth), "1px");
+  await field.fill("两处窗口都可以直接记下这条想法");
+  await quickField.fill("两处窗口都可以直接记下这条想法");
+  assert.equal(await page.locator("#nutsBoardSubmit").isEnabled(), true);
+  assert.equal(await quickSave.isEnabled(), true);
+  assert.deepEqual(await measureCapture(page), await measureCapture(quick));
+  await field.clear();
+  await quickField.clear();
+  await page.keyboard.press("Escape");
+  await page.locator("#nutsFormPanel").waitFor({ state: "hidden" });
+
   await quick.evaluate(async () => {
     window.captureEnglish = true;
     await window.__NUTBOOK_QUICK_NUT_OPEN__(1);
@@ -135,7 +231,7 @@ try {
   await assertSaveFits("Save NUT");
   await quickSave.click();
   await quick.waitForFunction(() => window.calls.some(entry => entry.args?.action === "hide"));
-  assert.equal(await quick.evaluate(() => window.calls.filter(entry => entry.command === "nuts_board_note").length), 1);
+  assert.deepEqual(await quick.evaluate(() => window.calls.filter(entry => entry.command === "nuts_board_note").map(entry => entry.args.boardId)), [null]);
   assert.equal(await quick.evaluate(() => document.getAnimations().length), 0);
   assert.equal(await quick.locator("#quickNutMark").count(), 0);
   await quick.evaluate(() => window.__NUTBOOK_QUICK_NUT_OPEN__(2));
@@ -143,10 +239,13 @@ try {
   await quick.locator("#quickNutPin").click();
   assert.equal(await quick.locator("#quickNutPin").getAttribute("aria-pressed"), "true");
   await quickField.fill("A pinned desktop note");
+  await quick.locator("#quickNutBoard").getByRole("button").first().click();
+  await quick.getByRole("option", { name: "Quick notes" }).click();
   await quick.locator("#quickNutSave").click();
   await quick.getByRole("button", { name: "New NUT" }).waitFor();
   assert.equal(await quickField.inputValue(), "A pinned desktop note");
   assert.equal(await quickField.getAttribute("readonly"), "");
+  assert.deepEqual(await quick.evaluate(() => window.calls.filter(entry => entry.command === "nuts_board_note").map(entry => entry.args.boardId)), [null, "default"]);
   assert.equal(await quick.evaluate(() => window.calls.filter(entry => entry.args?.action === "hide").length), 1);
   await quick.locator("#quickNutClose").click();
   await quick.waitForFunction(() => window.calls.filter(entry => entry.args?.action === "hide").length === 2);

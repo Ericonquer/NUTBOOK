@@ -1,6 +1,6 @@
 ---
 name: nuts
-description: Use the local NUTBOOK CLI to research and deliver candidate batches on demand or on a schedule, revise returned candidates in place, or claim and submit NUTS issue drafts.
+description: Use the local NUTBOOK CLI to research and deliver candidate batches on demand or on a schedule, revise returned candidates in place, configure boards and custom issue templates, or claim and submit NUTS issue drafts.
 ---
 
 # NUTS
@@ -40,6 +40,12 @@ Use the CLI for the same NUTBOOK installation and data directory as the GUI. If 
 - For an attached file in the claim source, read the managed local path using a tool appropriate to the file format. Report inaccessible files by their original name.
 - Read the claim's `images` entries alongside the issue goal. Each entry contains the original attachment's local `path`, its `title`, explicit `roles`, and a user `note`. `extract_info` means inspect the image for text, tables, or visual evidence. `illustration` means the original image is a candidate to include in the deliverable. `generation_reference` means use it as a reference for creating a new image. Apply every selected role as relevant, following the note. With no roles selected, inspect the image only as needed for the goal and avoid assuming that the user wants it inserted or used to generate an image.
 - The claim's `library_references` array contains NUTBOOK library references linked to the issue before claim. Read each local path as needed and report moved or unavailable sources by title.
+
+## Saving a board's custom issue templates
+
+Use `nuts board-config <board-id> --json` and read `issue_templates.version` and `issue_templates.items`. Preserve templates the user did not ask to change. Write the complete updated list as UTF-8 JSON, for example `[{"key":"compare-methods","name":"比较两种教法","goal":"比较目标、适用条件和评估方法，给出一份可操作的提纲。"}]`. Keep each key stable when editing its name or goal. The goal becomes editable starter text in the board's Create issue dialog.
+
+Save with `nuts save-templates <board-id> <version> <templates.json> --json`. On a version conflict, reload the board configuration and merge the requested edits before retrying. Retrying identical contents returns the stored version. An empty array clears the custom list. Built-in scene templates and already-created issues remain available. Report the board, changed templates, and returned version.
 
 ## Scheduled work and accepted-result retrospectives
 

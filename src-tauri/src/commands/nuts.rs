@@ -217,7 +217,7 @@ pub fn nuts_board_cards(
 #[tauri::command]
 pub fn nuts_board_note(
     state: tauri::State<'_, AppState>,
-    board_id: String,
+    board_id: Option<String>,
     markdown: String,
     x: Option<i64>,
     y: Option<i64>,
@@ -233,14 +233,24 @@ pub fn nuts_board_note(
         .collect();
     nuts::board::add_card(
         &state.app_data_dir,
-        &board_id,
+        board_id.as_deref().unwrap_or(nuts::board::CAPTURE_INBOX),
         &title,
         &markdown,
         "note",
-        x.zip(y),
+        board_id.as_ref().and(x.zip(y)),
         None,
         None,
     )
+}
+
+#[tauri::command]
+pub fn nuts_capture_inbox(state: tauri::State<'_, AppState>) -> Result<Vec<nuts::board::Card>, String> {
+    nuts::board::list(&state.app_data_dir, nuts::board::CAPTURE_INBOX)
+}
+
+#[tauri::command]
+pub fn nuts_place_inbox_capture(state: tauri::State<'_, AppState>, id: String, board_id: String, x: Option<i64>, y: Option<i64>) -> Result<(), String> {
+    nuts::board::place_capture(&state.app_data_dir, &id, &board_id, x.zip(y))
 }
 
 #[tauri::command]

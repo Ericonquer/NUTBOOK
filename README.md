@@ -104,6 +104,10 @@ Open supported HTML decks fullscreen or in native presentation mode. Your audien
 
 Save slide content, notes, and motion settings, then pick up where you left off next time.
 
+### NUTS: From quick notes to finished work
+
+Capture an idea in a shared inbox or on a whiteboard. Group notes, links, and files into an issue, give an Agent the board's rules, and review its draft before saving the result to your library.
+
 ## Connect Your Agents
 
 NUTBOOK supports **Codex, Claude Code, OpenClaw, Hermes, and WorkBuddy**, bringing outputs from different projects, tasks, and Skills into one library.
@@ -132,14 +136,16 @@ The installer bundles no Node.js or browser, only the Playwright driver and publ
 
 ## Latest Version
 
-### 1.5.2 · HTML Export Center
+### 1.5.3 · NUTS Workspace
 
-- Export supported HTML presentations as PDF, long PNG images, or PPTX on macOS and Windows. The export center includes slide previews, PDF copy and edit preferences, and two PNG resolutions.
-- Export supported text and tables as editable PowerPoint objects and keep images separately replaceable. Structured column, line, and pie charts include an embedded workbook for editing data in PowerPoint.
-- nbskill 1.5.0 adds the chart data contract and an Ink & Paper default presentation template.
+- Capture a quick NUT from the app or system tray. Unassigned notes go to the shared inbox. Move them to a board by dragging them or using the placement button.
+- Turn selected cards into an issue and arrange them automatically on the board. Use built-in or Agent-saved issue templates to prefill the goal.
+- Receive candidate batches from an Agent. Send an individual candidate back with feedback and review the revision on the same receipt before placing it or creating an issue.
+- Review and revise Agent drafts, then save an accepted version to the library. On macOS, dispatch issues to Codex or WorkBuddy and enable local scheduling for open issues.
 
 ### Earlier Releases
 
+- **1.5.2**: Added the HTML Export Center with PDF, long PNG, and editable PowerPoint export for supported presentations.
 - **1.5.1**: Windows file and application compatibility, more reliable local preview resources, and Windows regression checks.
 - **1.5.0**: Markdown / HTML file history, direct draft delivery, and editable presenter notes.
 - **1.4.0**: Ordered multi-tags, Motion Center, animated backgrounds, and page transitions.

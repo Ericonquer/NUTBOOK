@@ -59,7 +59,7 @@ pub fn quick_nut_window_action(
 }
 
 #[tauri::command]
-pub fn notify_quick_nut_saved(webview: Webview, app: AppHandle, board_id: String) {
+pub fn notify_quick_nut_saved(webview: Webview, app: AppHandle, board_id: Option<String>) {
     if webview.label() == WINDOW {
         if let Some(main) = app.get_webview("main") {
             let board_id = serde_json::to_string(&board_id).unwrap_or_default();

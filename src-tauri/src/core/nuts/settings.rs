@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::{collections::HashSet, path::{Path, PathBuf}};
 
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -49,6 +49,76 @@ pub struct SceneWorkflow {
 pub struct Task {
     pub template: Option<String>,
     pub goal: String,
+}
+
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct IssueTemplate {
+    key: String,
+    name: String,
+    goal: String,
+}
+
+#[derive(Default, Serialize)]
+pub struct IssueTemplates {
+    version: i64,
+    items: Vec<IssueTemplate>,
+}
+
+fn issue_templates(db: &Connection, board_id: &str) -> Result<IssueTemplates> {
+    let row: Option<(i64, String)> = db.query_row(
+        "SELECT version,items FROM nuts_board_issue_templates WHERE board_id=?1",
+        [board_id],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    ).optional().map_err(|error| error.to_string())?;
+    let Some((version, items)) = row else { return Ok(IssueTemplates::default()) };
+    let items = serde_json::from_str(&items).map_err(|error| error.to_string())?;
+    Ok(IssueTemplates { version, items })
+}
+
+pub fn save_issue_templates(
+    data_dir: &Path,
+    board_id: &str,
+    expected_version: i64,
+    mut items: Vec<IssueTemplate>,
+) -> Result<IssueTemplates> {
+    if items.len() > 32 || expected_version < 0 {
+        return Err("Provide a valid version and up to 32 issue templates".into());
+    }
+    let mut keys = HashSet::new();
+    let mut names = HashSet::new();
+    for item in &mut items {
+        item.name = item.name.trim().to_owned();
+        item.goal = item.goal.trim().to_owned();
+        if item.key.is_empty() || item.key.len() > 64
+            || !item.key.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+            || !keys.insert(item.key.clone())
+            || item.name.is_empty() || item.name.chars().count() > 80 || item.name.chars().any(char::is_control)
+            || !names.insert(item.name.to_lowercase())
+            || item.goal.len() > 16 * 1024
+        {
+            return Err("Templates need distinct keys and names, and goals up to 16 KiB".into());
+        }
+        super::validate_markdown(&item.goal)?;
+    }
+    let mut db = open(data_dir)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|error| error.to_string())?;
+    board::ensure_board(&tx, board_id)?;
+    let current = issue_templates(&tx, board_id)?;
+    if current.items == items {
+        return Ok(current);
+    }
+    if current.version != expected_version {
+        return Err("Issue templates changed. Reload board-config and merge the edits.".into());
+    }
+    let version = current.version + 1;
+    tx.execute(
+        "INSERT INTO nuts_board_issue_templates VALUES (?1,?2,?3)
+         ON CONFLICT(board_id) DO UPDATE SET version=excluded.version,items=excluded.items",
+        params![board_id, version, serde_json::to_string(&items).map_err(|error| error.to_string())?],
+    ).map_err(|error| error.to_string())?;
+    tx.commit().map_err(|error| error.to_string())?;
+    Ok(IssueTemplates { version, items })
 }
 
 pub fn catalog(language: &str) -> Result<Value> {
@@ -201,8 +271,10 @@ pub fn config(data_dir: &Path, board_id: &str) -> Result<Value> {
         Ok(skills) => { rules.file_skills = Some(skills); None }
         Err(error) => Some(error),
     };
+    let issue_templates = issue_templates(&tx, board_id)?;
     tx.commit().map_err(|error| error.to_string())?;
-    Ok(serde_json::json!({ "scene": scene, "rules": rules, "folder": folder, "skill_error": skill_error }))
+    Ok(serde_json::json!({ "scene": scene, "rules": rules, "folder": folder,
+        "skill_error": skill_error, "issue_templates": issue_templates }))
 }
 
 fn folder_initialized(db: &Connection, board_id: &str) -> Result<bool> {
@@ -294,7 +366,13 @@ pub(super) fn save_task(
     if !goal.is_empty() {
         super::validate_markdown(goal)?;
     }
-    if let Some(name) = template {
+    if let Some(key) = template.and_then(|name| name.strip_prefix("custom:")) {
+        let catalog = issue_templates(db, board_id)?;
+        let selected = catalog.items.iter().find(|item| item.key == key)
+            .ok_or("Template does not belong to this board")?;
+        db.execute("INSERT INTO nuts_issue_template_labels VALUES (?1,?2)", params![issue_id, selected.name])
+            .map_err(|error| error.to_string())?;
+    } else if let Some(name) = template {
         let scene = scene(&board_scene(db, board_id)?)?;
         if !scene["tasks"]
             .as_array()
@@ -349,13 +427,16 @@ pub fn issue_context(data_dir: &Path, id: &str, language: &str) -> Result<Value>
     };
     let task = load_task(&db, id)?;
     let preset = localized_scene(&board_scene(&db, &board_id)?, language)?;
-    let template_label = task.template.as_deref().and_then(|name| {
+    let custom_label: Option<String> = db.query_row(
+        "SELECT label FROM nuts_issue_template_labels WHERE issue_id=?1", [id], |row| row.get(0)
+    ).optional().map_err(|error| error.to_string())?;
+    let template_label = custom_label.as_deref().or_else(|| task.template.as_deref().and_then(|name| {
         preset["tasks"]
             .as_array()?
             .iter()
             .find(|item| item["key"] == name || item["name"] == name)
             .and_then(|item| item["name"].as_str())
-    });
+    }));
     let mut query = db
         .prepare(
             "SELECT id, title, kind, CASE WHEN kind IN ('note','link') THEN markdown ELSE '' END
@@ -379,4 +460,32 @@ pub fn issue_context(data_dir: &Path, id: &str, language: &str) -> Result<Value>
         "rules": rules, "task": task, "template_label": template_label,
         "snapshot": snapshot.is_some(), "materials": materials, "library_refs": library_refs,
     }))
+}
+
+#[cfg(test)]
+mod issue_template_tests {
+    use super::*;
+
+    #[test]
+    fn custom_templates_are_versioned_board_scoped_and_snapshotted() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let new_items = |name: &str| vec![IssueTemplate {
+            key: "compare".into(), name: name.into(), goal: "Compare both approaches.".into(),
+        }];
+        let first = save_issue_templates(data, "default", 0, new_items("Compare")).unwrap();
+        assert_eq!(first.version, 1);
+        assert_eq!(save_issue_templates(data, "default", 0, new_items("Compare")).unwrap().version, 1);
+        assert!(save_issue_templates(data, "default", 0, new_items("Stale")).is_err());
+        assert_eq!(config(data, "default").unwrap()["issue_templates"]["items"][0]["name"], "Compare");
+        let other = board::create_board(data, "Other", "custom", "en-US").unwrap();
+        let card = board::add(data, &other, "Source", "Material", "note", 0, 0).unwrap();
+        assert!(board::create_issue(data, &other, "Issue", &[card], Some("custom:compare"), "Edit").is_err());
+        let card = board::add(data, "default", "Source", "Material", "note", 0, 0).unwrap();
+        let id = board::create_issue(data, "default", "Issue", &[card], Some("custom:compare"), "Edited goal").unwrap();
+        save_issue_templates(data, "default", 1, vec![]).unwrap();
+        let context = issue_context(data, &id, "en-US").unwrap();
+        assert_eq!(context["template_label"], "Compare");
+        assert_eq!(context["task"]["goal"], "Edited goal");
+    }
 }
