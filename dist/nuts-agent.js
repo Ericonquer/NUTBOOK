@@ -9,6 +9,22 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   const feedback = document.getElementById('nutsAgentConnectionStatus');
   const connect = document.getElementById('nutsAgentConnect');
   const reconnect = document.getElementById('nutsAgentReconnect');
+  const modelSettings = document.getElementById('nutsAgentModelSettings');
+  const modelPicker = document.getElementById('nutsAgentModelPicker');
+  const modelValue = modelPicker.querySelector('span');
+  const modelStatus = document.getElementById('nutsAgentModelStatus');
+  const modelPrefs = new Map(providers.map(provider => [provider, {
+    saved: null, loading: false, saving: false, message: '', catalog: null, catalogRequest: null, expires: 0, prefetchAfter: 0,
+  }]));
+  function modelLabel(provider, id) {
+    if (!id) return provider === 'workbuddy' ? copy('Auto（自动选择）', 'Auto') : copy('使用 Codex 默认模型', 'Use Codex default');
+    const catalog = modelPrefs.get(provider)?.catalog || [];
+    const option = catalog.find(model => model.id === id);
+    if (!option) return id;
+    return catalog.some(model => model.id !== id && model.name === option.name)
+      ? `${option.name} (${id})`
+      : option.name;
+  }
   const linkIcon = '<path d="m8 6 2-2a4 4 0 0 1 6 6l-2 2M6 8l-2 2a4 4 0 0 0 6 6l2-2M7 13l6-6"/>';
   const stageText = (stage, provider) => ({
     starting: copy(`正在启动 ${names[provider]}…`, `Starting ${names[provider]}…`),
@@ -28,6 +44,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     if (detail.includes('already been returned')) return copy('结果已返回，请审阅。', 'The result has already returned. Review it now.');
     if (detail.includes('Agent is busy')) return copy('当前有任务在运行，请先完成或取消。', 'An Agent is busy. Finish or cancel the current task first.');
     if (detail.includes('CODEX_NOT_INSTALLED')) return copy('请先安装 Codex 桌面应用。', 'Install the Codex desktop app first.');
+    if (detail.includes('WORKBUDDY_MODEL_UNAVAILABLE')) return copy('所选 WorkBuddy 模型已不可用。请到 Agent 接入重新选择模型。', 'The selected WorkBuddy model is unavailable. Choose another in Agent settings.');
     if (detail.includes('CODEX_LOGIN_REQUIRED')) return copy('请先在 Codex 桌面应用登录，再到设置连接。', 'Sign in to the Codex desktop app, then connect in Settings.');
     return detail;
   };
@@ -44,7 +61,138 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     reconnect.setAttribute('aria-label', reconnectLabel); reconnect.dataset.tooltip = reconnectLabel;
     reconnect.disabled = !supported || !connected || !status?.available || busy || Boolean(connecting);
     feedback.textContent = !supported ? copy('尚未接入', 'Not supported yet') : messages.get(selectedAgent) || (!status ? copy('正在检测…', 'Detecting…') : !status.available ? copy('未检测到可用组件', 'Execution components not found') : connected ? copy('已连接', 'Connected') : copy('未连接', 'Not connected'));
+    const preference = modelPrefs.get(selectedAgent);
+    modelSettings.hidden = !preference;
+    if (!preference) return;
+    document.getElementById('nutsAgentModelLabel').textContent = copy('任务模型', 'Task model');
+    modelValue.textContent = modelLabel(selectedAgent, preference.saved);
+    const pickerLabel = copy(`选择 ${name} 模型（${modelValue.textContent}）`, `Choose ${name} model (${modelValue.textContent})`);
+    modelPicker.setAttribute('aria-label', pickerLabel);
+    modelPicker.dataset.tooltip = pickerLabel;
+    modelStatus.textContent = preference.message;
+    modelPicker.disabled = preference.saved === null;
+    modelPicker.setAttribute('aria-disabled', String(preference.saving || modelPicker.disabled));
   }
+  async function loadModelPreference(provider) {
+    const preference = modelPrefs.get(provider);
+    if (!preference || preference.saved !== null || preference.loading) return;
+    preference.loading = true;
+    preference.message = copy('正在读取模型设置…', 'Reading model setting…');
+    paintConnection();
+    try {
+      preference.saved = await invoke('nuts_agent_model', { provider });
+      preference.message = '';
+    } catch (error) {
+      preference.message = copy('读取模型设置失败，请重新打开 Agent 设置。', 'Could not read the model setting. Reopen Agent settings to retry.');
+    } finally {
+      preference.loading = false;
+      paintConnection();
+    }
+  }
+  function fetchCatalog(provider) {
+    const preference = modelPrefs.get(provider);
+    if (preference.catalogRequest) return preference.catalogRequest;
+    const request = invoke('nuts_agent_models', { provider }).then(models => {
+      if (preference.catalogRequest === request) {
+        preference.catalog = models;
+        preference.expires = Date.now() + 5 * 60_000;
+        paintConnection();
+      }
+    }).finally(() => {
+      if (preference.catalogRequest === request) preference.catalogRequest = null;
+    });
+    preference.catalogRequest = request;
+    return request;
+  }
+  function prefetchCatalog(provider) {
+    const status = statuses.get(provider), preference = modelPrefs.get(provider);
+    if (provider !== selectedAgent || !modelSettings.getClientRects().length
+      || !status?.connected || status.active_issue || connecting || running.size || scheduled.size
+      || !preference || Math.max(preference.expires, preference.prefetchAfter) > Date.now()) return;
+    preference.prefetchAfter = Date.now() + 30_000;
+    void fetchCatalog(provider).catch(() => {});
+  }
+  async function saveModel(provider, model) {
+    const preference = modelPrefs.get(provider);
+    if (preference.saving || model === preference.saved) return;
+    preference.saving = true;
+    preference.message = copy('正在保存…', 'Saving…');
+    paintConnection();
+    try {
+      preference.saved = await invoke('nuts_save_agent_model', { provider, model });
+      preference.message = '';
+    } catch (error) {
+      preference.message = copy('模型未保存，请重新选择。', 'Model was not saved. Choose again to retry.');
+    } finally {
+      preference.saving = false;
+      paintConnection();
+    }
+  }
+  modelPicker.onclick = () => {
+    const provider = selectedAgent, name = names[provider], preference = modelPrefs.get(provider);
+    if (preference.saving) return;
+    return showPicker(modelPicker, copy(`可用的 ${name} 模型`, `Available ${name} models`), () => selectedAgent === provider, (menu, close, isClosed, position) => {
+      menu.classList.add('nuts-model-picker');
+      let options = [], state = document.createElement('p');
+      const note = document.createElement('p');
+      state.setAttribute('role', 'status');
+      note.className = 'model-menu-note';
+      note.textContent = copy('WorkBuddy 后台执行模型', 'WorkBuddy background execution models');
+      const render = (status = '', retry = false) => {
+        const focused = document.activeElement?.dataset.model;
+        const restoreFocus = menu.contains(document.activeElement);
+        options = ['', ...new Set((preference.catalog || []).map(model => model.id)
+          .filter(id => id && (id !== 'auto' || provider !== 'workbuddy')))]
+          .map(model => {
+            const option = document.createElement('button');
+            option.type = 'button';
+            option.setAttribute('role', 'menuitemradio');
+            option.setAttribute('aria-checked', String(model === preference.saved));
+            option.dataset.model = model;
+            option.textContent = modelLabel(provider, model);
+            option.setAttribute('aria-label', option.textContent);
+            option.dataset.tooltip = option.textContent;
+            option.onclick = () => { close(true); void saveModel(provider, model); };
+            return option;
+          });
+        menu.replaceChildren(...options);
+        if (status) {
+          state.textContent = status;
+          menu.append(state);
+        }
+        if (retry) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.setAttribute('role', 'menuitem');
+          button.textContent = copy('重试', 'Retry');
+          button.dataset.tooltip = button.textContent;
+          button.onclick = load;
+          menu.append(button);
+        }
+        if (provider === 'workbuddy') menu.append(note);
+        position();
+        if (restoreFocus) (options.find(option => option.dataset.model === focused) || options[0]).focus({ preventScroll: true });
+      };
+      const load = async () => {
+        render(copy('正在读取模型…', 'Reading models…'));
+        try {
+          await fetchCatalog(provider);
+          if (!isClosed()) render(preference.catalog?.length ? '' : copy('当前没有返回可选模型。', 'No selectable models were returned.'), !preference.catalog?.length);
+        } catch (error) {
+          if (isClosed()) return;
+          const detail = String(error);
+          const message = detail.includes('WORKBUDDY_LOGIN_REQUIRED')
+            ? copy('请先连接 WorkBuddy。', 'Connect WorkBuddy first.')
+            : detail.includes('Agent is busy')
+              ? copy('任务正在运行，空闲后可重试。', 'An Agent is busy. Retry when it is idle.')
+              : copy('读取模型列表失败。', 'Could not read the model list.');
+          render(message, true);
+        }
+      };
+      if (preference.expires > Date.now()) render();
+      else void load();
+    }, true);
+  };
   function paint(id) {
     const binding = bindings.get(id); if (!binding) return;
     const { button, status, issue, reassign } = binding, provider = currentProvider(id);
@@ -73,9 +221,20 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     }).catch(error => { subscribed = null; throw error; });
     await subscribed;
   }
-  function invalidate(provider) { revisions.set(provider, (revisions.get(provider) || 0) + 1); requests.delete(provider); }
+  function invalidate(provider) {
+    revisions.set(provider, (revisions.get(provider) || 0) + 1);
+    requests.delete(provider);
+    const preference = modelPrefs.get(provider);
+    if (preference) {
+      preference.catalog = null;
+      preference.catalogRequest = null;
+      preference.expires = 0;
+      preference.prefetchAfter = 0;
+    }
+  }
   async function refresh(provider = selectedAgent) {
     paintConnection();
+    if (provider === selectedAgent) void loadModelPreference(provider);
     if (!providers.includes(provider) || connecting === provider) return;
     if (requests.has(provider)) return requests.get(provider);
     const revision = revisions.get(provider) || 0;
@@ -84,7 +243,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
         const status = await invoke('nuts_agent_status', { provider });
         if ((revisions.get(provider) || 0) === revision) { statuses.set(provider, status); if (statusErrors.delete(provider)) messages.delete(provider); return status; }
       } catch (error) { if ((revisions.get(provider) || 0) === revision) { statusErrors.add(provider); messages.set(provider, errorText(error)); } }
-      finally { if (requests.get(provider) === request) requests.delete(provider); paintConnection(); }
+      finally { if (requests.get(provider) === request) requests.delete(provider); paintConnection(); prefetchCatalog(provider); }
     });
     requests.set(provider, request); return request;
   }
@@ -174,11 +333,11 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     });
   }
 
-  async function chooseProvider(button, { available, select, automatic = false, disable }) {
+  async function showPicker(button, label, available, populate, immediate = false) {
     if (pickerButton === button) { closePicker(true); return; }
     closePicker(); pickerButton = button;
     const menu = document.createElement('div'); menu.className = 'nuts-agent-picker'; menu.setAttribute('role', 'menu'); menu.addEventListener('contextmenu', event => event.preventDefault());
-    menu.setAttribute('aria-label', automatic ? copy('选择自动派发 Agent', 'Choose an Agent for automatic dispatch') : copy('选择执行 Agent', 'Choose an execution Agent'));
+    menu.setAttribute('aria-label', label);
     button.setAttribute('aria-expanded', 'true');
     let closed = false;
     const close = (focus = false) => {
@@ -187,7 +346,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
       window.removeEventListener('resize', hide); window.removeEventListener('scroll', hide, true); window.removeEventListener('blur', hide);
       if (focus && button.isConnected) button.focus();
     };
-    const hide = () => close();
+    const hide = event => { if (event.target !== menu) close(); };
     const outside = event => { if (!menu.contains(event.target) && !button.contains(event.target)) close(); };
     const keydown = event => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopImmediatePropagation(); close(true); }
@@ -201,35 +360,51 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     closePicker = close;
     document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', keydown, true);
     window.addEventListener('resize', hide); window.addEventListener('scroll', hide, true); window.addEventListener('blur', hide);
-    await Promise.all(providers.map(provider => refresh(provider)));
-    if (closed || !button.isConnected || !button.getClientRects().length || button.hidden || !available()) return close();
-    for (const provider of providers) {
-      const ready = statuses.get(provider)?.available && statuses.get(provider)?.connected;
-      const busy = !automatic && (Boolean(statuses.get(provider)?.active_issue) || running.size > 0 || scheduled.size > 0 || Boolean(connecting));
-      const option = document.createElement('button'); option.type = 'button'; option.setAttribute('role', 'menuitem');
-      option.dataset.agentProvider = provider; option.disabled = busy;
-      const label = busy ? copy('当前有任务在运行', 'An Agent is busy') : ready ? (automatic ? copy(`自动派给 ${names[provider]}`, `Auto-assign to ${names[provider]}`) : copy(`交给 ${names[provider]}`, `Assign to ${names[provider]}`)) : copy(`连接 ${names[provider]}`, `Connect ${names[provider]}`);
-      option.setAttribute('aria-label', label); option.dataset.tooltip = label;
-      const icon = document.createElement('img'); icon.src = `assets/agent-icons/${provider}.png`; icon.alt = '';
-      const text = document.createElement('span'); text.textContent = names[provider];
-      const state = document.createElement('small'); state.textContent = busy ? copy('忙碌中', 'Busy') : ready ? '' : !statuses.get(provider)?.available ? copy('未检测到', 'Not detected') : copy('未连接', 'Not connected');
-      option.append(icon, text, state); menu.append(option);
-      option.onclick = () => { close(true); if (ready) select(provider); else configure?.(provider); };
-    }
-    if (disable) {
-      const option = document.createElement('button'); option.type = 'button'; option.setAttribute('role', 'menuitem');
-      option.textContent = copy('关闭自动派发', 'Turn off automatic dispatch');
-      option.dataset.tooltip = option.textContent;
-      option.onclick = () => { close(true); disable(); };
-      menu.append(option);
-    }
-    document.body.append(menu);
-    const rect = button.getBoundingClientRect(), size = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(innerWidth-size.width-8, rect.right-size.width))}px`;
-    menu.style.top = `${rect.bottom+size.height+8<innerHeight ? rect.bottom+6 : Math.max(8, rect.top-size.height-6)}px`;
-    document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', keydown, true);
-    window.addEventListener('resize', hide); window.addEventListener('scroll', hide, true); window.addEventListener('blur', hide);
-    menu.querySelector('button')?.focus();
+    const position = () => {
+      if (!menu.isConnected) return;
+      const rect = button.getBoundingClientRect(), size = menu.getBoundingClientRect();
+      menu.style.left = `${Math.max(8, Math.min(innerWidth-size.width-8, rect.right-size.width))}px`;
+      menu.style.top = `${rect.bottom+size.height+8<innerHeight ? rect.bottom+6 : Math.max(8, rect.top-size.height-6)}px`;
+    };
+    const mount = () => {
+      if (closed || !button.isConnected || !button.getClientRects().length || button.hidden || !available()) return close();
+      if (immediate) menu.style.minWidth = `${button.getBoundingClientRect().width}px`;
+      document.body.append(menu);
+      position();
+      (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button'))?.focus({ preventScroll: true });
+    };
+    const populated = populate(menu, close, () => closed, position);
+    if (immediate) mount();
+    await populated;
+    if (!immediate) mount();
+  }
+
+  function chooseProvider(button, { available, select, automatic = false, disable }) {
+    const label = automatic ? copy('选择自动派发 Agent', 'Choose an Agent for automatic dispatch') : copy('选择执行 Agent', 'Choose an execution Agent');
+    return showPicker(button, label, available, async (menu, close, isClosed) => {
+      await Promise.all(providers.map(provider => refresh(provider)));
+      if (isClosed()) return;
+      for (const provider of providers) {
+        const ready = statuses.get(provider)?.available && statuses.get(provider)?.connected;
+        const busy = !automatic && (Boolean(statuses.get(provider)?.active_issue) || running.size > 0 || scheduled.size > 0 || Boolean(connecting));
+        const option = document.createElement('button'); option.type = 'button'; option.setAttribute('role', 'menuitem');
+        option.dataset.agentProvider = provider; option.disabled = busy;
+        const label = busy ? copy('当前有任务在运行', 'An Agent is busy') : ready ? (automatic ? copy(`自动派给 ${names[provider]}`, `Auto-assign to ${names[provider]}`) : copy(`交给 ${names[provider]}`, `Assign to ${names[provider]}`)) : copy(`连接 ${names[provider]}`, `Connect ${names[provider]}`);
+        option.setAttribute('aria-label', label); option.dataset.tooltip = label;
+        const icon = document.createElement('img'); icon.src = `assets/agent-icons/${provider}.png`; icon.alt = '';
+        const text = document.createElement('span'); text.textContent = names[provider];
+        const state = document.createElement('small'); state.textContent = busy ? copy('忙碌中', 'Busy') : ready ? '' : !statuses.get(provider)?.available ? copy('未检测到', 'Not detected') : copy('未连接', 'Not connected');
+        option.append(icon, text, state); menu.append(option);
+        option.onclick = () => { close(true); if (ready) select(provider); else configure?.(provider); };
+      }
+      if (disable) {
+        const option = document.createElement('button'); option.type = 'button'; option.setAttribute('role', 'menuitem');
+        option.textContent = copy('关闭自动派发', 'Turn off automatic dispatch');
+        option.dataset.tooltip = option.textContent;
+        option.onclick = () => { close(true); disable(); };
+        menu.append(option);
+      }
+    });
   }
   return {
     refresh,
@@ -255,7 +430,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
       return true;
     },
     attachmentError,
-    selectAgent(id) { if (selectedAgent !== id) { selectedAgent = id; refresh(); } paintConnection(); },
+    selectAgent(id) { if (selectedAgent !== id) { if (pickerButton === modelPicker) closePicker(); selectedAgent = id; refresh(); } paintConnection(); },
     isRunning: id => Boolean(currentProvider(id)),
     bind(issue, button, status, reopen, reassign) {
       bindings.set(issue.id, { issue, button, status, reopen, reassign }); paint(issue.id);

@@ -11,6 +11,7 @@ try {
   page.on("pageerror", error => errors.push(error.message));
   await page.addInitScript(() => {
     window.agentCalls = []; window.connected = false; window.agentAvailable = true;
+    window.workbuddyModel = "";
     window.localStorage.setItem("nutbook.agentIntegrationGuideShown", "1");
     window.testIssue = { id: "agent-test", title: "虚构课堂验收", status: "open", source_name: "sample.md", board_id: "default", result_version: null, latest_version: null };
     window.__TAURI__ = { event: { listen: async (name, listener) => { if (name === "nuts-agent-progress") window.agentListener = listener; return () => {}; } } };
@@ -26,6 +27,13 @@ try {
         case "nuts_agent_disconnect": window.connected = false; return;
         case "nuts_agent_status": return { available: args?.provider === "codex" ? false : window.agentAvailable, connected: args?.provider === "codex" ? false : window.connected, active_issue: null };
         case "nuts_agent_connect": window.connected = true; return;
+        case "nuts_agent_model": return args.provider === "workbuddy" ? window.workbuddyModel : "";
+        case "nuts_agent_models":
+          if (args.provider !== "workbuddy") throw new Error("Unexpected model provider");
+          return new Promise(resolve => { window.finishModelCatalog = () => resolve([{id: "auto", name: "Auto"}, {id: "glm-5.3-flash", name: "GLM-5.3-Flash"}]); });
+        case "nuts_save_agent_model":
+          if (args.provider !== "workbuddy") throw new Error("Unexpected model provider");
+          return (window.workbuddyModel = args.model);
         case "nuts_agent_dispatch": {
           window.agentCalls.push(args);
           window.agentListener({ payload: { issue_id: args.issueId, event: { type: "stage", stage: "working" } } });
@@ -46,6 +54,28 @@ try {
   await connect.waitFor();
   await connect.click();
   await page.locator("#nutsAgentConnectionStatus").filter({ hasText: /^已连接$/ }).waitFor();
+  const model = page.locator("#nutsAgentModelPicker");
+  await page.waitForFunction(() => typeof window.finishModelCatalog === "function");
+  await model.click();
+  const auto = page.getByRole("menuitemradio", { name: "Auto（自动选择）", exact: true });
+  await auto.waitFor();
+  await page.getByText("正在读取模型…", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => window.finishModelCatalog());
+  assert.equal(await page.getByRole("menu", { name: /可用的 WorkBuddy 模型/ }).count(), 0);
+  assert.equal(await model.evaluate(node => node === document.activeElement), true);
+  await model.click();
+  await page.getByRole("menuitemradio", { name: "GLM-5.3-Flash", exact: true }).waitFor();
+  assert.equal(await auto.count(), 1);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: /选择 WorkBuddy 模型.*GLM-5\.3-Flash/ }).waitFor();
+  assert.equal(await page.evaluate(() => window.workbuddyModel), "glm-5.3-flash");
+  await model.click();
+  await page.getByRole("menuitemradio", { name: "GLM-5.3-Flash", checked: true }).waitFor();
+  await auto.click();
+  await page.getByRole("button", { name: /选择 WorkBuddy 模型.*Auto/ }).waitFor();
+  assert.equal(await page.evaluate(() => window.workbuddyModel), "");
   await page.mouse.move(0, 0);
   assert.equal(await connect.locator("svg").count(), 1);
   assert.equal(await connect.getAttribute("data-tooltip"), "断开 WorkBuddy");

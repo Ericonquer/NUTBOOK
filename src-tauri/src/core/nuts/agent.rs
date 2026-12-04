@@ -1,6 +1,6 @@
 use std::{fs, io::{BufRead, BufReader, Write}, path::{Path, PathBuf}, process::{Command, Stdio}, sync::{atomic::{AtomicBool, Ordering}, Mutex, OnceLock}};
 use rusqlite::{params, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use super::{open, Result};
 
@@ -29,20 +29,41 @@ CREATE VIEW IF NOT EXISTS nuts_agent_preferred_provider AS
 struct Active { key: String, pid: Option<u32>, cancelled: bool, submitted: bool }
 static STOPPING: AtomicBool = AtomicBool::new(false);
 fn stopping() -> bool { STOPPING.load(Ordering::Acquire) }
-fn busy() -> bool { active().lock().map_or(true, |slot| slot.is_some()) }
+fn is_catalog(key: &str) -> bool { key.starts_with("workbuddy-models:") }
+fn busy() -> bool {
+    active().lock().map_or(true, |slot| slot.as_ref().is_some_and(|task| !is_catalog(&task.key)))
+}
 static ACTIVE: OnceLock<Mutex<Option<Active>>> = OnceLock::new();
 fn active() -> &'static Mutex<Option<Active>> { ACTIVE.get_or_init(|| Mutex::new(None)) }
-struct Reservation;
-impl Drop for Reservation { fn drop(&mut self) { if let Ok(mut slot) = active().lock() { *slot = None; } } }
+struct Reservation { key: String }
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        if let Ok(mut slot) = active().lock() {
+            if slot.as_ref().is_some_and(|task| task.key == self.key) { *slot = None; }
+        }
+    }
+}
 fn reserve(key: &str) -> Result<Reservation> {
     let mut slot = active().lock().map_err(|e| e.to_string())?;
     if stopping() { return Err("NUTBOOK_AGENT_STOPPING".into()); }
-    if slot.is_some() { return Err("An Agent is busy. Finish or cancel the current task first".into()); }
-    *slot = Some(Active { key: key.into(), pid: None, cancelled: false, submitted: false }); Ok(Reservation)
+    if let Some(task) = slot.as_ref() {
+        if !is_catalog(&task.key) || is_catalog(key) {
+            return Err("An Agent is busy. Finish or cancel the current task first".into());
+        }
+        if let Some(pid) = task.pid { terminate(pid); }
+    }
+    *slot = Some(Active { key: key.into(), pid: None, cancelled: false, submitted: false });
+    Ok(Reservation { key: key.into() })
 }
 
 #[derive(Serialize)]
 pub struct Status { available: bool, connected: bool, active_issue: Option<String> }
+
+#[derive(Deserialize, Serialize)]
+pub struct ModelOption {
+    pub id: String,
+    pub name: String,
+}
 
 fn runtime() -> Result<(PathBuf, PathBuf)> {
     if !cfg!(target_os = "macos") { return Err("WorkBuddy execution is currently available on macOS".into()); }
@@ -65,6 +86,53 @@ fn runtime() -> Result<(PathBuf, PathBuf)> {
 }
 
 fn root(dir: &Path) -> PathBuf { dir.join("nuts-agent").join("workbuddy") }
+
+fn model_folder(dir: &Path, provider: &str) -> Result<PathBuf> {
+    validate_provider(provider)?;
+    Ok(if provider == "codex" { codex::root(dir) } else { root(dir) })
+}
+
+pub fn model(dir: &Path, provider: &str) -> Result<String> {
+    match fs::read(model_folder(dir, provider)?.join("model.json")) {
+        Ok(data) => serde_json::from_slice(&data).map_err(|error| error.to_string()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+pub fn save_model(dir: &Path, provider: &str, value: &str) -> Result<String> {
+    let folder = model_folder(dir, provider)?;
+    let value = value.trim();
+    let value = if provider == "workbuddy" && value == "auto" { "" } else { value };
+    if value.len() > 128
+        || (!value.is_empty() && !value.as_bytes()[0].is_ascii_alphanumeric())
+        || !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'/'))
+    {
+        return Err("INVALID_NUTS_MODEL_ID".into());
+    }
+    private_dir(&folder)?;
+    crate::core::html_edit::atomic_write_json(&folder.join("model.json"), &value)
+        .map_err(|error| error.to_string())?;
+    Ok(value.to_owned())
+}
+
+pub fn models(dir: &Path, provider: &str) -> Result<Vec<ModelOption>> {
+    validate_provider(provider)?;
+    if provider == "codex" { return codex::models(); }
+    let key = format!("workbuddy-models:{}", uuid::Uuid::new_v4());
+    let _reservation = reserve(&key)?;
+    let workspace = root(dir).join("connect");
+    private_dir(&workspace)?;
+    let mut models = Vec::new();
+    bridge(dir, &key, json!({"mode":"models","workspace":workspace}), |event| {
+        if event["type"] == "models" {
+            models = serde_json::from_value(event["models"].clone()).map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    })?;
+    Ok(models)
+}
+
 fn private_dir(path: &Path) -> Result<()> {
     fs::create_dir_all(path).map_err(|e| e.to_string())?;
     #[cfg(unix)] { use std::os::unix::fs::PermissionsExt; fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?; }
@@ -126,7 +194,8 @@ pub fn recover_interrupted(dir: &Path) -> Result<()> {
 
 pub fn status(dir: &Path) -> Result<Status> {
     recover_interrupted(dir)?;
-    let current = active().lock().map_err(|e| e.to_string())?.as_ref().map(|a| a.key.clone());
+    let current = active().lock().map_err(|e| e.to_string())?.as_ref()
+        .filter(|task| !is_catalog(&task.key)).map(|task| task.key.clone());
     Ok(Status { available: runtime().is_ok(), connected: root(dir).join("connected").is_file() && !root(dir).join("disconnected").is_file(), active_issue: current })
 }
 
@@ -137,7 +206,8 @@ pub fn status_for(dir: &Path, provider: &str) -> Result<Status> {
     validate_provider(provider)?;
     if provider=="workbuddy" { return status(dir); }
     recover_interrupted(dir)?;
-    let current=active().lock().map_err(|e|e.to_string())?.as_ref().map(|v|v.key.clone());
+    let current = active().lock().map_err(|e| e.to_string())?.as_ref()
+        .filter(|task| !is_catalog(&task.key)).map(|task| task.key.clone());
     Ok(codex::status(dir,current))
 }
 pub fn connect_to(dir: &Path, provider: &str, progress: impl FnMut(Value)) -> Result<()> {
@@ -159,8 +229,12 @@ fn terminate(pid: u32) {
     #[cfg(not(unix))] { let _ = Command::new("taskkill").args(["/PID",&pid.to_string(),"/T","/F"]).status(); }
 }
 fn register_child(pid: u32) -> Result<()> {
+    register_child_for(pid, None)
+}
+fn register_child_for(pid: u32, key: Option<&str>) -> Result<()> {
     let mut slot=active().lock().map_err(|e|e.to_string())?;
-    let task=slot.as_mut().ok_or("Agent task reservation disappeared")?;
+    let task=slot.as_mut().filter(|task| key.map_or(true, |key| task.key == key))
+        .ok_or("Agent task reservation disappeared")?;
     task.pid=Some(pid);
     if task.cancelled { return Err("Task cancelled".into()); }
     Ok(())
@@ -203,20 +277,21 @@ fn available_and_connected(dir: &Path, provider: &str) -> bool {
     }
 }
 
-fn bridge(dir: &Path, mut config: Value, mut event: impl FnMut(&Value) -> Result<()>) -> Result<()> {
+fn bridge(dir: &Path, key: &str, mut config: Value, mut event: impl FnMut(&Value) -> Result<()>) -> Result<()> {
     let (node, cli) = runtime()?;
     let root = root(dir); private_dir(&root)?;
-    let script = root.join("bridge.mjs");
+    let script = root.join(if is_catalog(key) { "model-catalog.mjs" } else { "bridge.mjs" });
     fs::write(&script, include_str!("agent_bridge.mjs")).map_err(|e| e.to_string())?;
     config["module"] = json!(cli.join("dist/codebuddy-lite-wb.mjs"));
     config["product"] = json!(cli.join("product.json"));
     config["profile"] = json!(root.join("profile")); config["home"] = json!(root.join("home"));
+    config["desktopHome"] = json!(crate::core::cli::home_dir().map_err(|error| error.message)?);
     let mut command = Command::new(node);
     command.arg(script).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     #[cfg(unix)] { use std::os::unix::process::CommandExt; unsafe { command.pre_exec(|| { if libc::setsid() < 0 { return Err(std::io::Error::last_os_error()); } Ok(()) }); } }
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let pid = child.id();
-    if let Err(error)=register_child(pid) { terminate(pid); let _=child.wait(); return Err(error); }
+    if let Err(error)=register_child_for(pid, Some(key)) { terminate(pid); let _=child.wait(); return Err(error); }
     let result: Result<()> = (|| {
         let mut input = child.stdin.take().ok_or("WorkBuddy input unavailable")?;
         writeln!(input,"{}",config).map_err(|e| e.to_string())?; drop(input);
@@ -226,7 +301,7 @@ fn bridge(dir: &Path, mut config: Value, mut event: impl FnMut(&Value) -> Result
             let value: Value = serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             match value["type"].as_str() {
                 Some("error") => return Err(value["message"].as_str().unwrap_or("WorkBuddy failed").to_string()),
-                Some("connected" | "complete") => finished = true,
+                Some("connected" | "complete" | "models") => finished = true,
                 _ => (),
             }
             event(&value)?;
@@ -240,7 +315,7 @@ fn bridge(dir: &Path, mut config: Value, mut event: impl FnMut(&Value) -> Result
 pub fn connect(dir: &Path, mut progress: impl FnMut(Value)) -> Result<()> {
     let _reservation = reserve("connect")?;
     let workspace = root(dir).join("connect"); private_dir(&workspace)?;
-    bridge(dir,json!({"mode":"connect","workspace":workspace}), |value| { progress(value.clone()); Ok(()) })?;
+    bridge(dir,"connect",json!({"mode":"connect","workspace":workspace}), |value| { progress(value.clone()); Ok(()) })?;
     mark_connected(&root(dir))
 }
 
@@ -336,7 +411,8 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
                 readable.push(path.to_string_lossy().into_owned());
             }
         }
-        bridge(dir,json!({"mode":"dispatch","workspace":workspace,"context":context,"output":output,"readable":readable,"session_id":session}), |value| {
+        let model = model(dir, provider)?;
+        bridge(dir,id,json!({"mode":"dispatch","workspace":workspace,"context":context,"output":output,"readable":readable,"session_id":session,"model":model}), |value| {
             if let Some(sid) = value["session_id"].as_str() {
                 db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,?2) ON CONFLICT(issue_id) DO UPDATE SET session_id=excluded.session_id",params![id,sid]).map_err(|e|e.to_string())?;
             }
@@ -413,6 +489,20 @@ fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
         let temp=tempfile::tempdir().unwrap();
         assert!(mark_connected(temp.path()).is_err());
         assert!(!temp.path().join("connected").exists());
+    }
+    #[test]
+    fn dispatch_preempts_catalog_without_releasing_the_new_reservation() {
+        let _test_slot = serialize_agent_test();
+        let catalog = reserve("workbuddy-models:initial").unwrap();
+        assert!(!busy());
+        let dispatch = reserve("issue").unwrap();
+        assert!(register_child_for(123, Some(&catalog.key)).is_err());
+        drop(catalog);
+        assert!(busy());
+        assert_eq!(active().lock().unwrap().as_ref().unwrap().key, "issue");
+        assert!(reserve("workbuddy-models:later").is_err());
+        drop(dispatch);
+        assert!(!busy());
     }
     #[test] fn disconnect_blocks_new_dispatch_and_preserves_data() {
         let _test_slot = serialize_agent_test();
@@ -565,6 +655,14 @@ fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
         private_dir(&root).unwrap();
         std::os::unix::fs::symlink(Path::new(&profile).join("login-profile"), root.join("profile")).unwrap();
         std::os::unix::fs::symlink(Path::new(&profile).join("login-home"), root.join("home")).unwrap();
+        let configured_model = std::env::var("NUTBOOK_WORKBUDDY_LIVE_MODEL").ok();
+        if let Some(selected) = configured_model.as_deref() {
+            let catalog = models(dir, "workbuddy").unwrap();
+            assert!(catalog.iter().any(|model| model.id == selected));
+            assert!(catalog.iter().any(|model| model.id == "auto"));
+            eprintln!("WorkBuddy catalog: {} entries", catalog.len());
+            save_model(dir, "workbuddy", selected).unwrap();
+        }
         let id = super::super::create(dir,"虚构课堂验收","source.md","虚构验收资料：课末学生写一个已理解概念和一个疑问。只据此写一段课堂反馈卡建议，不声称真实实验效果。").unwrap();
         assert_eq!(dispatch(dir,&id, |_|{}).unwrap(),1);
         let sid: String = open(dir).unwrap().query_row("SELECT session_id FROM nuts_agent_sessions WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
@@ -572,6 +670,9 @@ fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
         assert!(!super::super::drafts(dir,&id).unwrap()[0].markdown.is_empty());
         assert!(dispatch(dir,&id, |_|{}).is_err()); // A review draft cannot be claimed again.
         super::super::review::queue(dir,&id,1,&[super::super::review::Comment {start:None,end:None,quote:None,text:"稿件第一行改为 # 验收修订版，仍明确资料是虚构样本。".into()}]).unwrap();
+        if configured_model.is_some() {
+            save_model(dir, "workbuddy", "").unwrap();
+        }
         assert_eq!(dispatch(dir,&id, |_|{}).unwrap(),2);
         let next: String = open(dir).unwrap().query_row("SELECT session_id FROM nuts_agent_sessions WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
         assert_eq!(sid,next);
@@ -579,6 +680,17 @@ fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
             .map(|entry|entry.path().join(format!("{sid}.jsonl"))).find(|p|p.is_file()).unwrap();
         let records: Vec<Value> = fs::read_to_string(transcript).unwrap().lines().filter_map(|l|serde_json::from_str(l).ok()).collect();
         assert!(records.iter().filter(|r|r["type"]=="message" && r["role"]=="user").count() >= 2,"Both user turns must exist in one transcript, not merely share an ID");
+        if let Some(selected) = configured_model.as_deref() {
+            let replies: Vec<_> = records.iter()
+                .filter(|record| record["type"] == "message" && record["role"] == "assistant")
+                .filter_map(|record| record["providerData"]["model"].as_str())
+                .collect();
+            eprintln!("WorkBuddy response models across both turns: {replies:?}");
+            let expected = std::env::var("NUTBOOK_WORKBUDDY_LIVE_RESPONSE_MODEL")
+                .unwrap_or_else(|_| selected.to_owned());
+            assert_eq!(replies.first().copied(), Some(expected.as_str()));
+            assert!(replies.len() >= 2);
+        }
         let current_cwd: String = open(dir).unwrap().query_row("SELECT path FROM nuts_agent_workspaces WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
         assert_eq!(cwd,current_cwd);
         let drafts = super::super::drafts(dir,&id).unwrap();

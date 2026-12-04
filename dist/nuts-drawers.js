@@ -1,5 +1,7 @@
-window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagement, openCandidate, openCapture, placeCapture, setIcon, report }) {
+window.NutbookNutsDrawers = function ({ copy, isFullscreen, openIssue, locateCard, openManagement, openCandidate, openCapture, placeCapture, setIcon, report }) {
+  const page = document.getElementById("nutsBoardPage");
   const cabinet = document.getElementById("nutsCabinet");
+  const handle = document.getElementById("nutsCabinetHandle");
   const buttons = document.getElementById("nutsDrawerButtons");
   const pane = document.getElementById("nutsDrawer");
   const items = document.getElementById("nutsDrawerItems");
@@ -13,6 +15,109 @@ window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagem
   let signature = "";
   const viewport = document.getElementById("nutsBoardViewport");
   let drag;
+  const preferenceKey = "nutbook.nuts.dock";
+  const revealEdgeHeight = 20;
+  let compact = false;
+  let nativeFullscreen = false, fullscreenRequest = 0, fullscreenFrame = 0;
+  let pointerNear = false, dragReveal = false, activated = false;
+  function automatic() {
+    try { return localStorage.getItem(preferenceKey) !== "always"; } catch { return true; }
+  }
+  let autoHide = automatic();
+
+  function paintDock() {
+    const expanded = !compact || current >= 0 || pointerNear || dragReveal || activated
+      || Boolean(cabinet.querySelector(":focus-visible"));
+    buttons.hidden = !expanded;
+    handle.hidden = !compact || current >= 0;
+    handle.setAttribute("aria-expanded", String(expanded));
+    const label = copy("白板底栏", "Board bottom bar");
+    handle.setAttribute("aria-label", label);
+    handle.dataset.tooltip = label;
+  }
+
+  function refreshLayout() {
+    if (!viewport.clientHeight) return;
+    const next = autoHide && !nativeFullscreen && !document.fullscreenElement;
+    if (next !== compact) {
+      compact = next;
+      pointerNear = dragReveal = activated = false;
+      page.classList.toggle("has-overlay-dock", compact);
+    }
+    const transferFocus = !compact && document.activeElement === handle;
+    paintDock();
+    if (transferFocus) buttons.firstElementChild?.focus({ preventScroll: true });
+  }
+
+  async function refreshFullscreen() {
+    const request = ++fullscreenRequest;
+    try {
+      const full = await isFullscreen();
+      if (request === fullscreenRequest) {
+        nativeFullscreen = full === true;
+        refreshLayout();
+      }
+    } catch {
+      // Retain the last known native state; DOM fullscreen still updates directly.
+    }
+  }
+
+  function scheduleFullscreenRefresh() {
+    cancelAnimationFrame(fullscreenFrame);
+    fullscreenFrame = requestAnimationFrame(refreshFullscreen);
+  }
+
+  function trackDockPointer(event) {
+    if (!compact || !viewport.clientHeight || event.pointerType === "touch") return;
+    const bounds = viewport.getBoundingClientRect();
+    const edge = page.contains(event.target) && event.clientX >= bounds.left && event.clientX <= bounds.right
+      && event.clientY >= bounds.bottom - revealEdgeHeight;
+    const near = edge || cabinet.contains(event.target);
+    const dragging = Boolean(event.buttons & 1) && (dragReveal || edge);
+    if (pointerNear === near && dragReveal === dragging) return;
+    pointerNear = near;
+    dragReveal = dragging;
+    paintDock();
+  }
+
+  window.addEventListener("resize", scheduleFullscreenRefresh);
+  window.addEventListener("focus", scheduleFullscreenRefresh);
+  document.addEventListener("fullscreenchange", refreshLayout);
+  window.addEventListener("storage", event => {
+    if (event.key !== preferenceKey && event.key !== null) return;
+    autoHide = automatic();
+    refreshLayout();
+  });
+  window.addEventListener("pointermove", trackDockPointer, { passive: true });
+  window.addEventListener("pointerup", trackDockPointer, { passive: true });
+  window.addEventListener("pointercancel", () => {
+    pointerNear = dragReveal = false;
+    paintDock();
+  }, { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => {
+    pointerNear = false;
+    paintDock();
+  }, { passive: true });
+  window.addEventListener("blur", () => {
+    pointerNear = dragReveal = false;
+    paintDock();
+  });
+  window.addEventListener("pointerdown", event => {
+    if (activated && !cabinet.contains(event.target)) {
+      activated = false;
+      paintDock();
+    }
+  }, { passive: true });
+  cabinet.addEventListener("focusin", paintDock);
+  cabinet.addEventListener("focusout", () => queueMicrotask(() => {
+    if (!cabinet.contains(document.activeElement)) activated = false;
+    paintDock();
+  }));
+  handle.onclick = event => {
+    activated = event.pointerType === "touch";
+    paintDock();
+    buttons.firstElementChild?.focus({ preventScroll: true });
+  };
 
   function finishDrag() {
     if (!drag) return;
@@ -66,12 +171,18 @@ window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagem
     const previous = current;
     finishDrag();
     current = -1;
+    if (!restoreFocus) activated = pointerNear = dragReveal = false;
+    if (restoreFocus && previous >= 0 && compact && pane.contains(document.activeElement)) {
+      handle.hidden = false;
+      handle.focus({ preventScroll: true });
+    }
     render();
-    if (restoreFocus && previous >= 0) buttons.children[previous]?.focus();
+    if (restoreFocus && previous >= 0 && !buttons.hidden) buttons.children[previous]?.focus({ preventScroll: true });
   }
 
   function render() {
     if (drag) return;
+    paintDock();
     for (const [index, button] of [...buttons.children].entries()) {
       const entries = groups[index];
       const [label, count, dot] = button.querySelector(".nuts-drawer-caption").children;
@@ -193,6 +304,16 @@ window.NutbookNutsDrawers = function ({ copy, openIssue, locateCard, openManagem
 
   return {
     close,
+    get autoHide() { return autoHide; },
+    setAutoHide(value) {
+      autoHide = value;
+      try { localStorage.setItem(preferenceKey, value ? "auto" : "always"); } catch {}
+      refreshLayout();
+    },
+    refreshLayout() {
+      refreshLayout();
+      scheduleFullscreenRefresh();
+    },
     openInbox() {
       current = 0;
       render();

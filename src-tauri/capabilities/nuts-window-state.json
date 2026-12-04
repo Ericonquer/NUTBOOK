@@ -1,0 +1,7 @@
+{
+  "identifier": "nuts-window-state",
+  "description": "仅允许主界面读取本地窗口的全屏状态，用于 NUTS 白板底栏布局。",
+  "webviews": ["main"],
+  "local": true,
+  "permissions": ["core:window:allow-is-fullscreen"]
+}

@@ -1,12 +1,61 @@
 use std::{collections::HashSet, path::Path};
 
-use rusqlite::{params, TransactionBehavior};
+use rusqlite::{params, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use super::{open, validate_markdown, Result};
 
 pub const CAPTURE_INBOX: &str = "capture-inbox";
+
+pub fn note_title(markdown: &str) -> String {
+    markdown.trim().lines().next().unwrap_or("").trim().chars().take(100).collect()
+}
+
+pub fn update_note(data_dir: &Path, board_id: &str, id: &str, expected: &str, markdown: &str) -> Result<()> {
+    validate_markdown(markdown)?;
+    let title = note_title(markdown);
+    let mut db = open(data_dir)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|error| error.to_string())?;
+    let err = |error: rusqlite::Error| error.to_string();
+    let (previous_title, previous, issue_id): (String, String, Option<String>) = tx.query_row(
+        "SELECT title, markdown, issue_id FROM board_cards c WHERE id = ?1 AND kind = 'note'
+           AND COALESCE((SELECT board_id FROM nuts_card_boards WHERE card_id = c.id), 'default') = ?2
+           AND NOT EXISTS (SELECT 1 FROM nuts_archived_issues WHERE issue_id = c.issue_id)",
+        params![id, board_id], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    ).optional().map_err(err)?.ok_or("NUT_NOTE_CHANGED")?;
+    if previous == markdown { return Ok(()); }
+    if previous != expected { return Err("NUT_NOTE_CHANGED".into()); }
+
+    if let Some(issue_id) = issue_id {
+        let (mut source, mut names): (String, String) = tx.query_row(
+            "SELECT source, source_name FROM issues WHERE id = ?1", [&issue_id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        ).map_err(err)?;
+        // Replace the original material section in place. Board issues and imported
+        // issues can both contain notes, and the latter may have a separate source.
+        let section = format!("## {previous_title}\n\n{previous}\n");
+        let mut matches = source.match_indices(&section)
+            .filter(|(offset, _)| *offset == 0 || source[..*offset].ends_with("\n\n"));
+        let (offset, _) = matches.next().ok_or("NUT_NOTE_ISSUE_SOURCE_CHANGED")?;
+        if matches.next().is_some() { return Err("NUT_NOTE_ISSUE_SOURCE_CHANGED".into()); }
+        source.replace_range(offset..offset + section.len(), &format!("## {title}\n\n{markdown}\n"));
+        validate_markdown(&source)?;
+        if title != previous_title {
+            let start = names.rmatch_indices(&previous_title).find_map(|(start, _)| {
+                let end = start + previous_title.len();
+                ((start == 0 || names[..start].ends_with(" · "))
+                    && (end == names.len() || names[end..].starts_with(" · "))).then_some(start)
+            }).ok_or("NUT_NOTE_ISSUE_SOURCE_CHANGED")?;
+            names.replace_range(start..start + previous_title.len(), &title);
+        }
+        tx.execute("UPDATE issues SET source = ?2, source_name = ?3 WHERE id = ?1",
+            params![issue_id, source, names]).map_err(err)?;
+    }
+    tx.execute("UPDATE board_cards SET title = ?2, markdown = ?3 WHERE id = ?1",
+        params![id, title, markdown]).map_err(err)?;
+    tx.commit().map_err(err)
+}
 
 #[cfg(test)]
 const DEFAULT: &str = "default";
@@ -651,6 +700,28 @@ pub fn open_issue(data_dir: &Path, id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn note_revision_preserves_location_and_rejects_stale_edits() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let id = add(data, DEFAULT, "旧灵感", "旧灵感\n\n原文", "note", 75, -32).unwrap();
+        let issue = super::super::create(data, "Imported issue", "source.md", "# Keep the imported source").unwrap();
+        attach_card(data, DEFAULT, &issue, &id, 75, -32).unwrap();
+
+        update_note(data, DEFAULT, &id, "旧灵感\n\n原文", "新标题\n\n### 修正").unwrap();
+        assert_eq!(update_note(data, DEFAULT, &id, "旧灵感\n\n原文", "会覆盖的新稿").unwrap_err(), "NUT_NOTE_CHANGED");
+        let card = list(data, DEFAULT).unwrap().into_iter().find(|card| card.id == id).unwrap();
+        assert_eq!((card.title.as_str(), card.excerpt.as_str(), card.x, card.y), ("新标题", "新标题\n\n### 修正", 75, -32));
+        assert_eq!(card.issue_id.as_deref(), Some(issue.as_str()));
+        let claim = super::super::claim(data, &issue, None).unwrap();
+        assert_eq!(claim.source, "# Keep the imported source\n\n## 新标题\n\n新标题\n\n### 修正\n");
+        assert_eq!(claim.issue.source_name, "source.md · 新标题");
+
+        let capture = add_card(data, CAPTURE_INBOX, "Inbox", "Inbox", "note", None, None, None).unwrap();
+        update_note(data, CAPTURE_INBOX, &capture, "Inbox", "Revised inbox").unwrap();
+        place_capture(data, &capture, DEFAULT, Some((100, 100))).unwrap();
+        assert_eq!(update_note(data, CAPTURE_INBOX, &capture, "Revised inbox", "Late save").unwrap_err(), "NUT_NOTE_CHANGED");
+    }
     #[test]
     fn quick_capture_stays_off_boards_until_placed_once() {
         let dir = tempfile::tempdir().unwrap();
