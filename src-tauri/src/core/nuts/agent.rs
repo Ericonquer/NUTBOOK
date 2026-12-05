@@ -617,6 +617,42 @@ fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
         assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 
+    // Opt-in live dispatch with a public-only sample and an isolated WorkBuddy login.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn live_dispatch_with_web_research() {
+        let _test_slot = serialize_agent_test();
+        assert_eq!(std::env::var("NUTBOOK_CODEX_LIVE").as_deref(), Ok("1"));
+        let profile = PathBuf::from(std::env::var_os("NUTBOOK_AGENT_TEST_PROFILE")
+            .expect("Set the isolated WorkBuddy test profile"));
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let workbuddy = root(dir);
+        private_dir(&workbuddy).unwrap();
+        for name in ["profile", "home"] {
+            std::os::unix::fs::symlink(profile.join(format!("login-{name}")), workbuddy.join(name)).unwrap();
+        }
+        connect_to(dir, "codex", |_| {}).unwrap();
+        let board = super::super::board::create_board(dir, "网页检索验收", "research", "zh-CN").unwrap();
+        let sample = include_str!("../../../../tests/fixtures/nuts/local-agent-web-research.md");
+        for provider in ["codex", "workbuddy"] {
+            let card = super::super::board::add(dir, &board, "IANA 验收样本", sample, "note", 0, 0).unwrap();
+            let goal = sample.split_once("\n\n").unwrap().1.trim();
+            let id = super::super::board::create_issue(dir, &board, "网页检索验收", &[card], None, goal).unwrap();
+            super::super::board::open_issue(dir, &id).unwrap();
+            assert_eq!(dispatch_to(dir, &id, provider, |_| {}).unwrap_or_else(|error| {
+                panic!("{provider} dispatch failed: {error}")
+            }), 1);
+            let drafts = super::super::drafts(dir, &id).unwrap();
+            assert!(
+                ["iana.org/help/example-domains", "iana.org/domains/example", "iana.org/domains/reserved"]
+                    .iter().any(|source| drafts[0].markdown.contains(source)),
+                "{provider} returned no IANA source link"
+            );
+        }
+    }
+
     // Explicit opt-in: uses the already authenticated temporary test profile,
     // and sends only the synthetic source below to the real WorkBuddy service.
     #[cfg(target_os = "macos")]
