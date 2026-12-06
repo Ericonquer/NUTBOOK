@@ -493,7 +493,11 @@ function buildContext({ bridgeAvailable, drainRequests = [] }) {
     drainQueue: drainRequests.slice(),
     callbacks,
     appState: { isTauri: true, tabs: [], activeTabId: null },
+    desktopReviewsReady: false,
     window: {
+      __NUTBOOK_DESKTOP_REVIEWS__: async () => {
+        invoked.push({ command: "desktop_reviews_ready" });
+      },
       __TAURI_INTERNALS__: bridgeAvailable
         ? {
             invoke: async (command, args) => {
@@ -571,6 +575,13 @@ assert.deepEqual(
 assert.ok(
   okContext.invoked.some((entry) => entry.command === "external_open_ready"),
   "ready must be reported"
+);
+assert.equal(okContext.desktopReviewsReady, true);
+assert.equal(okContext.externalOpenCoordinator.initialDrainComplete, true);
+assert.ok(
+  okContext.invoked.findIndex((entry) => entry.command === "desktop_reviews_ready")
+    > okContext.invoked.findIndex((entry) => entry.command === "external_open_ready"),
+  "desktop reviews start after the native bridge is ready"
 );
 assert.ok(
   okContext.invoked.some((entry) => entry.command === "external_open_drain"),

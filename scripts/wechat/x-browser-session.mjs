@@ -112,5 +112,5 @@ export function createXBrowserSession({chromium,directory,rememberLogin,signal,p
   })();return closing;
  }
  const abort=()=>{close().catch(()=>finish());};signal?.addEventListener('abort',abort,{once:true});
- return {get context(){return context;},connect,confirmLogin:()=>loginResolve?.(),show:async()=>{check();if(!context)throw Error('VIEW_UNAVAILABLE');await context.pages().at(-1)?.bringToFront();},close,waitForClose:()=>finished,dispose:()=>signal?.removeEventListener('abort',abort)};
+ return {get context(){return context;},connect,confirmLogin:()=>loginResolve?.(),show:async requestedPage=>{check();if(!context)throw Error('VIEW_UNAVAILABLE');const page=requestedPage||context.pages().at(-1);await page?.bringToFront();return page;},close,waitForClose:()=>finished,dispose:()=>signal?.removeEventListener('abort',abort)};
 }

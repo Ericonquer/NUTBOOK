@@ -1,3 +1,4 @@
+use crate::core::desktop_notifications::{self, Task};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
@@ -1347,6 +1348,7 @@ pub fn save_markdown_content(
 
 #[tauri::command]
 pub fn export_markdown_file(
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     payload: ExportMarkdownRequest,
 ) -> Result<bool, AppError> {
@@ -1367,24 +1369,32 @@ pub fn export_markdown_file(
         .set_file_name(&default_name)
         .add_filter("Markdown", &["md", "markdown"])
         .save_file() else { return Ok(false); };
-    let expected = match fs::symlink_metadata(&target) {
-        Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
-            Some(crate::core::document_versions::digest(&fs::read(&target).map_err(|_| AppError::IoError)?))
+    desktop_notifications::offer_for_task(&app);
+    let result = (|| {
+        let expected = match fs::symlink_metadata(&target) {
+            Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {
+                Some(crate::core::document_versions::digest(&fs::read(&target).map_err(|_| AppError::IoError)?))
+            }
+            Ok(_) => return Err(AppError::InvalidParams),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(_) => return Err(AppError::IoError),
+        };
+        // A picker may remain open while another process edits the source. In
+        // particular selecting that same source must never overwrite newer bytes.
+        if fs::read(source).map_err(|_| AppError::IoError)? != content.as_bytes() {
+            return Err(AppError::EditConflict);
         }
-        Ok(_) => return Err(AppError::InvalidParams),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(_) => return Err(AppError::IoError),
-    };
-    // A picker may remain open while another process edits the source. In
-    // particular selecting that same source must never overwrite newer bytes.
-    if fs::read(source).map_err(|_| AppError::IoError)? != content.as_bytes() {
-        return Err(AppError::EditConflict);
-    }
-    let commit=crate::core::markdown_save_as::publish(
-        state.document_history()?.as_ref(), source, &content, &target, expected.as_deref(),
-    )?;
-    state.synchronize_history_index(&commit.document_id);
-    Ok(true)
+        let commit=crate::core::markdown_save_as::publish(
+            state.document_history()?.as_ref(), source, &content, &target, expected.as_deref(),
+        )?;
+        state.synchronize_history_index(&commit.document_id);
+        Ok(true)
+    })();
+    desktop_notifications::record_export(
+        &app, Task::Markdown, &uuid::Uuid::new_v4().to_string(), &item.summary.file_name, &result,
+        |_| (vec![target], &[]),
+    );
+    result
 }
 
 fn markdown_export_default_file_name(title: &str, fallback_file_name: &str) -> String {
@@ -1498,15 +1508,26 @@ fn export_markdown_pdf_to_path(
     let rendered = render_reading_html(input)?;
 
     let html = decorate_pdf_html(&rendered.html, &payload, is_report, &pdf_title, &pdf_markdown);
+    // Chromium may return before producing its output. Render into a new path
+    // on the destination volume so an existing PDF cannot count as this result.
+    let parent = target.parent().ok_or(AppError::InvalidParams)?;
+    let staging = tempfile::Builder::new()
+        .prefix(".nutbook-pdf-")
+        .tempdir_in(parent)
+        .map_err(|_| AppError::IoError)?;
+    let staged_pdf = staging.path().join("output.pdf");
     let temp_html = write_temp_export_html(&html)?;
-    let result = export_pdf_with_chromium(ChromiumPdfInput {
-        chromium_path,
-        url: file_url(&temp_html)?,
-        output_path: target.to_path_buf(),
-        landscape: is_report,
+    let result = file_url(&temp_html).and_then(|url| {
+        export_pdf_with_chromium(ChromiumPdfInput {
+            chromium_path,
+            url,
+            output_path: staged_pdf.clone(),
+            landscape: is_report,
+        }).map_err(|_| AppError::ThumbnailGenerationFailed)
     });
     let _ = fs::remove_file(temp_html);
-    result.map_err(|_| AppError::ThumbnailGenerationFailed)?;
+    result?;
+    fs::rename(&staged_pdf, target).map_err(|_| AppError::IoError)?;
 
     Ok(ExportMarkdownPdfResponse {
         item_id: payload.item_id,
@@ -1589,6 +1610,7 @@ fn export_markdown_long_image_to_path(
         warnings: rendered.warnings,
         exported: true,
         part_count: None,
+        output_paths: vec![target.to_path_buf()],
     })
 }
 
@@ -1659,6 +1681,7 @@ fn export_markdown_long_image_split_to_path(
         warnings: rendered.warnings,
         exported: true,
         part_count: Some(part_count),
+        output_paths: exported_paths,
     })
 }
 
@@ -2737,29 +2760,51 @@ pub fn export_markdown_html(
         .save_file()
         .ok_or(AppError::ExportCancelled)?;
     let template_html = markdown_export_template(&app, &payload.template);
-    export_markdown_html_to_path(&state, payload, &target, template_html)
+    let result = export_markdown_html_to_path(&state, payload, &target, template_html);
+    desktop_notifications::record_export(
+        &app, Task::Html, &uuid::Uuid::new_v4().to_string(), &item.summary.file_name, &result,
+        |response| (vec![target], &response.warnings),
+    );
+    result
 }
 
 #[tauri::command]
-pub fn export_markdown_pdf(
+pub async fn export_markdown_pdf(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
     payload: ExportMarkdownPdfRequest,
 ) -> Result<ExportMarkdownPdfResponse, AppError> {
+    use tauri::Manager;
+
     let item = state.get_item_detail(payload.item_id)?;
     if item.summary.file_type != "markdown" {
         return Err(AppError::UnsupportedFileType);
     }
 
     let default_name = default_markdown_export_file_name(&item.summary.file_name, "pdf");
-    let target = rfd::FileDialog::new()
+    let target = rfd::AsyncFileDialog::new()
         .set_file_name(&default_name)
         .add_filter("PDF", &["pdf"])
         .save_file()
-        .ok_or(AppError::InvalidParams)?;
+        .await
+        .ok_or(AppError::ExportCancelled)?
+        .path().to_path_buf();
 
     let template = markdown_export_template(&app, READING_LIGHT_TEMPLATE);
-    export_markdown_pdf_to_path(&state, payload, &target, template, find_export_chromium_executable())
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let operation_id = uuid::Uuid::new_v4().to_string();
+        let result = export_markdown_pdf_to_path(
+            &state, payload, &target, template, find_export_chromium_executable(),
+        );
+        desktop_notifications::record_export(
+            &app, Task::Pdf, &operation_id, &item.summary.file_name, &result,
+            |response| (vec![target], &response.warnings),
+        );
+        result
+    })
+    .await
+    .map_err(|_| AppError::IoError)?
 }
 
 #[tauri::command]
@@ -2801,10 +2846,16 @@ pub async fn export_markdown_long_image_to_path_command(
     } else {
         markdown_export_template(&app, READING_LIGHT_TEMPLATE)
     };
+    let item = state.get_item_detail(payload.item_id)?;
     let database = state.database.clone();
     let chromium_path = find_export_chromium_executable();
     tauri::async_runtime::spawn_blocking(move || {
-        export_markdown_long_image_to_selected_path(&database, payload, template, chromium_path)
+        let result = export_markdown_long_image_to_selected_path(&database, payload, template, chromium_path);
+        desktop_notifications::record_export(
+            &app, Task::LongImage, &uuid::Uuid::new_v4().to_string(), &item.summary.file_name, &result,
+            |response| (response.output_paths.clone(), &response.warnings),
+        );
+        result
     })
     .await
     .map_err(|_| AppError::InternalError)?
@@ -2836,7 +2887,12 @@ pub async fn export_markdown_long_image(
     let database = state.database.clone();
     let chromium_path = find_export_chromium_executable();
     tauri::async_runtime::spawn_blocking(move || {
-        export_markdown_long_image_to_path(&database, payload, &target, template, chromium_path)
+        let result = export_markdown_long_image_to_path(&database, payload, &target, template, chromium_path);
+        desktop_notifications::record_export(
+            &app, Task::LongImage, &uuid::Uuid::new_v4().to_string(), &item.summary.file_name, &result,
+            |response| (response.output_paths.clone(), &response.warnings),
+        );
+        result
     })
     .await
     .map_err(|_| AppError::InternalError)?

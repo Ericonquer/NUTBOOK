@@ -4,15 +4,16 @@ import vm from 'node:vm';
 const html = readFileSync('dist/index.html', 'utf8');
 const source = html.match(/async function exportActiveMarkdown\(\) \{[\s\S]*?\n      \}/)?.[0];
 assert.ok(source);
-for (const mode of ['cancel', 'saved', 'failed', 'draft-blocked', 'external']) {
+for (const mode of ['cancel', 'saved', 'saved-native', 'failed', 'draft-blocked', 'external']) {
   const calls = [];
   const tab = { id: 1, preview: { fileType: 'markdown' }, item: { fileName: 'sample.md' }, sourceMode: mode === 'external' ? 'external' : 'library' };
   const context = vm.createContext({
+    appState: { isTauri: mode === 'saved-native' },
     getActiveTab: () => tab,
     ensureMarkdownSavedBeforeContinue: async () => { calls.push('converged'); return mode !== 'draft-blocked'; },
     invoke: async (command, args) => {
       assert.equal(command, 'export_markdown_file'); assert.equal(args.itemId, 1);
-      calls.push('picker'); if (mode === 'failed') throw Error('full'); return mode === 'saved';
+      calls.push('picker'); if (mode === 'failed') throw Error('full'); return mode === 'saved' || mode === 'saved-native';
     },
     setStatus: (value, type) => calls.push(type),
     showToast: () => calls.push('toast'),
@@ -21,6 +22,7 @@ for (const mode of ['cancel', 'saved', 'failed', 'draft-blocked', 'external']) {
   await vm.runInContext(`${source}\nexportActiveMarkdown()`, context);
   if (mode === 'cancel') assert.deepEqual(calls, ['converged', 'picker']);
   if (mode === 'saved') assert.deepEqual(calls, ['converged', 'picker', 'ok', 'toast']);
+  if (mode === 'saved-native') assert.deepEqual(calls, ['converged', 'picker', 'ok']);
   if (mode === 'failed') assert.deepEqual(calls, ['converged', 'picker', 'error']);
   if (mode === 'draft-blocked') assert.deepEqual(calls, ['converged']);
   if (mode === 'external') assert.deepEqual(calls, ['warn']);

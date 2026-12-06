@@ -8661,6 +8661,14 @@
         z-index: 500;
       }
 
+      .toast.open.has-action {
+        pointer-events: auto;
+      }
+
+      .toast.has-action button {
+        margin-inline-start: 10px;
+      }
+
       .toast.open {
         opacity: 1;
       }
@@ -10378,16 +10386,98 @@
       }
 
       let toastTimer = null;
+      let offerSystemNotifications = false;
+      let notificationPermissionFeedback = null;
+      const desktopPermissionKeys = {
+        banner_enabled: "markdown.notificationBannerEnabled",
+        notifications_enabled: "markdown.notificationAllowed",
+        settings_required: "markdown.notificationSettingsRequired",
+        unavailable: "markdown.notificationPermissionUnavailable"
+      };
+
+      function canShowDesktopToast() {
+        const tab = getActiveTab();
+        return Boolean(els.toast) && document.visibilityState !== "hidden" &&
+          tab?.preview?.fileType !== "html" && !isRuntimeHostTab(tab) &&
+          !els.appShell.classList.contains("runtime-focus-mode") &&
+          !els.appShell.classList.contains("native-audience-mode");
+      }
+
+      function showDesktopToast(message, options) {
+        return canShowDesktopToast() ? showToast(message, options) : null;
+      }
+
+      function acknowledgeDesktopPermissionOffer(button) {
+        if (!button) return;
+        window.requestAnimationFrame(() => {
+          if (!button.isConnected || !button.getClientRects().length ||
+              !canShowDesktopToast()) return;
+          void invoke("desktop_notification_offer_shown").catch(() => {});
+        });
+      }
+
+      window.__NUTBOOK_DESKTOP_PERMISSION_OFFER__ = () => {
+        if (els.exportScrim?.classList.contains("open") ||
+            (els.toast?.classList.contains("open") && els.toast.querySelector("button"))) return;
+        const toast = showDesktopToast(t("markdown.notificationOffer"), {
+          duration: 9000,
+          action: {
+            label: t("markdown.enableSystemNotifications"),
+            async run() {
+              const status = await invoke("request_desktop_notification_permission").catch(() => "unavailable");
+              showDesktopToast(t(desktopPermissionKeys[status]), {
+                duration: 7000,
+                action: ["banner_enabled", "notifications_enabled"].includes(status) ? undefined : {
+                  label: t("markdown.openNotificationSettings"),
+                  run: () => invoke("open_desktop_notification_settings").catch(error => showDesktopToast(normalizeError(error)))
+                }
+              });
+            }
+          }
+        });
+        acknowledgeDesktopPermissionOffer(toast?.querySelector("button"));
+      };
+
+      window.__NUTBOOK_DESKTOP_MESSAGE__ = ({ id, message }) => {
+        if (!canShowDesktopToast()) {
+          void invoke("deliver_desktop_notification_in_system", { id }).catch(() => {});
+          return;
+        }
+        showToast(message, {
+          duration: 7000,
+          action: {
+            label: t("markdown.openDesktopMessage"),
+            run: () => invoke("open_desktop_notification", { id }).catch(error => {
+              showDesktopToast(normalizeError(error));
+            })
+          }
+        });
+      };
 
       function showToast(message, options = {}) {
         if (!els.toast) return;
         els.toast.style.top = options.topbar ? `${document.querySelector(".topbar")?.getBoundingClientRect().top + 22 || 50}px` : "50%";
         els.toast.textContent = message;
+        els.toast.classList.toggle("has-action", Boolean(options.action));
+        if (options.action) {
+          const action = document.createElement("button");
+          action.type = "button";
+          action.className = "export-action-button";
+          action.textContent = options.action.label;
+          action.addEventListener("click", () => {
+            els.toast.classList.remove("open");
+            action.remove();
+            options.action.run();
+          }, { once: true });
+          els.toast.append(action);
+        }
         els.toast.classList.add("open");
         if (toastTimer) clearTimeout(toastTimer);
         toastTimer = window.setTimeout(() => {
           els.toast.classList.remove("open");
+          els.toast.querySelector("button")?.remove();
         }, options.duration || 1400);
+        return els.toast;
       }
 
       // B3：标题语义统一由 `window.NutbookDocumentTitle`（src/markdown-document-title.js
@@ -18746,6 +18836,9 @@
         const exportErrorBanner = appState.exportErrorMessage
           ? `<div class="export-error-banner" role="alert">${escapeHtml(appState.exportErrorMessage)}</div>`
           : "";
+        const permissionFeedback = notificationPermissionFeedback
+          ? `<div class="export-engine-status" role="status">${escapeHtml(t(desktopPermissionKeys[notificationPermissionFeedback]))}</div>`
+          : "";
         const splitPrompt = appState.exportPendingLongImageSplitPayload
           ? `<div class="export-split-prompt" role="alert"><span class="export-split-prompt-icon">!</span><span>${escapeHtml(t("markdown.exportLongImageSplitPrompt"))}</span></div>`
           : "";
@@ -18758,11 +18851,31 @@
             <div class="settings-tabbar export-format-tabbar">${tab("html", "HTML")}${tab("pdf", "PDF")}${tab("image", t("markdown.exportLongImage"))}</div>
             ${activePanel}
             ${exportErrorBanner}
+            ${permissionFeedback}
             ${splitPrompt}
-            <div class="export-actions">${actionButtons}</div>
+            <div class="export-actions">
+              ${offerSystemNotifications && !appState.exportInProgress ? `<button class="export-action-button" type="button" data-enable-system-notifications>${escapeHtml(t("markdown.enableSystemNotifications"))}</button>` : ""}
+              ${["settings_required", "unavailable"].includes(notificationPermissionFeedback) ? `<button class="export-action-button" type="button" data-open-notification-settings>${escapeHtml(t("markdown.openNotificationSettings"))}</button>` : ""}
+              ${actionButtons}
+            </div>
           </div>`;
         els.exportScrim.querySelectorAll("[data-export-cancel]").forEach((node) => node.addEventListener("click", closeMarkdownExportDialog));
         els.exportScrim.querySelector("[data-export-submit]")?.addEventListener("click", exportActiveMarkdownSelectedFormat);
+        els.exportScrim.querySelector("[data-open-notification-settings]")?.addEventListener("click", () => {
+          invoke("open_desktop_notification_settings").catch(error => showToast(normalizeError(error)));
+        });
+        const permissionButton = els.exportScrim.querySelector("[data-enable-system-notifications]");
+        acknowledgeDesktopPermissionOffer(permissionButton);
+        permissionButton?.addEventListener("click", async (event) => {
+          const button = event.currentTarget;
+          button.disabled = true;
+          offerSystemNotifications = false;
+          const status = await invoke("request_desktop_notification_permission").catch(() => "unavailable");
+          if (!button.isConnected) return;
+          notificationPermissionFeedback = status;
+          renderMarkdownExportDialog();
+          els.exportScrim.querySelector("[data-open-notification-settings], [data-export-submit]")?.focus();
+        });
         els.exportScrim.querySelector("[data-export-split-cancel]")?.addEventListener("click", () => { appState.exportPendingLongImageSplitPayload = null; renderMarkdownExportDialog(); });
         els.exportScrim.querySelector("[data-export-split-confirm]")?.addEventListener("click", exportPendingMarkdownLongImageSplit);
         els.exportScrim.querySelectorAll("[data-export-format]").forEach((node) => node.addEventListener("click", () => { appState.exportErrorMessage = ""; appState.exportPendingLongImageSplitPayload = null; appState.exportActiveFormat = node.dataset.exportFormat || "html"; renderMarkdownExportDialog(); }));
@@ -25746,7 +25859,7 @@ if (!chipTipController) {
           const exported = await invoke("export_markdown_file", { itemId: tab.id });
           if (!exported) return;
           setStatus(markdownExportedStatus(tab.item.fileName), "ok");
-          showToast("导出成功");
+          if (!appState.isTauri) showToast("导出成功");
         } catch (error) {
           setStatus(`导出失败：${normalizeError(error)}`, "error");
         }
@@ -26124,6 +26237,11 @@ if (!chipTipController) {
         }
         const ready = await ensureMarkdownSavedBeforeContinue(tab);
         if (!ready) return;
+        notificationPermissionFeedback = null;
+        offerSystemNotifications = appState.isTauri
+          ? await invoke("desktop_notification_offer").catch(() => false)
+          : false;
+        if (tab !== getActiveTab()) return;
         appState.exportActiveFormat = "html";
         appState.exportHtmlMode = "reading";
         appState.exportExpandedTemplates = false;
@@ -26180,7 +26298,7 @@ if (!chipTipController) {
               : `${t("markdown.exportHtmlSuccessPrefix")}${tab.item.fileName}`,
             warningCount > 0 ? "warn" : "ok"
           );
-          showToast(warningCount > 0 ? formatTranslation("markdown.exportWithWarnings", { count: warningCount }) : t("markdown.exportSuccess"));
+          if (!appState.isTauri) showToast(warningCount > 0 ? formatTranslation("markdown.exportWithWarnings", { count: warningCount }) : t("markdown.exportSuccess"));
           const fallbackCount = Array.isArray(response?.diagnostics) ? response.diagnostics.filter((entry) => entry.code === "content-preserving-fallback").length : 0;
           if (fallbackCount > 0) {
             setStatus([warningCount > 0 ? formatTranslation("markdown.exportImagesWarning", { count: warningCount }) : "", formatTranslation("markdown.exportLayoutFallback", { count: fallbackCount })].filter(Boolean).join(" · "), "warn");
@@ -26197,7 +26315,7 @@ if (!chipTipController) {
           appState.exportErrorMessage = `${t("markdown.exportHtmlFailedPrefix")}${message}`;
           renderMarkdownExportDialog();
           setStatus(`${t("markdown.exportHtmlFailedPrefix")}${message}`, "error");
-          showToast(`${t("markdown.exportHtmlFailedPrefix")}${message}`);
+          if (!appState.isTauri) showToast(`${t("markdown.exportHtmlFailedPrefix")}${message}`);
         }
       }
 
@@ -26216,6 +26334,7 @@ if (!chipTipController) {
       async function exportActiveMarkdownPdf() {
         const tab = getActiveTab();
         if (!tab || tab.preview?.fileType !== "markdown" || appState.exportInProgress) return;
+        offerSystemNotifications = false;
         appState.exportInProgress = true;
         renderMarkdownExportDialog();
         try {
@@ -26232,15 +26351,20 @@ if (!chipTipController) {
           renderMarkdownExportDialog();
           const warningCount = Array.isArray(response?.warnings) ? response.warnings.length : 0;
           setStatus(`${t("markdown.exportPdfSuccessPrefix")}${tab.item.fileName}`, warningCount > 0 ? "warn" : "ok");
-          showToast(warningCount > 0 ? formatTranslation("markdown.exportWithWarnings", { count: warningCount }) : t("markdown.exportSuccess"));
+          if (!appState.isTauri) {
+            showToast(warningCount > 0 ? formatTranslation("markdown.exportWithWarnings", { count: warningCount }) : t("markdown.exportSuccess"));
+          }
         } catch (error) {
           appState.exportInProgress = false;
           const code = error?.code || error?.error?.code || "";
+          if (code === "EXPORT_CANCELLED") {
+            renderMarkdownExportDialog();
+            return;
+          }
           const message = code === "EXPORT_ENGINE_UNAVAILABLE" ? t("markdown.exportEngineUnavailable") : normalizeError(error);
           appState.exportErrorMessage = `${t("markdown.exportPdfFailedPrefix")}${message}`;
           renderMarkdownExportDialog();
           setStatus(`${t("markdown.exportPdfFailedPrefix")}${message}`, "error");
-          showToast(`${t("markdown.exportPdfFailedPrefix")}${message}`);
         }
       }
 
@@ -26310,7 +26434,7 @@ if (!chipTipController) {
           hideExportProgress();
           const warningCount = Array.isArray(response?.warnings) ? response.warnings.length : 0;
           setStatus(`${t("markdown.exportLongImageSuccessPrefix")}${tab.item.fileName}`, warningCount > 0 ? "warn" : "ok");
-          showToast(warningCount > 0 ? formatTranslation("markdown.exportWithWarnings", { count: warningCount }) : t("markdown.exportSuccess"));
+          if (!appState.isTauri) showToast(warningCount > 0 ? formatTranslation("markdown.exportWithWarnings", { count: warningCount }) : t("markdown.exportSuccess"));
         } catch (error) {
           hideExportProgress();
           const code = error?.code || error?.error?.code || "";
@@ -26358,7 +26482,7 @@ if (!chipTipController) {
           const warningCount = Array.isArray(response?.warnings) ? response.warnings.length : 0;
           const splitSuccessMessage = response?.partCount > 1 ? formatTranslation("markdown.exportLongImageSplitSuccess", { count: response.partCount }) : "";
           setStatus(splitSuccessMessage || `${t("markdown.exportLongImageSuccessPrefix")}${tab.item.fileName}`, warningCount > 0 ? "warn" : "ok");
-          showToast(splitSuccessMessage || (warningCount > 0 ? formatTranslation("markdown.exportWithWarnings", { count: warningCount }) : t("markdown.exportSuccess")));
+          if (!appState.isTauri) showToast(splitSuccessMessage || (warningCount > 0 ? formatTranslation("markdown.exportWithWarnings", { count: warningCount }) : t("markdown.exportSuccess")));
         } catch (error) {
           if (split) hideExportProgress();
           appState.exportInProgress = false;
@@ -27956,6 +28080,88 @@ if (!chipTipController) {
           settleExternalOpenPromptNavigation();
         }
       }
+
+      let desktopReviewsReady = false;
+      let loadingDesktopReviews = false;
+
+      let startupReviewSummaryInFlight = false;
+      let startupReviewSummaryShown = false;
+
+      window.__NUTBOOK_DESKTOP_REVIEW_SUMMARY__ = count => {
+        if (startupReviewSummaryInFlight || startupReviewSummaryShown ||
+            !externalOpenCoordinator.initialDrainComplete || externalOpenCoordinator.draining) return;
+        const toast = showDesktopToast(
+          nutsCopy(`有 ${count} 份 NUTS 稿件待审`, `${count} NUTS drafts awaiting review`), { duration: 7000 });
+        if (!toast) return;
+        const content = toast.firstChild;
+        startupReviewSummaryInFlight = true;
+        window.requestAnimationFrame(async () => {
+          try {
+            if (toast.firstChild === content && toast.classList.contains("open") &&
+                canShowDesktopToast() && !externalOpenCoordinator.draining) {
+              startupReviewSummaryShown = await invoke("desktop_review_summary_shown", { count }).catch(() => false);
+            }
+          } finally {
+            startupReviewSummaryInFlight = false;
+          }
+        });
+      };
+
+      window.__NUTBOOK_DESKTOP_REVIEWS__ = async () => {
+        if (!desktopReviewsReady || loadingDesktopReviews) return;
+        loadingDesktopReviews = true;
+        const dialog = document.getElementById("nutsReviewDialog");
+        try {
+          while (!dialog.open) {
+            const request = await invoke("desktop_review_next");
+            if (typeof request?.id !== "string" || typeof request.issueId !== "string"
+              || !Number.isSafeInteger(request.version) || request.version < 1) return;
+            const { id, issueId, version } = request;
+            const issue = (await invoke("nuts_list")).find(entry => entry.id === issueId);
+            const draft = issue && (await invoke("nuts_drafts", { issueId })).find(entry => entry.version === version);
+            if (!draft || issue.archived_at || issue.status !== "review" || issue.latest_version !== version) {
+              showToast(nutsCopy("这版稿件已不在待审状态。", "This draft is no longer awaiting review."));
+              continue;
+            }
+            const previous = getActiveTab();
+            if (previous?.preview?.fileType === "markdown") {
+              if (!convergePendingMarkdownTitle(previous)) return await invoke("desktop_review_clear_intents");
+              captureActiveMarkdownDraft();
+              if (isMarkdownTabDirty(previous)) {
+                const choice = await confirmMarkdownUnsavedClose(previous.item.fileName);
+                if (choice === "continue" || previous !== getActiveTab()) return await invoke("desktop_review_clear_intents");
+                if (choice === "save") {
+                  const saved = await saveMarkdownTab(previous, { renderAfter: false });
+                  if (!saved || isMarkdownTabDirty(previous)) return await invoke("desktop_review_clear_intents");
+                }
+                if (choice === "discard") {
+                  destroyMarkdownEditorSession(previous.id);
+                  previous.draft = previous.markdownBaseline ?? previous.preview.raw ?? "";
+                  previous.isDirty = false;
+                }
+              }
+            }
+            if (getActiveTab() !== previous) return await invoke("desktop_review_clear_intents");
+            await activateNutsTab(issue);
+            if (getActiveTab()?.nutsIssueId !== issueId) return await invoke("desktop_review_clear_intents");
+            await window.openNutbookNutsReview({
+              invoke, copy: nutsCopy, markdownToHtml, wireExport: wireNutsMarkdownExport,
+              issueId, version, markdown: draft.markdown, canEdit: true, pointerOpened: false,
+              onQueued: loadNutsIssues
+            });
+            if (dialog.open && getActiveTab()?.nutsIssueId === issueId) {
+              await invoke("desktop_review_opened", { id, issueId, version });
+            }
+          }
+        } catch (error) {
+          await invoke("desktop_review_clear_intents").catch(() => false);
+          showDesktopToast(normalizeError(error));
+        } finally {
+          loadingDesktopReviews = false;
+        }
+      };
+
+      document.getElementById("nutsReviewDialog").addEventListener("close", window.__NUTBOOK_DESKTOP_REVIEWS__);
 
       async function openNutsIssue(id) {
         const issue = (await invoke("nuts_list")).find(entry => entry.id === id);
@@ -30900,6 +31106,7 @@ if (!chipTipController) {
         subscribed: false,
         watermark: 0,
         draining: false,
+        initialDrainComplete: false,
         pendingPump: false,
         promptActive: false,
         promptPaused: false,
@@ -31014,6 +31221,8 @@ if (!chipTipController) {
           ]);
           await invoke("external_open_ready");
           externalOpenCoordinator.readyReached = true;
+          desktopReviewsReady = true;
+          void window.__NUTBOOK_DESKTOP_REVIEWS__();
           externalOpenCoordinator.bridgeError = null;
           stopExternalOpenDrainFallback();
           await pumpExternalOpenInbox();
@@ -31077,6 +31286,7 @@ if (!chipTipController) {
               await handleExternalOpenRequest(request);
             }
           }
+          externalOpenCoordinator.initialDrainComplete = true;
         } finally {
           externalOpenCoordinator.draining = false;
           if (externalOpenCoordinator.pendingPump) {

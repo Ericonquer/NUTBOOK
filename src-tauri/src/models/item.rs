@@ -459,6 +459,8 @@ pub struct ExportMarkdownLongImageResponse {
     pub warnings: Vec<String>,
     pub exported: bool,
     pub part_count: Option<u32>,
+    #[serde(skip)]
+    pub output_paths: Vec<std::path::PathBuf>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

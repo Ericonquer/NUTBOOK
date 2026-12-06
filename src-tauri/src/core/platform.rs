@@ -30,6 +30,34 @@ pub fn open_path(path: &Path) -> std::io::Result<()> {
     }
 }
 
+pub fn reveal_file(path: &Path) -> std::io::Result<()> {
+    if !path.is_file() {
+        return Err(std::io::Error::other("file no longer exists"));
+    }
+    #[cfg(target_os = "macos")]
+    let status = command("open").arg("-R").arg(path).status()?;
+    #[cfg(windows)]
+    let status = {
+        use std::os::windows::process::CommandExt;
+
+        // Explorer expects its verb and target as /select,"<path>".
+        // Win32 filenames cannot contain a quote, so delimit the path directly.
+        let mut argument = std::ffi::OsString::from("/select,\"");
+        argument.push(path);
+        argument.push("\"");
+        command("explorer.exe").raw_arg(argument).status()?
+    };
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let status = command("xdg-open")
+        .arg(path.parent().ok_or_else(|| std::io::Error::other("file has no parent directory"))?)
+        .status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(std::io::Error::other("could not show file"))
+    }
+}
+
 #[cfg(windows)]
 pub fn recycle(path: &Path) -> std::io::Result<()> {
     use std::os::windows::ffi::OsStrExt;

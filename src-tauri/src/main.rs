@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod quick_capture;
+use nutbook_backend::core::desktop_notifications;
 
 use std::{fs, io, io::{BufRead, BufReader, Read, Write}, net::TcpListener, path::PathBuf, sync::Mutex, time::Duration};
 
@@ -158,6 +159,7 @@ async fn finalize_update_restart_command(app: tauri::AppHandle, webview: tauri::
 fn set_native_ui_language(app: tauri::AppHandle, webview: tauri::Webview, language: String) -> Result<(), String> {
     let english = language == "en-US";
     commands::context_menu::set_native_ui_language(app.clone(), webview, language)?;
+    desktop_notifications::localize(&app, english);
     if let Some(menu) = app.try_state::<quick_capture::CaptureMenu>() {
         menu.localize(english).map_err(|e| e.to_string())?;
     }
@@ -217,6 +219,17 @@ mod tests {
 }
 
 fn main() {
+    #[cfg(windows)]
+    {
+        let mut arguments = std::env::args_os().skip(1);
+        if arguments.next().is_some_and(|argument| argument == "--configure-notification-shortcut") {
+            let result = arguments.next().filter(|_| arguments.next().is_none())
+                .ok_or_else(|| "Expected Start menu shortcut".to_string())
+                .and_then(|path| desktop_notifications::configure_windows_notification_shortcut(&PathBuf::from(path)));
+            std::process::exit(if result.is_ok() { 0 } else { 1 });
+        }
+        desktop_notifications::prepare_windows_process();
+    }
     // PR B（5.1）：先收集 argv 中的外部打开路径；Windows 下若已有存活实例，
     // 经本地 IPC 整体转交后同步退出（不创建第二个主窗口、不走退出确认链路）。
     let cold_start_paths = collect_external_open_argv_paths();
@@ -466,9 +479,11 @@ fn main() {
             app.manage(HtmlEditAppExitState::default());
             #[cfg(target_os = "macos")]
             app.manage(nutbook_backend::core::macos_update::StagedUpdate::default());
+            desktop_notifications::setup(app.handle());
             if let Err(error) = quick_capture::install(app.handle()) {
                 eprintln!("NUTBOOK quick capture setup: {error}");
             }
+            desktop_notifications::start_review_watcher(app.handle());
             #[cfg(target_os = "macos")]
             nutbook_backend::core::html_runtime::install_html_runtime_minimize_observer(app.handle());
             Ok(())
@@ -746,6 +761,16 @@ fn main() {
             commands::preview::export_markdown_file,
             commands::preview::export_markdown_html,
             commands::preview::export_markdown_pdf,
+            desktop_notifications::desktop_notification_offer,
+            desktop_notifications::desktop_notification_offer_shown,
+            desktop_notifications::request_desktop_notification_permission,
+            desktop_notifications::open_desktop_notification_settings,
+            desktop_notifications::open_desktop_notification,
+            desktop_notifications::deliver_desktop_notification_in_system,
+            desktop_notifications::desktop_review_next,
+            desktop_notifications::desktop_review_clear_intents,
+            desktop_notifications::desktop_review_opened,
+            desktop_notifications::desktop_review_summary_shown,
             commands::html_export::inspect_html_export,
             commands::html_export::export_html_presentation,
             commands::html_export::cancel_html_export,

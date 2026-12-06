@@ -44,6 +44,7 @@ pub mod display_layout;
 pub mod markdown_save_as;
 
 pub mod platform;
+pub mod desktop_notifications;
 pub mod content_resource;
 
 pub mod nuts;

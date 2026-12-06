@@ -1406,7 +1406,7 @@ fn launch_system_browser_export_via_open(
     };
 
     let output = crate::core::platform::command("open")
-        .arg("-n")
+        .args(["-g", "-n"])
         .arg(&app_bundle_path)
         .arg("--args")
         .args(args)
