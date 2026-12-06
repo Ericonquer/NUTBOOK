@@ -58,6 +58,11 @@
       "resources/export-templates/": "export-templates/",
       "generated-resources/publishing-runtime/": "publishing-runtime/"
     },
+    "windows": {
+      "nsis": {
+        "installerHooks": "desktop-notifications.nsh"
+      }
+    },
     "macOS": {
       "signingIdentity": "-"
     },

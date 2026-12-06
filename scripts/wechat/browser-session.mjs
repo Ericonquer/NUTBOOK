@@ -6,7 +6,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {applicationBundle,launchMacApplication,closeBrowserEndpoint} from './mac-application.mjs';
 import {readJournal,atomicJson} from './job-store.mjs';
 export function createBrowserSession({chromium,executablePath,directory,rememberLogin,signal,progress=()=>{},onMode=()=>{},homeUrl='https://mp.weixin.qq.com/',isAuthenticated=url=>new URL(url).pathname.includes('/cgi-bin/home'),waitForAuthentication}){
- let context=null,owner=null,closed=false,switching=false,memoryState,authenticated=false;
+ let context=null,owner=null,closed=false,switching=false,visible=false,memoryState,authenticated=false;
  let external=null,externalProfile=null,ephemeralProfile=null,opening=null,stopping=null,closing=null;
  let finish;const finished=new Promise(resolve=>{finish=resolve;});
  const assertOpen=()=>{if(closed||signal?.aborted)throw Error('CANCELLED');};
@@ -69,7 +69,7 @@ export function createBrowserSession({chromium,executablePath,directory,remember
    }else if(rememberLogin)next=await chromium.launchPersistentContext(join(directory,'profile'),options);
    else{spawned=await chromium.launch(options);try{next=await spawned.newContext({...(!headless?{viewport:null}:{}),...(memoryState?{storageState:memoryState}:{})});}catch(error){await spawned.close();throw error;}}
    if(closed||signal?.aborted){if(external)await stopCurrent();else{await next.close();await spawned?.close();}throw Error('CANCELLED');}
-   context=next;owner=next.browser()||spawned;
+   context=next;owner=next.browser()||spawned;visible=!headless;
    if(memoryState&&(rememberLogin||external)){
     await next.addCookies(memoryState.cookies||[]);
    }
@@ -95,10 +95,15 @@ export function createBrowserSession({chromium,executablePath,directory,remember
   if(rememberLogin)await atomicJson(join(directory,'auth.json'),await context.storageState());
   await page.close();progress({stage:'connected'});return context;
  }
- async function show(){
+ async function show(requestedPage){
   assertOpen();
-  const pages=context.pages();const target=pages.at(-1)?.url()||homeUrl;
-  await launch(false);const page=await context.newPage();await page.goto(target,{waitUntil:'domcontentloaded'});await page.bringToFront();
+  const existing=requestedPage||context?.pages().at(-1);
+  if(visible&&existing){await existing.bringToFront();return existing;}
+  const target=existing?.url()||homeUrl;
+  if(!visible)await launch(false);
+  const page=await context.newPage();
+  await page.goto(target,{waitUntil:'domcontentloaded'});await page.bringToFront();
+  return page;
  }
  return {get context(){return context;},connect,show,close:stop,waitForClose:()=>finished,dispose:()=>signal?.removeEventListener('abort',abort)};
 }

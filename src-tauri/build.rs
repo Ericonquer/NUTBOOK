@@ -2,6 +2,12 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rerun-if-changed=src/quick_capture/macos.c");
         println!("cargo:rustc-link-lib=framework=Carbon");
+        println!("cargo:rerun-if-changed=src/core/desktop_notifications.m");
+        println!("cargo:rustc-link-lib=framework=UserNotifications");
+        cc::Build::new()
+            .file("src/core/desktop_notifications.m")
+            .flag("-fobjc-arc")
+            .compile("nutbook_desktop_notifications");
         cc::Build::new().file("src/quick_capture/macos.c").compile("nut_capture");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {

@@ -16,6 +16,16 @@ $actualVersion = $app.VersionInfo.ProductVersion
 if ($actualVersion -notmatch ('^' + [regex]::Escape($expectedVersion) + '(\.0)?$')) {
   throw "Installed application version mismatch: $actualVersion != $expectedVersion"
 }
+$toastClsid = '{C796F822-E283-4FBF-9749-6FEB8CE848E3}'
+$toastAumid = 'Registry::HKEY_CLASSES_ROOT\AppUserModelId\com.hayley.nutbook'
+$toastClass = "Registry::HKEY_CLASSES_ROOT\CLSID\$toastClsid\LocalServer32"
+$toastCommand = '"' + $app.FullName + '" --toast-activation'
+if ((Get-ItemPropertyValue -LiteralPath $toastAumid -Name 'CustomActivator') -ne $toastClsid) {
+  throw 'Installed Windows toast AUMID does not point to the NUTBOOK COM activator'
+}
+if ((Get-Item -LiteralPath $toastClass).GetValue('') -ne $toastCommand) {
+  throw 'Installed Windows toast COM activator does not point to the installed NUTBOOK app'
+}
 $record = [ordered]@{
   commit = $env:GITHUB_SHA
   version = $expectedVersion
@@ -24,6 +34,7 @@ $record = [ordered]@{
   installerBytes = $installer.Length
   installedAppSha256 = (Get-FileHash $app.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   installedAppVersion = $actualVersion
+  toastActivationRegistration = $true
   installedBytes = (Get-ChildItem $install -Recurse -File | Measure-Object Length -Sum).Sum
 }
 $record | ConvertTo-Json | Set-Content (Join-Path $ReportDirectory 'installer.json') -Encoding utf8

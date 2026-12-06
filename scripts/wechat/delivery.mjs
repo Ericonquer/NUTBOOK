@@ -35,7 +35,7 @@ export function readUploadResult(response) {
 }
 
 const bodySelector = '.rich_media_content .ProseMirror';
-const titleSelector = '[name=title] .ProseMirror';
+export const titleSelector = '[name=title] .ProseMirror';
 
 export async function waitForDraftEditor(page) {
   // A saved draft can disappear outside Nutbook; distinguish that terminal page from slow loading.

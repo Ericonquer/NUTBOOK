@@ -1,4 +1,4 @@
-use std::{fs::{self, OpenOptions}, io::Write, path::PathBuf};
+use std::{fs, io::Write, path::PathBuf};
 
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 
@@ -306,16 +306,17 @@ pub fn write_editable_html_copy(
     if target.exists() {
         return Ok(copy_response(&state, library.id, &target, "already_exists", 0, 0, 0)?);
     }
-    let mut output = match OpenOptions::new().write(true).create_new(true).open(&target) {
-        Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-            return Ok(copy_response(&state, library.id, &target, "already_exists", 0, 0, 0)?);
+    let parent = target.parent().ok_or(AppError::InvalidParams)?;
+    let mut staged = tempfile::NamedTempFile::new_in(parent).map_err(|_| AppError::IoError)?;
+    staged.write_all(payload.protocolized_html.as_bytes()).map_err(|_| AppError::IoError)?;
+    staged.as_file().sync_all().map_err(|_| AppError::IoError)?;
+    match staged.persist_noclobber(&target) {
+        Ok(_) => copy_response(&state, library.id, &target, "created", payload.text_count, payload.image_count, payload.background_image_count),
+        Err(error) if error.error.kind() == std::io::ErrorKind::AlreadyExists => {
+            copy_response(&state, library.id, &target, "already_exists", 0, 0, 0)
         }
-        Err(_) => return Err(AppError::IoError),
-    };
-    output.write_all(payload.protocolized_html.as_bytes()).map_err(|_| AppError::IoError)?;
-    output.sync_all().map_err(|_| AppError::IoError)?;
-    copy_response(&state, library.id, &target, "created", payload.text_count, payload.image_count, payload.background_image_count)
+        Err(_) => Err(AppError::IoError),
+    }
 }
 
 fn copy_response(state: &AppState, library_id: i64, path: &std::path::Path, status: &str, text_count: u32, image_count: u32, background_image_count: u32) -> Result<WriteEditableHtmlCopyResponse, AppError> {

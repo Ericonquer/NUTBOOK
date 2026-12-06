@@ -85,6 +85,17 @@ fn open(data_dir: &Path) -> Result<Connection> {
             issue_id TEXT NOT NULL, version INTEGER NOT NULL, token TEXT UNIQUE NOT NULL,
             markdown TEXT NOT NULL, PRIMARY KEY(issue_id, version)
         );
+        CREATE TABLE IF NOT EXISTS nuts_review_notification_events (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            issue_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            UNIQUE(issue_id, version)
+        );
+        CREATE TRIGGER IF NOT EXISTS nuts_notify_review_after_submit AFTER INSERT ON drafts
+            BEGIN
+                INSERT OR IGNORE INTO nuts_review_notification_events (issue_id, version)
+                VALUES (NEW.issue_id, NEW.version);
+            END;
         CREATE TABLE IF NOT EXISTS nuts_draft_images (
             issue_id TEXT NOT NULL, version INTEGER NOT NULL, name TEXT NOT NULL,
             bytes BLOB NOT NULL, PRIMARY KEY(issue_id, version, name)
@@ -285,6 +296,57 @@ pub fn set_archived(data_dir: &Path, id: &str, archived: bool) -> Result<()> {
         return Err("Only a completed issue can be archived, and only an archived issue can be restored".into());
     }
     Ok(())
+}
+
+pub(crate) struct PendingReviewNotification {
+    pub issue_id: String,
+    pub title: String,
+    pub version: i64,
+}
+
+pub(crate) fn prepare_review_notifications(data_dir: &Path) -> Result<()> {
+    open(data_dir).map(|_| ())
+}
+
+pub(crate) fn review_notifications(
+    data_dir: &Path,
+    after: Option<i64>,
+) -> Result<(i64, Vec<PendingReviewNotification>)> {
+    let mut db = Connection::open_with_flags(
+        data_dir.join("nuts.sqlite3"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ).map_err(|error| error.to_string())?;
+    db.busy_timeout(Duration::from_secs(3)).map_err(|error| error.to_string())?;
+    let tx = db.transaction().map_err(|error| error.to_string())?;
+    let latest = tx.query_row(
+        "SELECT COALESCE(MAX(seq), 0) FROM nuts_review_notification_events",
+        [], |row| row.get(0),
+    ).map_err(|error| error.to_string())?;
+    let Some(after) = after else { return Ok((latest, Vec::new())); };
+    let mut statement = tx.prepare(
+        "SELECT e.issue_id, i.title, e.version FROM nuts_review_notification_events e
+         JOIN issues i ON i.id = e.issue_id
+         WHERE e.seq > ?1 AND i.status = 'review'
+           AND NOT EXISTS (SELECT 1 FROM nuts_archived_issues a WHERE a.issue_id = i.id)
+           AND e.version = (SELECT MAX(d.version) FROM drafts d WHERE d.issue_id = i.id)
+         ORDER BY e.seq"
+    ).map_err(|error| error.to_string())?;
+    let pending = statement.query_map([after], |row| Ok(PendingReviewNotification {
+        issue_id: row.get(0)?, title: row.get(1)?, version: row.get(2)?,
+    })).map_err(|error| error.to_string())?
+        .collect::<rusqlite::Result<Vec<_>>>().map_err(|error| error.to_string())?;
+    Ok((latest, pending))
+}
+
+pub(crate) fn review_notification_is_current(data_dir: &Path, id: &str, version: i64) -> Result<bool> {
+    let db = Connection::open_with_flags(
+        data_dir.join("nuts.sqlite3"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    ).map_err(|error| error.to_string())?;
+    db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM issues i WHERE i.id = ?1 AND i.status = 'review'
+            AND NOT EXISTS (SELECT 1 FROM nuts_archived_issues a WHERE a.issue_id = i.id)
+            AND ?2 = (SELECT MAX(d.version) FROM drafts d WHERE d.issue_id = i.id))",
+        params![id, version], |row| row.get(0),
+    ).map_err(|error| error.to_string())
 }
 
 pub fn drafts(data_dir: &Path, id: &str) -> Result<Vec<Draft>> {

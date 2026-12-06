@@ -431,7 +431,7 @@ impl Database {
         Ok(migrated)
     }
 
-    fn connection(&self) -> Result<Connection, AppError> {
+    pub(crate) fn connection(&self) -> Result<Connection, AppError> {
         let connection =
             Connection::open(&self.path).map_err(|_| AppError::DatabaseError)?;
         connection

@@ -40,6 +40,7 @@ pub async fn nuts_agent_connect(app: tauri::AppHandle, provider: Option<String>)
 #[tauri::command]
 pub async fn nuts_agent_dispatch(app: tauri::AppHandle, issue_id: String, provider: Option<String>) -> Result<i64, String> {
     use tauri::{Emitter, Manager};
+    crate::core::desktop_notifications::offer_for_task(&app);
     tauri::async_runtime::spawn_blocking(move || {
         let dir = app.state::<AppState>().app_data_dir.clone();
         nuts::agent::dispatch_to(&dir, &issue_id, provider.as_deref().unwrap_or("workbuddy"), |value| { let _ = app.emit("nuts-agent-progress", serde_json::json!({"issue_id":issue_id,"event":value})); })

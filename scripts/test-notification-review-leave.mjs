@@ -1,0 +1,129 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+
+const html = readFileSync('dist/index.html', 'utf8');
+const start = html.indexOf('      let desktopReviewsReady = false;');
+const end = html.indexOf('      async function openNutsIssue(id)', start);
+assert.ok(start >= 0 && end > start);
+const review = html.slice(start, end);
+const issueId = 'f142b536-ee37-40aa-bff9-7c65ec130459';
+const request = {id:`nuts:${issueId}:2`, issueId, version: 2};
+
+async function run({choice, saved = false, sourceMode = 'markdown', allowSwitch = true, actualVersion = 2, queued = request, alreadyReviewing = false, retryExplicitly = false, changedWhileSaving = false}) {
+  const calls = [];
+  const previous = {
+    id: 'source', item: {fileName: 'editing.md'}, preview: {fileType: sourceMode, raw: 'baseline'},
+    draft: 'unsaved text', markdownBaseline: 'baseline', isDirty: true
+  };
+  let onReviewClosed;
+  let dequeues = 0;
+  const reviewDialog = {
+    open: alreadyReviewing,
+    addEventListener: (event, handler) => {
+      assert.equal(event, 'close');
+      onReviewClosed = handler;
+    }
+  };
+  let active = previous;
+  const notifications = Array.isArray(queued) && queued.length ? [...queued] : [queued];
+  let clearedIntents = 0;
+  const context = vm.createContext({
+    window: {openNutbookNutsReview: async ({issueId: id, version}) => {
+      calls.push(['review', id, version]);
+      reviewDialog.open = true;
+    }},
+    document: {getElementById: () => reviewDialog},
+    nutsCopy: text => text,
+    showToast: text => calls.push(['toast', text]),
+    showDesktopToast: text => calls.push(['toast', text]),
+    normalizeError: String,
+    markdownToHtml() {},
+    wireNutsMarkdownExport() {},
+    loadNutsIssues() {},
+    convergePendingMarkdownTitle: () => true,
+    captureActiveMarkdownDraft() {},
+    isMarkdownTabDirty: tab => tab.isDirty,
+    confirmMarkdownUnsavedClose: async () => { calls.push(['confirm']); return choice; },
+    saveMarkdownTab: async tab => {
+      calls.push(['save']);
+      if (saved && !changedWhileSaving) tab.isDirty = false;
+      return saved;
+    },
+    destroyMarkdownEditorSession: id => calls.push(['discard', id]),
+    activateNutsTab: async issue => {
+      if (allowSwitch) active = {nutsIssueId: issue.id};
+    },
+    getActiveTab: () => active,
+    invoke: async (command, args) => {
+      if (command === 'desktop_review_next') {
+        dequeues += 1;
+        return notifications.shift() ?? null;
+      }
+      if (command === 'desktop_review_clear_intents') {
+        clearedIntents += notifications.splice(0).length;
+        return true;
+      }
+      if (command === 'nuts_list') return [{id: issueId, status: 'review', latest_version: actualVersion}];
+      if (command === 'nuts_drafts') return [{version: actualVersion, markdown: '# Draft'}];
+      if (command === 'desktop_review_opened') calls.push(['read', args.id]);
+      else assert.fail(command);
+    }
+  });
+  await vm.runInContext(review + '; desktopReviewsReady = true; window.__NUTBOOK_DESKTOP_REVIEWS__();', context);
+  const dequeuesWithDialogOpen = dequeues;
+  if (alreadyReviewing) {
+    reviewDialog.open = false;
+    assert.equal(typeof onReviewClosed, 'function');
+    await onReviewClosed();
+  }
+  if (retryExplicitly) {
+    await vm.runInContext("window.__NUTBOOK_DESKTOP_REVIEWS__()", context);
+    assert.equal(dequeues, 2, 'the watcher wakeup observes a cleared queue');
+    notifications.push(request);
+    await vm.runInContext("window.__NUTBOOK_DESKTOP_REVIEWS__()", context);
+  }
+  return {calls, previous, dialogOpened: reviewDialog.open, remainedEditing: active === previous, dequeuesWithDialogOpen, clearedIntents};
+}
+
+const continued = await run({choice:'continue'});
+assert.deepEqual(continued.calls, [['confirm']]);
+assert.equal(continued.previous.draft, 'unsaved text');
+assert.equal(continued.remainedEditing, true);
+const failedSave = await run({choice:'save', saved:false});
+assert.deepEqual(failedSave.calls,[['confirm'],['save']]);
+assert.equal(failedSave.remainedEditing, true);
+const discarded = await run({choice:'discard'});
+assert.deepEqual(discarded.calls, [['confirm'],['discard','source'],['review',issueId,2],['read',request.id]]);
+assert.equal(discarded.previous.draft, 'baseline');
+const saved = await run({choice:'save', saved:true});
+assert.deepEqual(saved.calls,[['confirm'],['save'],['review',issueId,2],['read',request.id]]);
+const keptHtml = await run({sourceMode:'html-runtime',allowSwitch:false});
+assert.deepEqual(keptHtml.calls, []);
+assert.equal(keptHtml.remainedEditing, true);
+const outdated = await run({actualVersion:3});
+assert.equal(outdated.dialogOpened,false);
+assert.equal(outdated.calls[0][0],'toast');
+assert.equal(outdated.calls.some(([action])=>action==='read'), false);
+const malformed = await run({queued: []});
+assert.equal(malformed.dequeuesWithDialogOpen, 1);
+assert.deepEqual(malformed.calls, []);
+const queuedWhileReviewing = await run({alreadyReviewing: true, choice: 'save', saved: true});
+assert.equal(queuedWhileReviewing.dequeuesWithDialogOpen, 0);
+assert.deepEqual(queuedWhileReviewing.calls, [['confirm'],['save'],['review',issueId,2],['read',request.id]]);
+const secondRequest = {...request, id: 'second-notification'};
+const consecutive = [request, secondRequest];
+for (const choice of ['continue', 'save']) {
+  const stopped = await run({choice, queued: consecutive});
+  assert.equal(stopped.clearedIntents, 1);
+  assert.equal(stopped.dequeuesWithDialogOpen, 1);
+  assert.equal(stopped.remainedEditing, true);
+  assert.deepEqual(stopped.calls, choice === 'save' ? [['confirm'], ['save']] : [['confirm']]);
+}
+const changedDuringSave = await run({choice: 'save', saved: true, changedWhileSaving: true, queued: consecutive});
+assert.equal(changedDuringSave.clearedIntents, 1);
+assert.equal(changedDuringSave.remainedEditing, true);
+assert.deepEqual(changedDuringSave.calls, [['confirm'], ['save']]);
+const retry = await run({choice: 'continue', queued: consecutive, retryExplicitly: true});
+assert.deepEqual(retry.calls, [['confirm'], ['confirm']]);
+console.log('Review notification regression passed: unsaved edits, cancellation of queued clicks, explicit retry and stale drafts.');

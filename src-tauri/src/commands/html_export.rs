@@ -73,7 +73,7 @@ mod desktop {
             Arc, Mutex,
         },
     };
-    use tauri::Emitter;
+    use tauri::{Emitter, Manager};
 
     struct Job {
         id: String,
@@ -805,8 +805,11 @@ mod desktop {
                 }
             }),
         );
+        use crate::core::desktop_notifications::{self, Task};
+        desktop_notifications::offer_for_task(webview.app_handle());
+        let operation_id = format!("html:{job_id}");
         tauri::async_runtime::spawn_blocking(move || {
-            export_selected(
+            let result = export_selected(
                 &source,
                 &destination.path,
                 &chrome,
@@ -822,7 +825,30 @@ mod desktop {
                         }),
                     );
                 },
-            )
+            );
+            let task = match options {
+                HtmlExportOptions::Pdf { .. } => Task::Pdf,
+                HtmlExportOptions::Png { .. } => Task::Png,
+                HtmlExportOptions::Pptx { .. } => Task::PowerPoint,
+            };
+            let title = source.file_name().and_then(|name| name.to_str()).unwrap_or("HTML");
+            desktop_notifications::record_export(
+                webview.app_handle(), task, &operation_id, title, &result,
+                |path| {
+                    let path = PathBuf::from(path);
+                    if path.is_dir() {
+                        let mut files = std::fs::read_dir(&path).into_iter().flatten().flatten()
+                            .map(|entry| entry.path())
+                            .filter(|file| file.extension().is_some_and(|ext| ext == "png"))
+                            .collect::<Vec<_>>();
+                        files.sort();
+                        (files, &[])
+                    } else {
+                        (vec![path], &[])
+                    }
+                },
+            );
+            result
         })
         .await
         .map_err(|_| AppError::InternalError)?

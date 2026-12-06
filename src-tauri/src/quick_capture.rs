@@ -196,7 +196,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
                     app.exit(0);
                     Ok(())
                 }
-                _ => return,
+                id => {
+                    nutbook_backend::core::desktop_notifications::menu_event(app, id);
+                    return;
+                }
             };
             if let Err(error) = result {
                 eprintln!("NUTBOOK tray action: {error}");
@@ -224,7 +227,10 @@ pub fn install(app: &AppHandle) -> tauri::Result<()> {
     if let Some(icon) = app.default_window_icon() {
         tray = tray.icon(icon.clone());
     }
-    tray.build(app)?;
+    let tray = tray.build(app)?;
+    if let Err(error) = nutbook_backend::core::desktop_notifications::install_menu(app, menu, tray) {
+        eprintln!("NUTBOOK notification menu setup: {error}");
+    }
     let shortcut = platform::register_shortcut(app);
     if let Err(error) = &shortcut {
         eprintln!("NUTBOOK shortcut {KEY_LABEL}: {error}");
