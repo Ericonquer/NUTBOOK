@@ -489,14 +489,20 @@
   }
   async function chooseSave(s, leaving = false) {
     if (s.bridge.chooseSave) return s.bridge.chooseSave({ leaving });
-    const dialog = element('dialog', '', { class: 'formatting-save-dialog', 'aria-labelledby': 'formattingSaveTitle', 'aria-describedby': 'formattingSaveHelp' });
-    dialog.append(element('h3', text('saveChoiceTitle'), { id: 'formattingSaveTitle' }), element('p', text('saveChoiceHelp'), { id: 'formattingSaveHelp' }));
-    const actions = element('div', '', { class: 'formatting-save-actions' });
+    const dialog = element('dialog', '', { class: 'confirm-card formatting-save-dialog', 'aria-labelledby': 'formattingSaveTitle', 'aria-describedby': 'formattingSaveHelp' });
+    dialog.append(
+      element('h3', text('saveChoiceTitle'), { id: 'formattingSaveTitle', class: 'confirm-title' }),
+      element('p', text('saveChoiceHelp'), { id: 'formattingSaveHelp', class: 'confirm-message' })
+    );
+    const actions = element('div', '', { class: 'confirm-actions markdown-close-confirm-actions' });
     const result = new Promise(resolve => {
       const done = choice => { dialog.close(); dialog.remove(); resolve(choice); };
       dialog.addEventListener('cancel', event => { event.preventDefault(); done('continue'); });
       for (const [choice, key] of [['continue', leaving ? 'continueEditing' : 'cancelSave'], ...(leaving ? [['discard', 'discardChanges']] : []), ['copy', 'saveCopy'], ['overwrite', 'overwriteSource']]) {
-        actions.append(button(text(key), () => done(choice)));
+        const action = button(text(key), () => done(choice));
+        action.className = choice === 'overwrite' ? 'button button-primary' : 'button button-secondary';
+        action.removeAttribute('title');
+        actions.append(action);
       }
     });
     dialog.append(actions); s.root.append(dialog); dialog.showModal();

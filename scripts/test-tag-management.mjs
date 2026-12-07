@@ -49,24 +49,66 @@ try{
  if(await page.locator('#tagDiscoveryToggle').getAttribute('aria-expanded')==='false')await page.locator('#tagDiscoveryToggle').click();
  await page.getByRole('button',{name:'选择文件',exact:true}).click();
  await page.locator('[data-batch-file="1"]').check();await page.locator('[data-batch-file="2"]').check();
+ const batchStyle=await page.locator('#tagBatchArea').evaluate(node=>({
+  border:getComputedStyle(node).borderTopWidth,
+  radius:getComputedStyle(node).borderTopLeftRadius,
+  buttons:[...node.querySelectorAll('.tag-batch-controls button')].map(button=>[
+   button.offsetHeight,getComputedStyle(button).borderTopLeftRadius
+  ])
+ }));
+ assert.deepEqual(batchStyle,{border:'1px',radius:'8px',buttons:[[26,'6px'],[26,'6px'],[26,'6px']]});
+ assert.equal(await page.locator('#tagBatchArea [data-tooltip], #tagBatchArea [title], #tagBatchArea [role="tooltip"]').count(),0);
  await page.locator('#tagBatchArea').getByRole('button',{name:'添加标签',exact:true}).click();
- await page.locator('#tagBatchArea').getByRole('checkbox',{name:'备选',exact:true}).check();
- assert.match(await page.locator('.tag-batch-dialog').textContent(),/已选择的 2 个文件/);
+ const intentAboveCount=await page.locator('.tag-batch-summary').evaluate(node=>{
+  const intent=node.querySelector('.tag-batch-intent').getBoundingClientRect();
+  const count=node.querySelector('.tag-batch-count').getBoundingClientRect();
+  return intent.left===count.left && intent.bottom<=count.top;
+ });
+ assert.equal(intentAboveCount,true);
+ const batchDivider=page.locator('.tag-batch-summary');
+ assert.equal(await batchDivider.evaluate(node=>getComputedStyle(node).borderInlineEndWidth),'1px');
+ await page.locator('#tagBatchArea').getByRole('button',{name:'备选',exact:true}).click();
+ assert.match(await page.locator('.tag-batch-count').textContent(),/已选择 2 个文件/);
+ assert.equal(await page.locator('.tag-batch-options input').count(),0);
+ assert.deepEqual(await page.locator('.tag-batch-chip').first().evaluate(node=>[
+  node.offsetHeight,getComputedStyle(node).borderTopLeftRadius
+ ]),[24,'999px']);
+ await page.locator('#tagBatchArea').getByRole('button',{name:'新客户',exact:true}).click();
+ assert.equal(await page.locator('#tagBatchArea').getByRole('button',{name:'确认（2）',exact:true}).isEnabled(),true);
+ assert.equal(await page.locator('#tagBatchArea [data-tooltip], #tagBatchArea [title], #tagBatchArea [role="tooltip"]').count(),0);
+ async function assertBatchMatchesCards() {
+  await page.waitForFunction(()=>{
+   const bar=document.getElementById('tagBatchArea').getBoundingClientRect();
+   const cards=[...document.querySelectorAll('#itemList > .item-card')].map(card=>card.getBoundingClientRect());
+   const row=cards.filter(card=>Math.abs(card.top-cards[0].top)<1);
+   return Math.abs(bar.left-row[0].left)<1 && Math.abs(bar.right-row.at(-1).right)<1;
+  }, null, {timeout:3000});
+ }
+ await assertBatchMatchesCards();
+ await page.setViewportSize({width:640,height:900});
+ await assertBatchMatchesCards();
+ assert.equal(await batchDivider.evaluate(node=>getComputedStyle(node).borderInlineEndWidth),'0px');
+ await page.setViewportSize({width:1280,height:900});
+ await assertBatchMatchesCards();
  await page.screenshot({path:'/tmp/nutbook-tag-batch.png'});
- await page.locator('#tagBatchArea').getByRole('button',{name:'取消',exact:true}).click();
+ assert.equal(await page.locator('#tagBatchArea').getByRole('button',{name:'新客户',exact:true}).evaluate(node=>node===document.activeElement),true);
+ const batchArea=page.locator('#tagBatchArea');
+ await batchArea.getByRole('button',{name:'新客户',exact:true}).press('Escape');
+ assert.equal(await page.locator('#tagBatchArea').getByRole('button',{name:'添加标签',exact:true}).evaluate(node=>node===document.activeElement),true);
  assert.equal(await page.evaluate(()=>mockData.items[1].tags.length),0);
  await page.locator('#tagBatchArea').getByRole('button',{name:'添加标签',exact:true}).click();
- await page.locator('#tagBatchArea').getByRole('checkbox',{name:'备选',exact:true}).check();
+ await page.locator('#tagBatchArea').getByRole('button',{name:'备选',exact:true}).click();
+ await page.locator('#tagBatchArea').getByRole('button',{name:'新客户',exact:true}).click();
  await page.evaluate(()=>window.failNextTagWrite=true);
- await page.locator('#tagBatchArea').getByRole('button',{name:'确认',exact:true}).click();
+ await page.locator('#tagBatchArea').getByRole('button',{name:'确认（2）',exact:true}).click();
  await page.locator('#tagBatchArea').getByRole('alert').filter({hasText:'write failure canary'}).waitFor();
- assert.equal(await page.locator('#tagBatchArea').getByRole('checkbox',{name:'备选',exact:true}).isChecked(),true);
+ assert.equal(await page.locator('#tagBatchArea').getByRole('button',{name:'备选',exact:true}).getAttribute('aria-pressed'),'true');
  assert.deepEqual(await page.evaluate(()=>[...appState.tagBatchSelected]),[1,2]);
- await page.locator('#tagBatchArea').getByRole('button',{name:'确认',exact:true}).click();
- await page.waitForFunction(()=>!appState.tagBatchBusy&&mockData.items[1].tags.length===1);
- assert.deepEqual(await page.evaluate(()=>mockData.items.map(i=>i.tags.map(t=>t.id))),[[1,3],[3],[]]);
+ await page.locator('#tagBatchArea').getByRole('button',{name:'确认（2）',exact:true}).click();
+ await page.waitForFunction(()=>!appState.tagBatchBusy&&mockData.items[1].tags.length===2);
+ assert.deepEqual(await page.evaluate(()=>mockData.items.map(i=>i.tags.map(t=>t.id))),[[1,3],[3,1],[]]);
  await page.locator('#tagBatchArea').getByRole('button',{name:'移除标签',exact:true}).click();
- await page.locator('#tagBatchArea').getByRole('checkbox',{name:'新客户',exact:true}).check();
+ await page.locator('#tagBatchArea').getByRole('button',{name:'新客户',exact:true}).click();
  await page.locator('#tagBatchArea').getByRole('button',{name:'确认',exact:true}).click();
  await page.waitForFunction(()=>!appState.tagBatchBusy&&mockData.items[0].tags.length===1);
  assert.deepEqual(await page.evaluate(()=>mockData.items.map(i=>i.tags.map(t=>t.id))),[[3],[3],[]]);

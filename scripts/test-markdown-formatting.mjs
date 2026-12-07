@@ -171,7 +171,22 @@ try {
   assert.equal(await input.inputValue(),'fresh original','copy content never becomes the next publishing source');
   await input.fill('keep on conflict');
   await page.evaluate(() => { tab.preview.raw = 'external edit'; window.dialogLeave = NutbookFormatting.leave(1); });
-  await page.getByRole('button',{name:'Overwrite original',exact:true}).click();
+  const saveDialog = page.getByRole('dialog', {name:'Save article edits'});
+  assert.equal(await saveDialog.locator('[title], [data-tooltip], [role="tooltip"]').count(),0);
+  const continueEditing = saveDialog.getByRole('button', {name:'Keep editing', exact:true});
+  const overwriteOriginal = saveDialog.getByRole('button', {name:'Overwrite original', exact:true});
+  assert.equal(await continueEditing.evaluate(button => button === document.activeElement), true);
+  assert.deepEqual(await overwriteOriginal.evaluate(button => {
+    const style = getComputedStyle(button);
+    const reference = document.createElement('button');
+    reference.className = 'button button-primary';
+    document.body.append(reference);
+    const sharedStyle = getComputedStyle(reference);
+    const matchesSharedStyle = style.color === sharedStyle.color && style.backgroundColor === sharedStyle.backgroundColor && style.fontSize === sharedStyle.fontSize;
+    reference.remove();
+    return [matchesSharedStyle, getComputedStyle(button.closest('dialog')).borderRadius];
+  }), [true, '20px']);
+  await overwriteOriginal.click();
   assert.equal(await page.evaluate(() => dialogLeave),false,'external source conflict blocks save and leave');
   assert.equal(await input.inputValue(),'keep on conflict');
   await page.evaluate(() => { window.dialogLeave = NutbookFormatting.leave(1); });

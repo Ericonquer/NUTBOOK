@@ -26601,37 +26601,229 @@ if (!chipTipController) {
         if(appState.tagBatchSelected.has(id))appState.tagBatchSelected.delete(id);else appState.tagBatchSelected.add(id);
         appState.lastItemsFingerprint='';appState.inspector.listFingerprint='';renderItems();
       }
-      document.addEventListener('change',event=>{const check=event.target.closest('[data-batch-file]');if(check)toggleBatchFile(Number(check.dataset.batchFile));});
-      let tagBatchFingerprint="";
+      document.addEventListener('change', event => {
+        const check = event.target.closest('[data-batch-file]');
+        if (!check) return;
+        const list = check.closest('#inspectorRows') || els.itemList;
+        const hadFocus = document.activeElement === check;
+        toggleBatchFile(Number(check.dataset.batchFile));
+        if (hadFocus) list.querySelector(`[data-batch-file="${check.dataset.batchFile}"]`)?.focus({ preventScroll: true });
+      });
+
+      let tagBatchFingerprint = '';
+      let tagBatchWidthFrame = 0;
+      let tagBatchGridObserver = null;
+      function scheduleTagBatchCardWidth() {
+        if (tagBatchWidthFrame) return;
+        tagBatchWidthFrame = requestAnimationFrame(() => {
+          tagBatchWidthFrame = 0;
+          const toolbar = document.getElementById('tagBatchArea');
+          if (!appState.tagBatchMode || appState.homeLayout !== 'grid' || toolbar.hidden) return;
+          const first = els.itemList.firstElementChild;
+          if (!first?.matches('.item-card') || !first.offsetWidth) {
+            toolbar.style.removeProperty('--tag-batch-card-width');
+            return;
+          }
+          // The final occupied column can end before the auto-fill grid's content box.
+          let last = first;
+          for (let card = first.nextElementSibling; card && card.offsetTop === first.offsetTop; card = card.nextElementSibling) {
+            last = card;
+          }
+          const width = last.getBoundingClientRect().right - toolbar.getBoundingClientRect().left;
+          if (width > 0) toolbar.style.setProperty('--tag-batch-card-width', `${width}px`);
+        });
+      }
+
       function renderTagBatch() {
-        const root=document.getElementById('tagBatchArea');root.hidden=!appState.tagBatchMode;
-        els.itemList.classList.toggle('tag-batch-selecting',appState.tagBatchMode);
-        if(!appState.tagBatchMode){root.replaceChildren();tagBatchFingerprint='';return;}
-        const visible=new Set(appState.items.map(item=>item.id));
-        if(!appState.tagBatchBusy)appState.tagBatchSelected.forEach(id=>{if(!visible.has(id))appState.tagBatchSelected.delete(id);});
-        const fingerprint=JSON.stringify([appState.language,[...appState.tagBatchSelected],appState.tagBatchOperation,appState.tagBatchBusy,appState.tagBatchError,appState.tags]);
-        if(tagBatchFingerprint===fingerprint&&root.firstChild)return;tagBatchFingerprint=fingerprint;
-        const en=appState.language==='en-US',count=appState.tagBatchSelected.size;
-        root.className='tag-batch-toolbar';root.replaceChildren();
-        const title=document.createElement('span');title.textContent=en?`${count} files selected`:`已选择 ${count} 个文件`;root.append(title);
-        const action=(label,fn,disabled=false)=>{const button=document.createElement('button');button.type='button';button.textContent=label;button.title=label;button.disabled=disabled||appState.tagBatchBusy;button.onclick=fn;root.append(button);};
-        for(const mode of ['add','remove'])action(mode==='add'?(en?'Add tags':'添加标签'):(en?'Remove tags':'移除标签'),()=>{appState.tagBatchOperation=mode;appState.tagBatchDraft.clear();appState.tagBatchError='';renderTagBatch();},!count);
-        action(en?'Done':'退出选择',()=>{appState.tagBatchMode=false;appState.tagBatchOperation=null;appState.tagBatchSelected.clear();appState.lastItemsFingerprint='';appState.inspector.listFingerprint='';renderItems();});
-        if(!appState.tagBatchOperation)return;
-        const panel=document.createElement('div');panel.className='tag-batch-dialog';panel.style.width='100%';panel.setAttribute('role','group');panel.setAttribute('aria-label',en?'Batch tags':'批量标签');
-        const hint=document.createElement('div');hint.textContent=en?`Confirm ${appState.tagBatchOperation==='add'?'adding':'removing'} tags for ${count} selected files only.`:`确认${appState.tagBatchOperation==='add'?'添加':'移除'}标签，仅影响已选择的 ${count} 个文件。`;panel.append(hint);
-        const options=document.createElement('div');options.className='tag-management-options';
-        for(const tag of appState.tags){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.checked=appState.tagBatchDraft.has(tag.id);check.disabled=appState.tagBatchBusy;check.onchange=()=>{if(check.checked)appState.tagBatchDraft.add(tag.id);else appState.tagBatchDraft.delete(tag.id);};label.append(check,document.createTextNode(tag.name));options.append(label);}panel.append(options);
-        const error=document.createElement('div');error.className='tag-management-error';error.setAttribute('role','alert');error.textContent=appState.tagBatchError;panel.append(error);root.append(panel);
-        action(en?'Cancel':'取消',()=>{appState.tagBatchOperation=null;renderTagBatch();});
-        action(en?'Confirm':'确认',async()=>{
-          if(!appState.tagBatchDraft.size){appState.tagBatchError=en?'Choose at least one tag':'请至少选择一个标签';renderTagBatch();return;}
-          const payload={itemIds:[...appState.tagBatchSelected],tagIds:[...appState.tagBatchDraft],operation:appState.tagBatchOperation};
-          appState.tagBatchBusy=true;renderTagBatch();
-          try{await invoke('batch_tags',payload);appState.tagBatchOperation=null;await syncTagMetadata();}
-          catch(error){appState.tagBatchError=normalizeError(error);}
-          finally{appState.tagBatchBusy=false;renderTagBatch();}
-        },!count);
+        const root = document.getElementById('tagBatchArea');
+        root.hidden = !appState.tagBatchMode;
+        els.itemList.classList.toggle('tag-batch-selecting', appState.tagBatchMode);
+        if (appState.tagBatchMode && appState.homeLayout === 'grid') {
+          if (!tagBatchGridObserver) {
+            tagBatchGridObserver = new ResizeObserver(scheduleTagBatchCardWidth);
+            tagBatchGridObserver.observe(els.itemList);
+          }
+          scheduleTagBatchCardWidth();
+        } else {
+          tagBatchGridObserver?.disconnect();
+          tagBatchGridObserver = null;
+          root.style.removeProperty('--tag-batch-card-width');
+        }
+        if (!appState.tagBatchMode) {
+          root.replaceChildren();
+          tagBatchFingerprint = '';
+          return;
+        }
+
+        const { tagBatchSelected: selected, tagBatchDraft: draft, tagBatchBusy: busy } = appState;
+        const selectedItems = appState.items.filter(item => selected.has(item.id) && !isItemPathMissing(item));
+        if (!busy && selected.size !== selectedItems.length) {
+          selected.clear();
+          selectedItems.forEach(item => selected.add(item.id));
+        }
+        if (!selected.size && !busy) {
+          appState.tagBatchOperation = null;
+          appState.tagBatchError = '';
+          draft.clear();
+        }
+        const mode = appState.tagBatchOperation;
+        const removing = mode === 'remove';
+        const tagCounts = new Map();
+        if (mode) {
+          for (const item of selectedItems) {
+            for (const tag of item.tags || []) tagCounts.set(tag.id, (tagCounts.get(tag.id) || 0) + 1);
+          }
+        }
+        const candidates = mode ? appState.tags.filter(tag => removing
+          ? tagCounts.has(tag.id)
+          : tagCounts.get(tag.id) !== selectedItems.length) : [];
+        const candidateIds = new Set(candidates.map(tag => tag.id));
+        if (!busy) for (const id of draft) if (!candidateIds.has(id)) draft.delete(id);
+        const fingerprint = JSON.stringify([appState.language, [...selected], mode, busy, appState.tagBatchError, candidates]);
+        if (tagBatchFingerprint === fingerprint && root.firstChild) return;
+        tagBatchFingerprint = fingerprint;
+
+        const en = appState.language === 'en-US';
+        const count = selected.size;
+        const previousFocus = root.contains(document.activeElement) ? document.activeElement.dataset.batchControl : null;
+        root.className = 'tag-batch-toolbar';
+        root.replaceChildren();
+        const summary = document.createElement('div');
+        summary.className = 'tag-batch-summary';
+        const title = document.createElement('span');
+        title.className = 'tag-batch-count';
+        title.setAttribute('aria-live', 'polite');
+        title.textContent = en ? `${count} ${count === 1 ? 'file' : 'files'} selected` : `已选择 ${count} 个文件`;
+        summary.append(title);
+        root.append(summary);
+
+        const action = (container, key, label, onClick, { disabled = false, primary = false } = {}) => {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = `button ${primary ? 'button-primary' : 'button-secondary'}`;
+          button.textContent = label;
+          button.setAttribute('aria-label', label);
+          button.dataset.batchControl = key;
+          button.disabled = disabled || busy;
+          button.onclick = onClick;
+          container.append(button);
+          return button;
+        };
+        const focusControl = key => root.querySelector(`[data-batch-control="${key}"]:not(:disabled)`)?.focus({ preventScroll: true });
+        const closePicker = () => {
+          appState.tagBatchOperation = null;
+          appState.tagBatchError = '';
+          draft.clear();
+          renderTagBatch();
+          focusControl(mode);
+        };
+
+        const controls = document.createElement('div');
+        controls.className = 'tag-batch-controls';
+        root.append(controls);
+        const addLabel = en ? 'Add tags' : '添加标签';
+        const removeLabel = en ? 'Remove tags' : '移除标签';
+        if (!mode) {
+          const openPicker = operation => {
+            appState.tagBatchOperation = operation;
+            appState.tagBatchError = '';
+            draft.clear();
+            renderTagBatch();
+            root.querySelector('.tag-batch-chip:not(:disabled), [data-batch-control="cancel"]')?.focus();
+          };
+          action(controls, 'add', addLabel, () => openPicker('add'), { disabled: !count, primary: true });
+          action(controls, 'remove', removeLabel, () => openPicker('remove'), { disabled: !count });
+          action(controls, 'exit', en ? 'Done' : '退出选择', () => {
+            appState.tagBatchMode = false;
+            selected.clear();
+            appState.lastItemsFingerprint = '';
+            appState.inspector.listFingerprint = '';
+            renderItems();
+            document.querySelector('#tagDiscovery .tag-discovery-files')?.focus();
+          });
+        } else {
+          controls.classList.add('tag-batch-picker');
+          controls.setAttribute('role', 'group');
+          controls.setAttribute('aria-label', removing ? removeLabel : addLabel);
+          const intent = document.createElement('span');
+          intent.className = 'tag-batch-intent';
+          intent.textContent = removing ? removeLabel : addLabel;
+          summary.prepend(intent);
+          const options = document.createElement('div');
+          options.className = 'tag-batch-options';
+          for (const tag of candidates) {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.className = 'tag-batch-chip';
+            chip.dataset.batchControl = 'tag-' + tag.id;
+            chip.setAttribute('aria-pressed', String(draft.has(tag.id)));
+            chip.disabled = busy;
+            const mark = document.createElement('span');
+            mark.className = 'tag-selection-check';
+            mark.setAttribute('aria-hidden', 'true');
+            mark.textContent = '✓';
+            chip.append(document.createTextNode(tag.name), mark);
+            chip.onclick = () => {
+              if (draft.has(tag.id)) draft.delete(tag.id);
+              else draft.add(tag.id);
+              chip.setAttribute('aria-pressed', String(draft.has(tag.id)));
+              updateConfirm();
+              chip.focus({ preventScroll: true });
+            };
+            options.append(chip);
+          }
+          if (!candidates.length) {
+            options.textContent = removing
+              ? (en ? 'No tags to remove from the selected files' : '所选文件没有可移除的标签')
+              : (en ? 'No tags to add to the selected files' : '所选文件没有可添加的标签');
+          }
+          controls.append(options);
+          const actions = document.createElement('div');
+          actions.className = 'tag-batch-confirm-actions';
+          controls.append(actions);
+          action(actions, 'cancel', en ? 'Cancel' : '取消', closePicker);
+          const confirm = action(actions, 'confirm', '', async () => {
+            const payload = { itemIds: [...selected], tagIds: [...draft], operation: mode };
+            appState.tagBatchBusy = true;
+            appState.tagBatchError = '';
+            renderTagBatch();
+            try {
+              await invoke('batch_tags', payload);
+              draft.clear();
+              appState.tagBatchOperation = null;
+              await syncTagMetadata();
+              setStatus(en ? 'Tags updated' : '标签已更新');
+            } catch (error) {
+              appState.tagBatchError = normalizeError(error);
+            } finally {
+              appState.tagBatchBusy = false;
+              const restoreFocus = document.activeElement === document.body || root.contains(document.activeElement);
+              renderTagBatch();
+              if (restoreFocus) focusControl(appState.tagBatchOperation ? 'confirm' : selected.size ? mode : 'exit');
+            }
+          }, { primary: true });
+          function updateConfirm() {
+            const label = en ? 'Confirm' : '确认';
+            confirm.textContent = busy ? (en ? 'Applying…' : '应用中…') : draft.size > 1 ? `${label}（${draft.size}）` : label;
+            confirm.setAttribute('aria-label', confirm.textContent);
+            confirm.disabled = busy || !draft.size;
+          }
+          updateConfirm();
+          controls.onkeydown = event => {
+            if (event.key !== 'Escape' || busy) return;
+            event.preventDefault();
+            event.stopPropagation();
+            closePicker();
+          };
+        }
+        if (appState.tagBatchError) {
+          const error = document.createElement('div');
+          error.className = 'tag-batch-error tag-management-error';
+          error.setAttribute('role', 'alert');
+          error.textContent = appState.tagBatchError;
+          root.append(error);
+        }
+        if (previousFocus) focusControl(previousFocus);
       }
 
       async function restoreIgnoredItem(itemId) {
