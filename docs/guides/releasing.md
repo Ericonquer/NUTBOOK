@@ -9,12 +9,16 @@ installing the version declared in `.nvmrc`) and run this once per clone:
 npm run setup-hooks
 ```
 
-The installed pre-push hook rejects a dirty checkout, checks the exact outgoing
-range for whitespace errors, then runs `npm run check:push`: a clean dependency
-install, Chromium runtime tests, frontend/i18n checks, regressions, and Rust
-checks/tests. Run that command directly when you want the same local gate without
-pushing. It cannot emulate the native Windows package-input path; that is the
-explicit release preflight below.
+The installed pre-push hook rejects tracked changes and checks the exact outgoing
+range for whitespace errors. With Node 22, `npm run check:push` uses installed
+dependencies to build and check frontend changes, and checks i18n when locale
+files change. Run `npm run check:ci` explicitly for the full local quality suite.
+
+PR CI detects the change scope. Documentation edits check the diff, isolated
+frontend components run the frontend build and their browser tests, and shared
+entry points, native code, dependencies, packaging, CI changes, and unclassified
+diffs run the full cross-platform suite. `Cross-platform Gate` reports the outcome
+in every case. A manual run of **CI** runs the full suite.
 
 Release builds are intentionally manual so creating a tag does not silently spend
 packaging minutes. After the PR is merged, run **Release preflight** from the

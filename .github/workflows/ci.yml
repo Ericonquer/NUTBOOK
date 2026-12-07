@@ -17,8 +17,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Determine PR checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scope: ${{ steps.scope.outputs.scope }}
+      groups: ${{ steps.scope.outputs.groups }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Determine scope from the complete PR diff
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/ci-change-scope.mjs
+
+  frontend:
+    name: PR targeted frontend checks
+    needs: changes
+    if: needs.changes.outputs.scope == 'frontend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - name: Build and test affected frontend modules
+        env:
+          NUTBOOK_CI_FRONTEND_GROUPS: ${{ needs.changes.outputs.groups }}
+        run: node scripts/check-ci.mjs frontend
+
   quality:
     name: PR quality and runtime tests
+    needs: changes
+    if: needs.changes.outputs.scope == 'full'
     runs-on: ubuntu-24.04
     timeout-minutes: 28
 
@@ -74,6 +115,8 @@ jobs:
 
   macos-compile:
     name: PR macOS release compile
+    needs: changes
+    if: needs.changes.outputs.scope == 'full'
     runs-on: macos-15
     timeout-minutes: 18
 
@@ -103,6 +146,8 @@ jobs:
 
   windows-probe-build:
     name: Build Windows protocol probe
+    needs: changes
+    if: needs.changes.outputs.scope == 'full'
     runs-on: windows-latest
     timeout-minutes: 20
     env:
@@ -383,8 +428,8 @@ jobs:
   windows-compile:
     # Preserve the required context and require every Windows stage.
     name: PR Windows release compile
-    if: always()
-    needs: [windows-probe-build, windows-probe, windows-app-build, windows-runtime]
+    if: ${{ always() && needs.changes.outputs.scope == 'full' }}
+    needs: [changes, windows-probe-build, windows-probe, windows-app-build, windows-runtime]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every Windows stage to succeed
@@ -402,15 +447,26 @@ jobs:
   cross-platform-gate:
     name: Cross-platform Gate
     if: always()
-    needs: [quality, macos-compile, windows-compile]
+    needs: [changes, frontend, quality, macos-compile, windows-compile]
     runs-on: ubuntu-24.04
     steps:
-      - name: Require every planned platform to succeed
+      - name: Require checks for the detected scope
         env:
+          DETECTION: ${{ needs.changes.result }}
+          SCOPE: ${{ needs.changes.outputs.scope }}
+          FRONTEND: ${{ needs.frontend.result }}
           QUALITY: ${{ needs.quality.result }}
           MACOS: ${{ needs.macos-compile.result }}
           WINDOWS: ${{ needs.windows-compile.result }}
         run: |
-          test "$QUALITY" = success
-          test "$MACOS" = success
-          test "$WINDOWS" = success
+          test "$DETECTION" = success
+          case "$SCOPE" in
+            docs) ;;
+            frontend) test "$FRONTEND" = success ;;
+            full)
+              test "$QUALITY" = success
+              test "$MACOS" = success
+              test "$WINDOWS" = success
+              ;;
+            *) echo "Unrecognized CI scope: $SCOPE" >&2; exit 1 ;;
+          esac
