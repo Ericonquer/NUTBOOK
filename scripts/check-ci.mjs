@@ -1,16 +1,21 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { frontendTests, localChangedPaths, localPushChecks } from "./ci-change-scope.mjs";
 
 const EXPECTED_NODE_MAJOR = 22;
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 const mode = process.argv[2];
 const nodeMajor = Number.parseInt(process.versions.node.split(".")[0], 10);
 
+const FRONTEND_BUILD_COMMANDS = [
+  ["npm", ["run", "build:frontend"]],
+  ["npm", ["run", "check:frontend"]],
+];
+
 const QUALITY_COMMANDS = [
   ["npm", ["ci"]],
   ["npx", ["playwright", "install", "chromium"]],
-  ["npm", ["run", "build:frontend"]],
-  ["npm", ["run", "check:frontend"]],
+  ...FRONTEND_BUILD_COMMANDS,
   ["npm", ["run", "check:i18n"]],
   ["npm", ["run", "check:regressions"]],
   ["cargo", ["check", "--manifest-path", "src-tauri/Cargo.toml"]],
@@ -36,15 +41,38 @@ const RELEASE_WINDOWS_COMMANDS = [
   ["cargo", ["check", "--release", "--manifest-path", "src-tauri/Cargo.toml", "--bins"]],
 ];
 
+function commandsForFrontend() {
+  const groups = process.env.NUTBOOK_CI_FRONTEND_GROUPS?.split(",") ?? [];
+  if (!groups.length || groups.some((group) => !Object.hasOwn(frontendTests, group))) {
+    console.error("Frontend CI requires recognized test groups from change detection.");
+    process.exit(2);
+  }
+  return [
+    ["npm", ["ci"]],
+    ["npx", ["playwright", "install", "chromium"]],
+    ...FRONTEND_BUILD_COMMANDS,
+    ...[...new Set(groups)].map((group) => ["node", [frontendTests[group]]]),
+  ];
+}
+
+function commandsForPush() {
+  const checks = localPushChecks(localChangedPaths());
+  return [
+    ...(checks.frontend ? FRONTEND_BUILD_COMMANDS : []),
+    ...(checks.i18n ? [["npm", ["run", "check:i18n"]]] : []),
+  ];
+}
+
 const commandsByMode = {
   quality: QUALITY_COMMANDS,
   windows: WINDOWS_COMMANDS,
   "release-windows": RELEASE_WINDOWS_COMMANDS,
-  push: QUALITY_COMMANDS,
+  frontend: commandsForFrontend,
+  push: commandsForPush,
 };
 
-if (!(mode in commandsByMode)) {
-  console.error("Usage: node scripts/check-ci.mjs <quality|windows|release-windows|push>");
+if (!Object.hasOwn(commandsByMode, mode)) {
+  console.error("Usage: node scripts/check-ci.mjs <quality|windows|release-windows|frontend|push>");
   process.exit(2);
 }
 
@@ -83,7 +111,8 @@ const run = (command, args) => {
 };
 
 console.log(`Running ${mode} CI preflight with Node ${process.version}.`);
-for (const [command, args] of commandsByMode[mode]) {
+const modeCommands = commandsByMode[mode];
+for (const [command, args] of typeof modeCommands === "function" ? modeCommands() : modeCommands) {
   run(command, args);
 }
 console.log(`\n${mode} CI preflight passed.`);

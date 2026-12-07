@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { changedPaths, classifyChanges, localChangedPaths, localPushChecks } from "./ci-change-scope.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (path) => readFileSync(join(root, path), "utf8");
@@ -39,6 +42,27 @@ assert.match(releaseWindows, /\["npm", \["run", "prepare:nutbook-cli"\]\]/, "rel
 assert.match(releaseWindows, /\["cargo", \["check", "--release", "--manifest-path", "src-tauri\/Cargo.toml", "--bins"\]\]/, "release preflight must compile all release binaries");
 
 assert.match(ciWorkflow, /pull_request:/, "PRs must have a remote CI gate");
+assert.doesNotMatch(ciWorkflow, /^\s+paths(?:-ignore)?:/m, "the required check must exist for every PR");
+assert.match(ciWorkflow, /needs: \[changes, frontend, quality, macos-compile, windows-compile\]/);
+assert.match(ciWorkflow, /test "\$DETECTION" = success/);
+assert.match(ciWorkflow, /frontend\) test "\$FRONTEND" = success/);
+assert.match(ciWorkflow, /full\)[\s\S]*?test "\$QUALITY" = success[\s\S]*?test "\$MACOS" = success[\s\S]*?test "\$WINDOWS" = success/);
+assert.match(preflight, /push: commandsForPush/, "the local push gate must use the fast checks");
+if (process.platform !== "win32") {
+  const gate = ciWorkflow.slice(ciWorkflow.indexOf("\n  cross-platform-gate:"));
+  const gateScript = gate.split("        run: |\n")[1];
+  const runGate = (overrides) => spawnSync("bash", ["-e", "-c", gateScript], {
+    env: { ...process.env, DETECTION: "success", SCOPE: "docs", FRONTEND: "skipped",
+      QUALITY: "skipped", MACOS: "skipped", WINDOWS: "skipped", ...overrides },
+  }).status;
+  assert.equal(runGate({}), 0, "the docs scope accepts expected platform skips");
+  assert.equal(runGate({ SCOPE: "frontend", FRONTEND: "success" }), 0);
+  assert.equal(runGate({ SCOPE: "frontend" }), 1, "the frontend job cannot be omitted in the frontend scope");
+  assert.equal(runGate({ SCOPE: "full", QUALITY: "success", MACOS: "success", WINDOWS: "success" }), 0);
+  assert.equal(runGate({ SCOPE: "full", QUALITY: "success", MACOS: "success" }), 1);
+  assert.equal(runGate({ DETECTION: "failure" }), 1);
+  assert.equal(runGate({ SCOPE: "" }), 1);
+}
 assert.doesNotMatch(ciWorkflow, /push:\s*\n\s*branches:/, "merged main must not repeat the full PR matrix");
 for (const expected of ["PR quality and runtime tests", "PR macOS release compile", "PR Windows release compile"]) {
   assert.match(ciWorkflow, new RegExp(`name: ${expected}`), `CI must retain ${expected}`);
@@ -118,7 +142,49 @@ assert.match(prePushHook, /git diff --check/, "pre-push must inspect the exact p
 assert.match(prePushHook, /refs\/tags\/\*/, "pre-push must allow release tag pushes without pretending the tag is the checked-out worktree revision");
 assert.match(prePushHook, /local_sha.*head_sha/, "pre-push must reject a ref other than the checked-out HEAD");
 assert.match(prePushHook, /git diff --quiet/, "pre-push must reject a dirty worktree that cannot be the pushed revision");
-assert.match(prePushHook, /npm run check:push/, "pre-push must run the complete local quality gate");
+assert.match(prePushHook, /npm run check:push/, "pre-push must run the local push checks");
+
+assert.equal(classifyChanges(["README.md", "docs/guides/releasing.md"]).scope, "docs");
+assert.deepEqual(classifyChanges(["dist/tag-discovery.css", "dist/markdown-formatting.css", "README.md"]).groups, [
+  "discovery", "formatting",
+]);
+for (const path of [
+  "dist/index.html", "dist/markdown-formatting.js", "src-tauri/src/main.rs", "package-lock.json",
+  ".github/workflows/ci.yml", "scripts/unknown.mjs", "docs/guides/example.sh",
+]) {
+  assert.equal(classifyChanges(["dist/tag-management.css", path]).scope, "full", path);
+}
+assert.equal(classifyChanges(null).scope, "full", "manual runs and unknown diffs require full CI");
+assert.equal(classifyChanges([]).scope, "full");
+assert.deepEqual(localPushChecks(["README.md", "src-tauri/src/main.rs"]), { frontend: false, i18n: false });
+assert.deepEqual(localPushChecks(["dist/tag-management.css"]), { frontend: true, i18n: false });
+assert.deepEqual(localPushChecks(["dist/i18n.js"]), { frontend: true, i18n: true });
+assert.deepEqual(localPushChecks(null), { frontend: true, i18n: true });
+
+const scopeFixture = mkdtempSync(join(tmpdir(), "nutbook-ci-scope-"));
+try {
+  const git = (...args) => execFileSync("git", [
+    "-c", "user.name=CI fixture", "-c", "user.email=ci@example.com", "-c", "commit.gpgsign=false", ...args,
+  ], { cwd: scopeFixture, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  git("init", "--template=");
+  const shared = join(scopeFixture, "shared-source.js");
+  writeFileSync(shared, "// shared source\n");
+  git("add", ".");
+  git("commit", "-m", "baseline");
+  const base = git("rev-parse", "HEAD");
+  git("update-ref", "refs/remotes/origin/main", base);
+  writeFileSync(shared, "// edited source\n");
+  assert.deepEqual(localChangedPaths(scopeFixture), ["shared-source.js"]);
+  renameSync(shared, join(scopeFixture, "README.md"));
+  git("add", "-A");
+  git("commit", "-m", "move shared source to a documentation path");
+  const head = git("rev-parse", "HEAD");
+  assert.deepEqual(changedPaths(base, head, scopeFixture), ["README.md", "shared-source.js"]);
+  assert.equal(classifyChanges(changedPaths(base, head, scopeFixture)).scope, "full", "renaming a shared file must not make it docs-only");
+  assert.equal(changedPaths("missing-base", head, scopeFixture), null);
+} finally {
+  rmSync(scopeFixture, { recursive: true, force: true });
+}
 
 console.log("CI, release, and local pre-push contracts passed.");
 

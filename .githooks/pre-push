@@ -35,7 +35,7 @@ done
 [ "$needs_check" = true ] || exit 0
 
 if ! git diff --quiet || ! git diff --cached --quiet; then
-  printf '%s\n' "Refusing to push: commit or stash tracked changes before running the release-quality local gate." >&2
+  printf '%s\n' "Refusing to push: commit or stash tracked changes before running the local gate." >&2
   exit 1
 fi
 
