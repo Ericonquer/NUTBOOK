@@ -10,13 +10,16 @@ const lastRun=job=>job.slice(job.indexOf('        run: |')+'        run: |'.leng
 assert(workflow.includes('cargo build --release --features tauri/custom-protocol'), 'native smoke must embed production frontend');
 assert(workflow.includes('name: PR Windows release compile'), 'preserve existing required ruleset context');
 assert(lastRun(gate).includes('"$WINDOWS" = success'));
-assert.match(windowsGate,/if: always\(\)\s+needs: \[windows-probe-build, windows-probe, windows-app-build, windows-runtime\]/);
+assert.match(windowsGate,/if: \$\{\{ always\(\) && needs\.changes\.outputs\.scope == 'full' \}\}\s+needs: \[changes, windows-probe-build, windows-probe, windows-app-build, windows-runtime\]/);
 assert.match(workflow,/  windows-app-build:\s+name: [^\n]+\s+needs: windows-probe\s/);
 assert.match(workflow,/artifact-ids: \$\{\{ needs\.windows-probe-build\.outputs\.artifact-id \}\}/);
 assert.match(workflow,/artifact-ids: \$\{\{ needs\.windows-app-build\.outputs\.artifact-id \}\}/);
 if(process.platform!=='win32'){
- for(const [job,keys] of [[gate,['QUALITY','MACOS','WINDOWS']],[windowsGate,['PROBE_BUILD','PROBE','APP_BUILD','RUNTIME']]]){
-  const execute=env=>spawnSync('bash',['-e','-c',lastRun(job)],{env:{...process.env,...env}}).status;
+ for(const [job,keys,context] of [
+  [gate,['QUALITY','MACOS','WINDOWS'],{DETECTION:'success',SCOPE:'full'}],
+  [windowsGate,['PROBE_BUILD','PROBE','APP_BUILD','RUNTIME'],{}],
+ ]){
+  const execute=env=>spawnSync('bash',['-e','-c',lastRun(job)],{env:{...process.env,...context,...env}}).status;
   const ready=Object.fromEntries(keys.map(key=>[key,'success']));
   assert.equal(execute(ready),0);
   for(const key of keys)for(const bad of ['failure','cancelled','skipped','neutral','', 'timed_out'])assert.notEqual(execute({...ready,[key]:bad}),0,`${key}=${bad} must block`);
