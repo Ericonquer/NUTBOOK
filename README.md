@@ -136,15 +136,16 @@ The installer bundles no Node.js or browser, only the Playwright driver and publ
 
 ## Latest Version
 
-### 1.5.3 · NUTS Workspace
+### 1.6.0 · Agent Research & Notifications
 
-- Capture a quick NUT from the app or system tray. Unassigned notes go to the shared inbox. Move them to a board by dragging them or using the placement button.
-- Turn selected cards into an issue and arrange them automatically on the board. Use built-in or Agent-saved issue templates to prefill the goal.
-- Receive candidate batches from an Agent. Send an individual candidate back with feedback and review the revision on the same receipt before placing it or creating an issue.
-- Review and revise Agent drafts, then save an accepted version to the library. On macOS, dispatch issues to Codex or WorkBuddy and enable local scheduling for open issues.
+- On macOS, choose a task model for NUTS issues dispatched to Codex or WorkBuddy. When the board rules allow it, Agents can research public sources and cite them in the draft returned to the issue.
+- See drafts awaiting review, file export results, and platform draft delivery results in a persistent notification inbox. Open the relevant issue, file, or draft from its notification.
+- On macOS, download and verify signed updates in the app and restart when ready. Install 1.6.0 from its DMG to enable this for future releases.
+- Restore your NUTS board view, revise notes in place, and open or edit issue materials from consistent entry points. The publishing draft save dialog and batch tag controls have also been refined.
 
 ### Earlier Releases
 
+- **1.5.3**: Added the NUTS workspace with quick capture, boards, Agent dispatch, and draft review.
 - **1.5.2**: Added the HTML Export Center with PDF, long PNG, and editable PowerPoint export for supported presentations.
 - **1.5.1**: Windows file and application compatibility, more reliable local preview resources, and Windows regression checks.
 - **1.5.0**: Markdown / HTML file history, direct draft delivery, and editable presenter notes.
