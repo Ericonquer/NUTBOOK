@@ -24315,7 +24315,7 @@
       }
 
       async function resumeRuntimeSurfaces() {
-        if (!appState.runtimeSurfacesSuspended || document.querySelector(".document-revision-dialog[open]")) return;
+        if (!appState.runtimeSurfacesSuspended) return;
         const epoch = ++appState.runtimeSurfaceLifecycleEpoch;
         const suspendPromise = appState.runtimeSurfaceSuspendPromise;
         if (suspendPromise) {
