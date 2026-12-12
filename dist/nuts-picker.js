@@ -20,9 +20,21 @@ window.NutbookNutsPicker = function (id, labelId, onChange) {
 
   let entries = [];
   let index = -1;
+  let placeholder = "";
+
+  function renderLabel(node, entry, fallback = "") {
+    node.textContent = entry?.label ?? fallback;
+    if (!entry?.icon) return;
+    const icon = document.createElement("img");
+    icon.className = "nuts-picker-agent-icon";
+    icon.src = entry.icon;
+    icon.alt = "";
+    node.prepend(icon);
+  }
 
   function render() {
-    valueLabel.textContent = entries[index]?.label ?? "";
+    renderLabel(valueLabel, entries[index], placeholder);
+    if (placeholder) trigger.title = [document.getElementById(labelId)?.textContent, valueLabel.textContent].filter(Boolean).join(" ");
     trigger.disabled = entries.length === 0;
     [...menu.children].forEach((option, i) => option.setAttribute("aria-selected", String(i === index)));
   }
@@ -89,23 +101,31 @@ window.NutbookNutsPicker = function (id, labelId, onChange) {
     options[keys[event.key]]?.focus();
   });
   root.closest("dialog")?.addEventListener("close", () => close());
-  window.addEventListener("resize", () => { if (menu.matches(":popover-open")) position(); });
+  const resize = () => { if (menu.matches(":popover-open")) position(); };
+  window.addEventListener("resize", resize);
 
   return {
     close,
+    destroy() {
+      close();
+      window.removeEventListener("resize", resize);
+      root.replaceChildren();
+    },
     get value() { return entries[index]?.value ?? ""; },
     get selected() { return entries[index]; },
-    setOptions(options, value) {
+    setOptions(options, value, emptyLabel = "") {
       close();
       entries = options;
-      index = Math.max(0, entries.findIndex(entry => entry.value === value));
+      placeholder = emptyLabel;
+      const match = entries.findIndex(entry => entry.value === value);
+      index = placeholder ? match : Math.max(0, match);
       menu.replaceChildren(...entries.map((entry, i) => {
         const option = document.createElement("button");
         option.type = "button";
         option.tabIndex = -1;
         option.setAttribute("role", "option");
         option.setAttribute("aria-label", entry.label);
-        option.textContent = entry.label;
+        renderLabel(option, entry);
         option.onclick = () => choose(i);
         return option;
       }));

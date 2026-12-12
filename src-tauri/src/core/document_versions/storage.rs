@@ -653,6 +653,7 @@ impl HistoryStore {
             fail_at,
             None,
             false,
+            "save",
         )
     }
     fn commit_checked_locked(
@@ -666,6 +667,7 @@ impl HistoryStore {
         fail_at: Option<&str>,
         pre_publish: Option<&dyn Fn() -> Result<()>>,
         new_target: bool,
+        save_kind: &str,
     ) -> Result<CommitResult> {
         if super::super::traversal::is_history_resource_path(path) { return Err(invalid("recovery assets cannot be a document save target")); }
         old.validate()?;
@@ -705,9 +707,7 @@ impl HistoryStore {
             restored_directories: Vec::new(),
         });
         // A resource-only explicit save is a change even when body == baseline.
-        if before.versions.last().is_some_and(|v| v.snapshot == new)
-            || (before.versions.is_empty() && old == new)
-        {
+        if old == new && before.versions.last().is_none_or(|v| v.snapshot == new) {
             return Ok(CommitResult {
                 document_id: before.id,
                 changed: false,
@@ -737,9 +737,14 @@ impl HistoryStore {
                 restored_from: source,
             });
         };
-        // Preserve current external content too, once conflict adjudication has
-        // authorized it. Never assume the last version is the current file.
-        if !new_target && after.versions.last().is_none_or(|v| v.snapshot != old) {
+        // A first revision needs a restore point even after history was cleared.
+        // Subsequent revisions and Markdown restores append only their result.
+        let archive_preimage = match save_kind {
+            "revision" => after.versions.is_empty(),
+            "restore" => false,
+            _ => after.versions.last().is_none_or(|v| v.snapshot != old),
+        };
+        if !new_target && archive_preimage {
             append(&mut after, old, "initial", None);
         }
         append(
@@ -748,7 +753,7 @@ impl HistoryStore {
             if restored_from.is_some() {
                 "restore"
             } else {
-                "save"
+                save_kind
             },
             restored_from,
         );
@@ -1415,6 +1420,18 @@ impl HistoryStore {
         content: &[u8],
         restored_from: Option<String>,
     ) -> Result<CommitResult> {
+        self.save_markdown_with_kind(path, root, expected, content, restored_from, "save")
+    }
+
+    pub(crate) fn save_markdown_with_kind(
+        &self,
+        path: &Path,
+        root: &Path,
+        expected: &str,
+        content: &[u8],
+        restored_from: Option<String>,
+        kind: &str,
+    ) -> Result<CommitResult> {
         let path = path.canonicalize()?;
         let _path = self.path_lock(&path)?;
         let source = fs::read(&path)?;
@@ -1440,6 +1457,7 @@ impl HistoryStore {
             None,
             Some(&guard),
             false,
+            kind,
         )
     }
     /// Publish an authorized HTML source and its captured resource graph through
@@ -1477,6 +1495,7 @@ impl HistoryStore {
             None,
             Some(&guard),
             false,
+            "save",
         )
     }
     pub fn publish_new_markdown(
@@ -1516,6 +1535,7 @@ impl HistoryStore {
             None,
             Some(&guard),
             true,
+            "save",
         )
     }
     pub fn publish_new_html_from(&self, path: &Path, root: &Path, content: &[u8], restored_from: Option<String>) -> Result<CommitResult> {
@@ -1527,7 +1547,7 @@ impl HistoryStore {
         objects.insert(digest(b""),Vec::new());
         let old = Snapshot {body:digest(b""),dependencies:BTreeMap::new(),html:None};
         let guard = || after.recheck();
-        self.commit_checked_locked(&path,&digest(b""),old,after.document.snapshot.clone(),objects,restored_from,None,Some(&guard),true)
+        self.commit_checked_locked(&path,&digest(b""),old,after.document.snapshot.clone(),objects,restored_from,None,Some(&guard),true,"save")
     }
     /// Archived Save As reads no live original source. Selected target remains
     /// protected by the same expected-hash/no-clobber publication contract.
@@ -1718,6 +1738,7 @@ impl HistoryStore {
             None,
             Some(&guard),
             false,
+            "restore",
         )
     }
     /// Restore a verified HTML version without overwriting shared resources.
@@ -1779,7 +1800,7 @@ impl HistoryStore {
         objects.extend(after.document.objects.clone());
         if let Some(prepare) = prepare { prepare(&after.document.snapshot.body)?; }
         let guard = || { before.recheck()?; after.recheck() };
-        self.commit_checked_locked(&path,expected,before.document.snapshot.clone(),after.document.snapshot.clone(),objects,Some(version_id.into()),None,Some(&guard),false)
+        self.commit_checked_locked(&path,expected,before.document.snapshot.clone(),after.document.snapshot.clone(),objects,Some(version_id.into()),None,Some(&guard),false,"save")
     }
     /// ID-only history mutation, with the same source lock as saving. The
     /// atomically replaced header is the durable tombstone for removed IDs.

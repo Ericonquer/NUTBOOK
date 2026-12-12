@@ -1508,7 +1508,7 @@ function alignedTextSelectionState(state, selection = state?.selection) {
   return { supported: true, targets, alignment };
 }
 
-async function createMilkdownEditor({ root, markdown = "", fileName = "", language = null, onChange = null, onEdit = null, tableToolsEnabled = true, resolveImageSrc = null, isolateImages = false, onInsertImageAsset = null, onPasteImageAsset = null, onImagePasteStatus = null, onInsertCoverAsset = null, onReleaseCoverAsset = null, onValidateCoverAsset = null, onImageSizeError = null, onCoverChange = null, readOnly = false }) {
+async function createMilkdownEditor({ root, markdown = "", fileName = "", language = null, onChange = null, onEdit = null, tableToolsEnabled = true, resolveImageSrc = null, isolateImages = false, onInsertImageAsset = null, onPasteImageAsset = null, onImagePasteStatus = null, onInsertCoverAsset = null, onReleaseCoverAsset = null, onValidateCoverAsset = null, onImageSizeError = null, onCoverChange = null, onRevisionAnnotation = null, readOnly = false }) {
   if (!root) {
     throw new Error("Milkdown root is required");
   }
@@ -1750,6 +1750,17 @@ async function createMilkdownEditor({ root, markdown = "", fileName = "", langua
     });
   }
   const interactionEvents = [];
+  // Keep annotation widgets outside the Markdown model and map them through edits.
+  const revisionPlugin = new Plugin({
+    state: {
+      init: () => DecorationSet.empty,
+      apply(tr, previous) {
+        return tr.getMeta(revisionPlugin) || previous.map(tr.mapping, tr.doc);
+      }
+    },
+    props: { decorations(state) { return revisionPlugin.getState(state); } }
+  });
+
   const findPlugin = new Plugin({
     state: {
       init: (_, state) => buildFindDecorations(state.doc),
@@ -1823,6 +1834,7 @@ async function createMilkdownEditor({ root, markdown = "", fileName = "", langua
           pastePlainTextWhenLeavingList(),
           localImageSrcPlugin(resolveImageSrc, isolateImages),
           markdownOutlineDecorationPlugin(),
+          revisionPlugin,
           findPlugin,
           ...plugins
         ].filter(Boolean));
@@ -3367,6 +3379,32 @@ async function createMilkdownEditor({ root, markdown = "", fileName = "", langua
         <button type="button" data-format-link-apply>确认</button>
       </div>
     `;
+    if (onRevisionAnnotation) {
+      const label = language === "en-US" ? "AI revision annotations" : "AI 标注修订";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.setAttribute("aria-label", label);
+      button.setAttribute("data-revision-annotation", "");
+      button.innerHTML = '<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 12.2 7.8 17.5 10l-5.3 2.2-2.2 5.3-2.2-5.3L2.5 10l5.3-2.2L10 2.5Z"/></svg>';
+      const tooltip = document.createElement("span");
+      tooltip.className = "markdown-format-tooltip";
+      tooltip.textContent = label;
+      button.append(tooltip);
+      toolbar.prepend(button);
+      const annotateSelection = () => {
+        const view = getEditorView();
+        if (!view) return;
+        const { from, to } = view.state.selection;
+        const quote = view.state.doc.textBetween(from, to, "\n").trim();
+        if (!quote) return;
+        onRevisionAnnotation({
+          kind: "selection", from, to, quote: quote.slice(0, 1800),
+          before: view.state.doc.textBetween(Math.max(0, from - 120), from, "\n"),
+          after: view.state.doc.textBetween(to, Math.min(view.state.doc.content.size, to + 120), "\n")
+        });
+      };
+      button.addEventListener("click", annotateSelection);
+    }
     const commands = {
       bold: "strong",
       italic: "emphasis",
@@ -3871,6 +3909,52 @@ async function createMilkdownEditor({ root, markdown = "", fileName = "", langua
     insertImageAsset() {
       if (readOnly || destroyed || isEditorComposing()) return Promise.resolve(false);
       return runInsertImageAsset();
+    },
+    setRevisionNotes(notes, select) {
+      const view = getEditorView();
+      const doc = view.state.doc;
+      const old = revisionPlugin.getState(view.state);
+      if (!old) return;
+      const marks = [];
+      for (const { target, number, color } of notes) {
+        const mapped = old.find(undefined, undefined, spec => spec.rangeId === target.id)[0];
+        let from = mapped?.from ?? target.from;
+        let to = mapped?.to ?? target.to;
+        if (!mapped && !(Number.isInteger(from) && Number.isInteger(to) && from >= 0 &&
+            to <= doc.content.size && from < to && doc.textBetween(from, to, "\n").trim().startsWith(target.quote))) {
+          const candidates = [];
+          doc.descendants((node, pos) => {
+            if (!node.isText) return;
+            const prefix = target.quote.split("\n")[0].slice(0, 30);
+            for (let offset = node.text.indexOf(prefix); prefix && offset >= 0; offset = node.text.indexOf(prefix, offset + 1)) {
+              const start = pos + offset;
+              const end = Math.min(doc.content.size, start + (target.to - target.from || target.quote.length));
+              if (doc.textBetween(start, end, "\n").trim().startsWith(target.quote)) {
+                const context = doc.textBetween(Math.max(0, start - 120), start, "\n");
+                candidates.push({ start, end, matches: Boolean(target.before && context.endsWith(target.before)) });
+              }
+            }
+          });
+          const matches = candidates.filter(entry => entry.matches);
+          const unique = matches.length === 1 ? matches : candidates;
+          if (unique.length !== 1) continue;
+          ({ start: from, end: to } = unique[0]);
+        }
+        marks.push(Decoration.inline(from, to, { class: "revision-marked-text", "data-review-color": window.NutbookReviewColors.key(color) }, { rangeId: target.id }));
+        marks.push(Decoration.widget(to, () => {
+          const pin = document.createElement("button");
+          pin.type = "button";
+          pin.className = "revision-pin";
+          pin.dataset.reviewColor = window.NutbookReviewColors.key(color);
+          pin.dataset.revisionId = target.id;
+          pin.textContent = String(number);
+          window.NutbookReviewColors.labelControl(pin, (language === "en-US" ? "Annotation " : "标注 ") + number);
+          pin.onmousedown = event => event.preventDefault();
+          pin.onclick = event => { event.preventDefault(); select(target.id); };
+          return pin;
+        }, { stopEvent: () => true, ignoreSelection: true }));
+      }
+      view.dispatch(view.state.tr.setMeta(revisionPlugin, DecorationSet.create(doc, marks)).setMeta("addToHistory", false));
     },
     getBaselineMarkdown() {
       return baselineMarkdown;

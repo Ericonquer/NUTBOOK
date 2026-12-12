@@ -17,3 +17,5 @@ mod html_projection;
 
 pub(crate) use html_capture::{relocate_css as relocate_html_css, relocate_modules as relocate_html_modules};
 mod html_restore;
+
+mod revision_merge;

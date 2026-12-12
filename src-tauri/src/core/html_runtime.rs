@@ -18,7 +18,7 @@ use std::{
 };
 use tauri::{
     webview::{NewWindowResponse, WebviewBuilder},
-    Manager,
+    Emitter, Manager,
 };
 
 #[cfg(target_os = "macos")]
@@ -2866,6 +2866,26 @@ fn detached_embedded_fullscreen_handler<R: tauri::Runtime>(
 ) -> impl Fn(tauri::Webview<R>, String) + Send + 'static {
     let app_handle = app.clone();
     move |webview, title| {
+        if let Some(rest) = title.strip_prefix("__NUTBOOK_REVISION_POINT__:") {
+            if rest.len() <= 4608 {
+                if let (Some(record), Ok(payload)) = (
+                    title_bridge_record(&app_handle, &webview),
+                    serde_json::from_str::<Value>(rest),
+                ) {
+                    if let Some(id) = record.key.item_id() {
+                        if webview.label() == html_runtime_host_label(id)
+                            && payload["itemId"].as_i64() == Some(id)
+                            && payload["nonce"].as_str().is_some_and(|n| n.len() == 36)
+                            && payload["point"].is_object()
+                        {
+                            let _ = app_handle.emit_to("main", "document-revision-point", payload);
+                        }
+                    }
+                }
+            }
+            let _ = webview.eval("window.__nutbookRevisionTitleAck?.();");
+            return;
+        }
         if let Some(rest) = title.strip_prefix(HTML_RUNTIME_VIEW_STATE_PREFIX) {
             // R8：view-state 桥走会话登记 + origin 裁决；JSON 严格解析后
             // 再序列化转发（不把原始字符串交给 eval）。
@@ -3223,7 +3243,7 @@ fn html_runtime_view_state_script(
     if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) cancelRestoreForUser(event);
   }, true);
   probePresentationBridge();
-  window.setTimeout(() => { active = true; }, 250);
+  window.setTimeout(() => { active = true; scheduleReport(); }, 250);
 })();
 "#
     .replace("__NUTBOOK_ITEM_ID__", &item_id.to_string())

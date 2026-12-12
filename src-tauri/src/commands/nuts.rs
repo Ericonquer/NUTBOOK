@@ -19,6 +19,11 @@ pub fn nuts_save_agent_model(state: tauri::State<'_, AppState>, provider: String
 }
 
 #[tauri::command]
+pub fn nuts_codex_reasoning(state: tauri::State<'_, AppState>, model: String, effort: Option<String>) -> Result<String, String> {
+    nuts::agent::codex_reasoning(&state.app_data_dir, &model, effort.as_deref())
+}
+
+#[tauri::command]
 pub fn nuts_agent_status(state: tauri::State<'_, AppState>, provider: Option<String>) -> Result<nuts::agent::Status, String> {
     nuts::agent::status_for(&state.app_data_dir,provider.as_deref().unwrap_or("workbuddy"))
 }

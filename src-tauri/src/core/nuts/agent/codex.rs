@@ -10,6 +10,42 @@ const PROVIDER: [&str; 4] = [
     r#"model_providers.nutbook_codex_https={name="OpenAI",base_url="https://chatgpt.com/backend-api/codex",wire_api="responses",requires_openai_auth=true,supports_websockets=false}"#,
 ];
 
+const REASONING_LEVELS: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"];
+
+#[derive(Deserialize, Serialize)]
+struct ReasoningPreference {
+    model: String,
+    effort: String,
+}
+
+pub(super) fn reasoning(dir: &Path, model_id: &str, choice: Option<&str>) -> Result<String> {
+    if model_id.is_empty() {
+        return if choice.is_none() { Ok(String::new()) } else { Err("Choose a Codex model first".into()) };
+    }
+    let folder = root(dir);
+    let path = folder.join("reasoning.json");
+    if let Some(effort) = choice {
+        if model(dir, "codex")? != model_id || (!effort.is_empty() && !REASONING_LEVELS.contains(&effort)) {
+            return Err("Invalid Codex reasoning setting".into());
+        }
+        private_dir(&folder)?;
+        let setting = ReasoningPreference { model: model_id.into(), effort: effort.into() };
+        crate::core::html_edit::atomic_write_json(&path, &setting).map_err(|error| error.to_string())?;
+        return Ok(setting.effort);
+    }
+    let data = match fs::read(path) {
+        Ok(data) => data,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let setting: ReasoningPreference = serde_json::from_slice(&data).map_err(|error| error.to_string())?;
+    Ok(if setting.model == model_id && REASONING_LEVELS.contains(&setting.effort.as_str()) {
+        setting.effort
+    } else {
+        String::new()
+    })
+}
+
 pub(super) fn models() -> Result<Vec<ModelOption>> {
     let output = Command::new(binary()?)
         .args(["debug", "models"])
@@ -25,8 +61,20 @@ pub(super) fn models() -> Result<Vec<ModelOption>> {
     let entries = catalog["models"].as_array().ok_or("CODEX_MODEL_CATALOG_UNAVAILABLE")?;
     Ok(entries.iter()
         .filter(|entry| entry["visibility"] == "list")
-        .filter_map(|entry| entry["slug"].as_str())
-        .map(|id| ModelOption { id: id.to_owned(), name: id.to_owned() })
+        .filter_map(|entry| {
+            let id = entry["slug"].as_str()?.to_owned();
+            let reasoning_levels = entry["supported_reasoning_levels"].as_array().into_iter().flatten()
+                .filter_map(|level| level["effort"].as_str())
+                .filter(|level| REASONING_LEVELS.contains(level))
+                .map(str::to_owned)
+                .collect();
+            Some(ModelOption {
+                name: id.clone(),
+                id,
+                reasoning_levels,
+                default_reasoning_level: entry["default_reasoning_level"].as_str().map(str::to_owned),
+            })
+        })
         .collect())
 }
 
@@ -65,13 +113,16 @@ fn workspace(dir: &Path, db: &rusqlite::Connection, id: &str) -> Result<(PathBuf
     Ok((path,session))
 }
 
-fn command(binary: &Path, workspace: &Path, output: &Path, session: Option<&str>, migrate: bool, images: &[PathBuf], model: &str) -> Command {
+fn command(binary: &Path, workspace: &Path, output: &Path, session: Option<&str>, migrate: bool, images: &[PathBuf], model: &str, effort: &str, revision: bool) -> Command {
     let mut command = Command::new(binary);
     // A custom profile is required: built-in OpenAI transport fields are not
     // overridable. This still targets the official service with its normal auth.
-    command.args(["exec","--ignore-user-config","--ignore-rules","--skip-git-repo-check","--json","-c","sandbox_mode=\"read-only\"","-c","web_search=\"live\""])
+    command.args(["exec","--ignore-user-config","--ignore-rules","--skip-git-repo-check","--json","-c","sandbox_mode=\"read-only\"","-c",if revision { "web_search=\"disabled\"" } else { "web_search=\"live\"" }])
         .args(PROVIDER)
-        .args(["--disable","shell_tool","--disable","unified_exec","--disable","memories","--enable","image_generation"]);
+        .args(["--disable","shell_tool","--disable","unified_exec","--disable","memories",if revision { "--disable" } else { "--enable" },"image_generation"]);
+    if !effort.is_empty() {
+        command.arg("-c").arg(format!("model_reasoning_effort=\"{effort}\""));
+    }
     command.arg("-C").arg(workspace);
     if let Some(sid) = session { command.arg(if migrate { "fork" } else { "resume" }).arg(sid); }
     if !model.is_empty() { command.args(["--model", model]); }
@@ -148,7 +199,12 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
     let mut cache=if !migrate {session.as_deref().map(|sid|super::codex_images::GeneratedImages::capture(&cache_home,sid,true)).transpose()?} else {None};
     let mut thread_seen=false;
     let model = model(dir, "codex")?;
-    run(command(&binary()?,&workspace,&output,session.as_deref(),migrate,&images,&model),&prompt,|value| {
+    let effort = reasoning(dir, &model, None)?;
+    let revision = super::super::revisions::is_revision(dir, id)?;
+    let prompt = if revision {
+        format!("{}\n\n{}", super::super::revisions::INSTRUCTIONS, snapshot)
+    } else { prompt };
+    run(command(&binary()?,&workspace,&output,session.as_deref(),migrate,&images,&model,&effort,revision),&prompt,|value| {
         if value["type"]=="error" && value["message"].as_str().is_some_and(|v|v.starts_with("Reconnecting")) { progress(json!({"type":"stage","stage":"reconnecting"})); }
         if value["type"]=="thread.started" {
             let sid=value["thread_id"].as_str().ok_or("Codex did not return a session ID")?;
@@ -164,7 +220,7 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
     if !metadata.is_file() || metadata.file_type().is_symlink() { return Err("Codex output is not a regular Markdown file".into()); }
     let generated=cache.ok_or("Codex image session unavailable")?.created()?;
     if !generated.is_empty() {progress(json!({"type":"stage","stage":"preparing_images"}));}
-    super::codex_images::prepare(&output,&generated,&images)?;
+    if !revision { super::codex_images::prepare(&output,&generated,&images)?; }
     progress(json!({"type":"stage","stage":"draft_written"}));
     super::submit_agent_file(dir,id,token,&output,"codex")
 }
@@ -205,7 +261,7 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
         assert_eq!(workspace(dir,&db,&id).unwrap().1,Some(old));
     }
     #[test] fn command_keeps_resume_scope_and_read_only_policy() {
-        let cmd=command(Path::new("codex"),Path::new("/workspace"),Path::new("/workspace/result.md"),Some("test-session"),false,&[],"gpt-6.2-astra");
+        let cmd=command(Path::new("codex"),Path::new("/workspace"),Path::new("/workspace/result.md"),Some("test-session"),false,&[],"gpt-6.2-astra","high",false);
         let args:Vec<_>=cmd.get_args().map(|v|v.to_string_lossy().to_string()).collect();
         assert!(args.contains(&"sandbox_mode=\"read-only\"".into())); assert!(args.contains(&"shell_tool".into()));
         assert!(args.windows(2).any(|p|p==["--enable","image_generation"]));
@@ -213,14 +269,15 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
         for feature in ["shell_tool","unified_exec","memories"] {assert!(args.windows(2).any(|p|p==["--disable",feature]));}
         assert!(args.windows(2).any(|p|p==["resume","test-session"]));
         assert!(args.windows(2).any(|p|p==["--model","gpt-6.2-astra"]));
+        assert!(args.windows(2).any(|p|p==["-c","model_reasoning_effort=\"high\""]));
         assert!(!args.iter().any(|a|a.contains("bypass")));
         assert!(args.contains(&"model_provider=\"nutbook_codex_https\"".into()));
         assert!(args.iter().any(|a|a.contains("https://chatgpt.com/backend-api/codex") && a.contains("supports_websockets=false")));
         assert!(!args.iter().any(|a|a.starts_with("model_providers.openai.")));
-        let migrating=command(Path::new("codex"),Path::new("/workspace"),Path::new("/workspace/result.md"),Some("legacy-session"),true,&[],"");
+        let migrating=command(Path::new("codex"),Path::new("/workspace"),Path::new("/workspace/result.md"),Some("legacy-session"),true,&[],"","",false);
         let args:Vec<_>=migrating.get_args().map(|v|v.to_string_lossy().to_string()).collect();
         assert!(args.windows(2).any(|p|p==["fork","legacy-session"]));
-        assert!(!args.iter().any(|arg| arg == "--model"));
+        assert!(!args.iter().any(|arg| arg == "--model" || arg.starts_with("model_reasoning_effort")));
     }
     #[test]
     fn model_preference_can_be_saved_cleared_and_read() {
@@ -230,6 +287,14 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
         assert_eq!(save_model(dir, "codex", " gpt-6.2-astra ").unwrap(), "gpt-6.2-astra");
         assert!(save_model(dir, "codex", "--unsupported option").is_err());
         assert_eq!(model(dir, "codex").unwrap(), "gpt-6.2-astra");
+        assert_eq!(reasoning(dir, "gpt-6.2-astra", None).unwrap(), "");
+        assert_eq!(reasoning(dir, "gpt-6.2-astra", Some("high")).unwrap(), "high");
+        assert_eq!(reasoning(dir, "gpt-6.2-astra", None).unwrap(), "high");
+        assert_eq!(reasoning(dir, "gpt-6.2-sol", None).unwrap(), "");
+        assert!(reasoning(dir, "gpt-6.2-sol", Some("high")).is_err());
+        assert!(reasoning(dir, "gpt-6.2-astra", Some("arbitrary")).is_err());
+        assert_eq!(reasoning(dir, "gpt-6.2-astra", Some("")).unwrap(), "");
+        assert_eq!(reasoning(dir, "gpt-6.2-astra", None).unwrap(), "");
         assert_eq!(model(dir, "workbuddy").unwrap(), "");
         save_model(dir, "workbuddy", "kimi-k2.5").unwrap();
         save_model(dir, "codex", "").unwrap();
@@ -278,7 +343,7 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
         assert_eq!(first_stages.iter().filter(|s|s.as_str()=="session_migrating").count(),usize::from(legacy.is_some()));
         assert!(!first_stages.iter().any(|s|s=="reconnecting"));
         let db=open(dir).unwrap(); let first:(String,String)=db.query_row("SELECT session_id,workspace FROM nuts_agent_bindings WHERE issue_id=?1 AND provider='codex'",[&id],|r|Ok((r.get(0)?,r.get(1)?))).unwrap();
-        super::super::super::review::queue(dir,&id,1,&[super::super::super::review::Comment{start:None,end:None,quote:None,text:"第一行改为 # 调研验收修订版，明确样本虚构。".into()}]).unwrap();
+        super::super::super::review::queue(dir,&id,1,&[super::super::super::review::Comment{start:None,end:None,quote:None,color:None,text:"第一行改为 # 调研验收修订版，明确样本虚构。".into()}]).unwrap();
         let mut next_stages=Vec::new();
         assert_eq!(super::super::dispatch_to(dir,&id,"codex",|v|{if let Some(s)=v["stage"].as_str(){next_stages.push(s.to_string());}}).unwrap(),2);
         assert!(!next_stages.iter().any(|s|s=="session_migrating"||s=="reconnecting"));
@@ -303,7 +368,7 @@ pub(super) fn dispatch(dir: &Path, id: &str, token: &str, claim: &super::super::
         assert_eq!(super::super::dispatch_to(dir,&id,"workbuddy",|v|{if v["type"]=="stage"{eprintln!("WorkBuddy {}",v["stage"]);}}).unwrap(),1);
         let first=super::super::super::drafts(dir,&id).unwrap().remove(0).markdown;
         assert!(!first.trim().is_empty());
-        super::super::super::review::queue(dir,&id,1,&[super::super::super::review::Comment{start:None,end:None,quote:None,text:"保留上一版正文，不改写。在正文末尾配一张真实图片：两张并排便签，左边用灯泡表示已理解，右边用问号表示仍有疑问，黑白简洁横向示意，不要文字。必须使用原生图片生成工具，不要用SVG或说明代替图片。返回保留原文且插入图片的完整Markdown。".into()}]).unwrap();
+        super::super::super::review::queue(dir,&id,1,&[super::super::super::review::Comment{start:None,end:None,quote:None,color:None,text:"保留上一版正文，不改写。在正文末尾配一张真实图片：两张并排便签，左边用灯泡表示已理解，右边用问号表示仍有疑问，黑白简洁横向示意，不要文字。必须使用原生图片生成工具，不要用SVG或说明代替图片。返回保留原文且插入图片的完整Markdown。".into()}]).unwrap();
         assert_eq!(super::super::dispatch_to(dir,&id,"codex",|v|{if v["type"]=="stage"{eprintln!("Codex {}",v["stage"]);}}).unwrap(),2);
         let second=super::super::super::drafts(dir,&id).unwrap().into_iter().find(|d|d.version==2).unwrap().markdown;
         assert!(second.starts_with(first.trim()),"The illustration round did not preserve the original body");

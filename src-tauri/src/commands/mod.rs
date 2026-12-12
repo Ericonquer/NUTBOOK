@@ -25,5 +25,6 @@ pub mod wechat_delivery;
 pub mod publishing_runtime;
 
 pub mod document_versions;
+pub mod document_revisions;
 
 pub mod nuts;

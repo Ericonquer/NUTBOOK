@@ -547,6 +547,10 @@
         <span class="menu-option-icon" aria-hidden="true"></span>
         <span id="htmlExportLabel" class="menu-option-label"></span>
       </button>
+      <button id="revisionAnnotationsOption" class="menu-option" type="button" role="menuitem" aria-label="AI 标注修订">
+        <span class="menu-option-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.5 12.2 7.8 17.5 10l-5.3 2.2-2.2 5.3-2.2-5.3L2.5 10l5.3-2.2L10 2.5Z"/></svg></span>
+        <span class="menu-option-label">AI 标注修订</span>
+      </button>
       <button id="historyOption" class="menu-option" type="button" role="menuitem" aria-label="版本历史" title="版本历史">
         <span class="menu-option-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9a7 7 0 1 1 1.5 5M3 4v5h5M10 6v4l3 2"/></svg></span>
         <span id="historyLabel" class="menu-option-label">版本历史</span>
@@ -621,6 +625,7 @@
       editLabel: document.getElementById("editLabel"),
       nativePresentationOption: document.getElementById("nativePresentationOption"),
       htmlExportOption: document.getElementById("htmlExportOption"),
+      revisionOption: document.getElementById("revisionAnnotationsOption"),
       htmlExportLabel: document.getElementById("htmlExportLabel"),
       nativePresentationLabel: document.getElementById("nativePresentationLabel"),
       nativePresentationProgress: document.getElementById("nativePresentationProgress"),
@@ -973,7 +978,8 @@
     const toolbarDefinitions = [
       { id: 'prepare-native-presentation', option: els.nativePresentationOption, activate: activateNativePresentation, icon: 'presentation' },
       { id: 'toggle-runtime-presentation', option: els.presentationOption, activate: activatePresentationMode, icon: 'fullscreen' },
-      { id: 'export-html-center', option: els.htmlExportOption, activate: activateHtmlExportCenter, icon: 'exportCenter' }
+      { id: 'export-html-center', option: els.htmlExportOption, activate: activateHtmlExportCenter, icon: 'exportCenter' },
+      { id: 'revision-annotations', option: els.revisionOption, activate: activateRevisionAnnotations, icon: 'revision' }
     ];
     for (const entry of toolbarDefinitions) {
       const row = document.createElement('div');
@@ -1000,12 +1006,11 @@
         entry.pin.classList.toggle('active', active);
         entry.pin.setAttribute('aria-pressed', String(active));
         entry.pin.setAttribute('aria-label', label);
-        entry.pin.title = label;
         entry.pin.querySelector('.tip').textContent = label;
         entry.option.querySelector('.menu-option-icon').innerHTML = NutbookDocumentToolbar.icons[entry.icon === 'fullscreen' && state.isFullscreen ? 'exitFullscreen' : entry.icon];
       }
       const visible = pinned.filter(id => !toolbarDefinitions.find(entry => entry.id === id).option.hidden).slice(0, Math.max(0, Math.min(3, Number(state.toolbar.capacity) || 0)));
-      const signature = JSON.stringify([visible, state.isEditing, state.isFullscreen, state.nativePresentationPreparing, state.language]);
+      const signature = JSON.stringify([visible, state.isEditing, state.isFullscreen, state.nativePresentationPreparing, state.isPrimaryBusy, state.language]);
       if (signature === pinnedSignature) return;
       pinnedSignature = signature;
       const target = document.getElementById('pinnedActions');
@@ -1054,6 +1059,10 @@
       els.presentationOption.setAttribute("aria-label", presentationLabel);
       els.presentationOption.title = presentationLabel;
       els.presentationOption.disabled = state.isEditing;
+      const revisionLabel = state.language === "en-US" ? "AI revision annotations" : "AI 标注修订";
+      els.revisionOption.setAttribute("aria-label", revisionLabel);
+      els.revisionOption.querySelector(".menu-option-label").textContent = revisionLabel;
+      els.revisionOption.disabled = state.isEditing || state.isPrimaryBusy;
       const historyLabel = state.language === "en-US" ? "Version history" : "版本历史";
       const historyOption = document.getElementById('historyOption');
       historyOption.setAttribute('aria-label', historyLabel); historyOption.title = historyLabel;
@@ -1172,6 +1181,7 @@
       // 确认弹窗由宿主独立 child-webview overlay 完成，本 controls overlay 只发起请求。
       emit({ action: "request-remove" });
     });
+    els.revisionOption.addEventListener("click", activateRevisionAnnotations);
     document.getElementById('historyOption').addEventListener('click', function() {
       state.menuOpen = false; refresh(); clearMenuAutoClose(); emitLayout();
       emit({action:'open-version-history'});
@@ -1309,6 +1319,15 @@
     });
     els.presentationOption.addEventListener("pointerdown", activatePresentationMode);
     els.presentationOption.addEventListener("click", activatePresentationMode);
+    function activateRevisionAnnotations() {
+      if (els.revisionOption.disabled) return;
+      state.menuOpen = false;
+      refresh();
+      clearMenuAutoClose();
+      emitLayout();
+      emit({ action: "revision-annotations" });
+    }
+
     function activateHtmlExportCenter() {
       if (els.htmlExportOption.hidden || els.htmlExportOption.disabled) return;
       state.menuOpen = false;

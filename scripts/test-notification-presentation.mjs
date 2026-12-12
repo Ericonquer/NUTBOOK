@@ -7,6 +7,13 @@ const start = html.indexOf('      function canShowDesktopToast()');
 const end = html.indexOf('      function showToast(', start);
 assert.ok(start >= 0 && end > start);
 const presentation = html.slice(start, end);
+const exportRenderer = html.slice(html.indexOf('      function renderMarkdownExportDialogV2()'),
+  html.indexOf('        els.exportScrim.querySelector("[data-export-split-cancel]")'));
+const exportOpenStart = html.indexOf('      async function openMarkdownExportDialog()');
+const exportOpen = html.slice(exportOpenStart, html.indexOf('      async function exportActiveMarkdownHtml()', exportOpenStart));
+assert.ok(exportRenderer.includes('data-export-submit') && exportOpen.includes('renderMarkdownExportDialog()'));
+assert.doesNotMatch(exportRenderer, /data-enable-system-notifications|data-open-notification-settings|notificationPermissionFeedback/);
+assert.doesNotMatch(exportOpen, /desktop_notification_offer/);
 const runtime = html.match(/      function isRuntimeHostTab\(tab\) \{[\s\S]*?\n      \}/)?.[0];
 assert.ok(runtime);
 const summaryStart = html.indexOf("      let startupReviewSummaryInFlight");

@@ -1,3 +1,4 @@
+use crate::db::repositories::ItemRepository;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{params, OptionalExtension};
@@ -71,6 +72,7 @@ pub enum Task {
     Weibo,
     X,
     Review,
+    DocumentRevision,
 }
 
 impl Task {
@@ -86,6 +88,7 @@ impl Task {
             Self::Weibo => "weibo",
             Self::X => "x",
             Self::Review => "nuts_review",
+            Self::DocumentRevision => "document_revision",
         }
     }
 }
@@ -103,6 +106,7 @@ pub enum Action {
         #[serde(default)]
         job_id: Option<String>,
     },
+    DocumentRevision { item_id: i64 },
     Review {
         issue_id: String,
         version: i64,
@@ -110,6 +114,14 @@ pub enum Action {
 }
 
 fn label(english: bool, task: &str, result: &str) -> String {
+    if task == "document_revision" {
+        return match (english, result) {
+            (true, "success") => "Document revision applied",
+            (false, "success") => "文档修订已写回",
+            (true, _) => "Document revision needs attention",
+            (false, _) => "文档修订需要处理",
+        }.into();
+    }
     if task == "nuts_review" {
         return if english {
             "NUTS draft ready for review"
@@ -508,6 +520,29 @@ pub fn record(
     }
 }
 
+pub fn record_document_revision(app: &AppHandle, revision: &str, item_id: i64, html: bool, problem: Option<&str>) {
+    let id = format!("revision-{revision}");
+    let state = app.state::<AppState>();
+    let title = state.get_item_detail(item_id).ok().map(|item| item.summary.file_name).unwrap_or_default();
+    let outcome = if problem.is_some() { Outcome::Warning } else { Outcome::Success };
+    let stored = state.database.connection().and_then(|connection| insert(
+        &connection, Task::DocumentRevision, &id, &title, outcome,
+        &Action::DocumentRevision { item_id }, problem.unwrap_or_default(),
+    ));
+    if !matches!(stored, Ok(true)) { return; }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let message = label(language_is_english(), "document_revision", outcome.code());
+        if html || !is_foreground(&handle) {
+            system::deliver(&id, "NUTBOOK", &format!("{title} · {message}"), html);
+        } else if let Some(main) = handle.get_webview("main") {
+            let payload = serde_json::json!({"id":id,"message":message});
+            let _ = main.eval(format!("window.__NUTBOOK_DESKTOP_MESSAGE__?.({payload});"));
+        }
+        refresh_menu(&handle, language_is_english());
+    });
+}
+
 fn insert(
     connection: &rusqlite::Connection,
     task: Task,
@@ -709,6 +744,33 @@ mod exception_tests {
     }
 
     #[test]
+    fn desktop_notification_revision_acknowledges_only_the_opened_item() {
+        let connection = rusqlite::Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0011_desktop_notifications.sql"))
+            .unwrap();
+        connection
+            .execute_batch(include_str!("../../migrations/0012_desktop_notification_actions.sql"))
+            .unwrap();
+        insert(&connection, Task::DocumentRevision, "revision-first", "sample.md",
+            Outcome::Success, &Action::DocumentRevision { item_id: 17 }, "").unwrap();
+        insert(&connection, Task::DocumentRevision, "revision-other", "different.md",
+            Outcome::Success, &Action::DocumentRevision { item_id: 17 }, "").unwrap();
+        insert(&connection, Task::Review, "nuts:issue:1", "Review",
+            Outcome::Success, &Action::Review { issue_id: "issue".into(), version: 1 }, "").unwrap();
+
+        assert_eq!(update_read_at(&connection, "revision-first", Some(18)).unwrap(), 0);
+        assert_eq!(update_read_at(&connection, "nuts:issue:1", Some(17)).unwrap(), 0);
+        assert_eq!(update_read_at(&connection, "revision-first", Some(17)).unwrap(), 1);
+        assert_eq!(update_read_at(&connection, "revision-first", Some(17)).unwrap(), 0);
+        let remaining = connection
+            .query_row("SELECT COUNT(*) FROM desktop_notifications WHERE read_at IS NULL", [], |row| row.get::<_, i64>(0))
+            .unwrap();
+        assert_eq!(remaining, 2);
+        assert_eq!(update_read_at(&connection, "nuts:issue:1", None).unwrap(), 1);
+    }
+
+    #[test]
     fn desktop_notification_missing_export_cannot_be_opened() {
         let output = tempfile::tempdir().unwrap();
         let file = output.path().join("moved.png");
@@ -734,6 +796,23 @@ pub fn localize(app: &AppHandle, english: bool) {
 
 fn language_is_english() -> bool {
     ENGLISH.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn present_in_main(app: &AppHandle, script: String) {
+    let host = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = host.get_window("main") {
+            #[cfg(target_os = "macos")]
+            let _ = host.show();
+            let _ = window.unminimize();
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+        // The main window also hosts native child webviews when reading HTML.
+        if let Some(main) = host.get_webview("main") {
+            let _ = main.eval(script);
+        }
+    });
 }
 
 fn open(app: AppHandle, id: String) {
@@ -762,6 +841,16 @@ fn open(app: AppHandle, id: String) {
         let english = language_is_english();
         let title = label(english, &entry.task, &entry.result);
         let mut detail = entry.detail;
+        if let Action::DocumentRevision { item_id } = &entry.action {
+            let request = serde_json::json!({
+                "id": id,
+                "itemId": item_id,
+                "review": entry.result != "success"
+            });
+            present_in_main(&app, format!("window.__NUTBOOK_OPEN_REVISED_DOCUMENT__?.({request});"));
+            return;
+        }
+
         if let Action::Review { issue_id, version } = &entry.action {
             let valid = crate::core::nuts::review_notification_is_current(
                 &app.state::<AppState>().app_data_dir,
@@ -791,19 +880,7 @@ fn open(app: AppHandle, id: String) {
                     });
                 }
             }
-            let host = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(window) = host.get_window("main") {
-                    #[cfg(target_os = "macos")]
-                    let _ = host.show();
-                    let _ = window.unminimize();
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
-                if let Some(main) = host.get_webview("main") {
-                    let _ = main.eval("window.__NUTBOOK_DESKTOP_REVIEWS__?.()");
-                }
-            });
+            present_in_main(&app, "window.__NUTBOOK_DESKTOP_REVIEWS__?.()".into());
             return;
         }
 
@@ -869,20 +946,41 @@ fn open(app: AppHandle, id: String) {
     });
 }
 
+fn update_read_at(connection: &rusqlite::Connection, id: &str, revision_item_id: Option<i64>) -> rusqlite::Result<usize> {
+    connection.execute(
+        "UPDATE desktop_notifications SET read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+         WHERE id = ?1 AND read_at IS NULL
+         AND (?2 IS NULL OR (
+             task = 'document_revision'
+             AND json_extract(action_json, '$.item_id') = ?2
+         ))",
+        params![id, revision_item_id],
+    )
+}
+
 fn mark_read(app: &AppHandle, id: &str) {
+    mark_read_for_item(app, id, None);
+}
+
+fn mark_read_for_item(app: &AppHandle, id: &str, revision_item_id: Option<i64>) {
     let db = &app.state::<AppState>().database;
-    if let Err(error) = db.connection().and_then(|conn| {
-        conn.execute(
-            "UPDATE desktop_notifications SET read_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-             WHERE id = ?1 AND read_at IS NULL",
-            [&id],
-        )
-        .map_err(|_| AppError::DatabaseError)
+    match db.connection().and_then(|conn| {
+        update_read_at(&conn, id, revision_item_id).map_err(|_| AppError::DatabaseError)
     }) {
-        eprintln!("NUTBOOK marking notification read: {error}");
+        Ok(0) => {}
+        Ok(_) => {
+            let menu_app = app.clone();
+            let _ = app.run_on_main_thread(move || refresh_menu(&menu_app, language_is_english()));
+        }
+        Err(error) => eprintln!("NUTBOOK marking notification read: {error}"),
     }
-    let menu_app = app.clone();
-    let _ = app.run_on_main_thread(move || refresh_menu(&menu_app, language_is_english()));
+}
+
+#[tauri::command]
+pub fn desktop_revision_opened(webview: tauri::Webview, id: String, item_id: i64) {
+    if webview.label() == "main" && id.starts_with("revision-") && id.len() <= 90 {
+        mark_read_for_item(webview.app_handle(), &id, Some(item_id));
+    }
 }
 
 #[derive(serde::Serialize)]

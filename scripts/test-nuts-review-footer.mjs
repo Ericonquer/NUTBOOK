@@ -53,7 +53,14 @@ try {
   const dialog = page.locator("#nutsReviewDialog");
   const submit = dialog.locator("footer > button");
   assert.equal(await submit.isDisabled(), true);
-  await dialog.locator(".nuts-review-tools button").nth(1).click();
+  const whole = dialog.getByRole("button", { name: "整篇意见" });
+  assert.equal(await whole.getAttribute("title"), null);
+  await whole.hover();
+  await page.waitForFunction(() => {
+    const tip = window.__nutbookChipTipController.floatingTip;
+    return tip?.textContent === "整篇意见" && tip.style.opacity === "1";
+  });
+  await whole.click();
   for (const width of [560, 1100, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     const spacing = await dialog.locator("form").evaluate(form => {

@@ -36,6 +36,7 @@ const OPEN_ON_BOARD: &str = "
     SELECT i.id FROM issues i LEFT JOIN nuts_issue_boards b ON b.issue_id=i.id
     LEFT JOIN nuts_open_order o ON o.issue_id=i.id
     WHERE i.status='open' AND NOT EXISTS (SELECT 1 FROM nuts_archived_issues a WHERE a.issue_id=i.id)
+      AND NOT EXISTS (SELECT 1 FROM nuts_document_revisions r WHERE r.issue_id=i.id)
       AND COALESCE(b.board_id,'default')=";
 
 fn open_count(db: &Connection, board: &str) -> Result<i64> {

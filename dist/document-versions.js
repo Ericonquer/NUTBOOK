@@ -107,8 +107,8 @@
   }
   let preferenceMenuId=0;
   const words = {
-    'zh-CN': {title:'版本历史',close:'关闭版本历史',empty:'还没有保存版本',source:'只读源码',preview:'静态预览',restore:'恢复此版本',remove:'删除此版本',clear:'清空此文档历史',limit:'容量上限（MB，十进制）',apply:'保存额度',used:'历史用量',incomplete:'依赖不完整；预览只使用历史中保存的资源',missing:'原文件不可用，历史仍保留',confirmDelete:'删除历史不会删除原文件。共享对象仍被引用时不会释放其空间。',confirmRestore:'恢复前的当前内容也会保留为版本。是否继续？',dirty:'当前有未保存内容，请选择如何继续恢复。',saveRestore:'保存并恢复',discardRestore:'放弃并恢复',cancel:'取消',confirm:'确认',restored:'已恢复此版本。',initial:'原始版',save:'保存版',restoredKind:'恢复版',choose:'选择一个版本',capacityNote:'降低额度不删除历史；进行中的保存可能使新额度暂时超限。',confirmIncomplete:'该版本缺少部分依赖。仅恢复已保存的内容？',error:'操作失败，草稿保留：'},
-    'en-US': {title:'Version history',close:'Close version history',empty:'No saved versions yet',source:'Read-only source',preview:'Static preview',restore:'Restore this version',remove:'Delete this version',clear:'Clear this document’s history',limit:'Capacity limit (decimal MB)',apply:'Save limit',used:'History usage',incomplete:'Incomplete dependencies; preview uses archived resources only',missing:'Source unavailable; history retained',confirmDelete:'Deleting history does not delete the source. Shared objects remain while referenced.',confirmRestore:'The current content will also be retained. Continue?',dirty:'There are unsaved changes. Choose how to continue restoring.',saveRestore:'Save and restore',discardRestore:'Discard and restore',cancel:'Cancel',confirm:'Confirm',restored:'Version restored.',initial:'Initial',save:'Saved',restoredKind:'Restored',choose:'Choose a version',capacityNote:'Lowering the limit does not delete history. In-flight saves may temporarily exceed the new limit.',confirmIncomplete:'This version has incomplete dependencies. Restore captured content only?',error:'Operation failed; draft retained: '}
+    'zh-CN': {title:'版本历史',close:'关闭版本历史',empty:'还没有保存版本',source:'只读源码',preview:'静态预览',restore:'恢复此版本',remove:'删除此版本',clear:'清空此文档历史',limit:'容量上限（MB，十进制）',apply:'保存额度',used:'历史用量',incomplete:'依赖不完整；预览只使用历史中保存的资源',missing:'原文件不可用，历史仍保留',confirmDelete:'删除历史不会删除原文件。共享对象仍被引用时不会释放其空间。',confirmRestore:'恢复前的当前内容也会保留为版本。是否继续？',dirty:'当前有未保存内容，请选择如何继续恢复。',saveRestore:'保存并恢复',discardRestore:'放弃并恢复',cancel:'取消',confirm:'确认',restored:'已恢复此版本。',initial:'原始版',save:'保存版',restoredKind:'恢复版',revision:'AI 修订合并',choose:'选择一个版本',capacityNote:'降低额度不删除历史；进行中的保存可能使新额度暂时超限。',confirmIncomplete:'该版本缺少部分依赖。仅恢复已保存的内容？',error:'操作失败，草稿保留：'},
+    'en-US': {title:'Version history',close:'Close version history',empty:'No saved versions yet',source:'Read-only source',preview:'Static preview',restore:'Restore this version',remove:'Delete this version',clear:'Clear this document’s history',limit:'Capacity limit (decimal MB)',apply:'Save limit',used:'History usage',incomplete:'Incomplete dependencies; preview uses archived resources only',missing:'Source unavailable; history retained',confirmDelete:'Deleting history does not delete the source. Shared objects remain while referenced.',confirmRestore:'The current content will also be retained. Continue?',dirty:'There are unsaved changes. Choose how to continue restoring.',saveRestore:'Save and restore',discardRestore:'Discard and restore',cancel:'Cancel',confirm:'Confirm',restored:'Version restored.',initial:'Initial',save:'Saved',restoredKind:'Restored',revision:'AI revision merged',choose:'Choose a version',capacityNote:'Lowering the limit does not delete history. In-flight saves may temporarily exceed the new limit.',confirmIncomplete:'This version has incomplete dependencies. Restore captured content only?',error:'Operation failed; draft retained: '}
   };
   const esc = s => String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   function dependencyInfo(snapshot) {
@@ -186,7 +186,33 @@
         renderFrame();
       }else{picker.oninput=null;picker.onkeydown=null;picker.onblur=null;previous.onclick=null;next.onclick=null;renderFrame();}$('[data-frame-host]').replaceChildren(frame);if(v.snapshot.html)fitCleanup=fitHtmlPreview($('[data-frame-host]'),frame,pageModel?.canvas);$('[data-source]').value=response.source;
       renderDependencyInfo($('[data-warning]'),v.snapshot,response.incomplete,ctx.language()==='en-US');};
-    function renderList(){const nav=$('[data-list]');nav.replaceChildren();for(const d of (data?.documents||[]).filter(d=>d.id===(ctx.documentId||data.activeDocumentId))){const heading=document.createElement('p');heading.textContent=d.canonical_path.split(/[\\/]/).pop()+(data.availability?.[d.id]===false?' · '+w.missing:'');heading.title=d.canonical_path;heading.className='vh-document';nav.append(heading);for(const v of [...d.versions].reverse()){const b=document.createElement('button');b.type='button';const kind=v.kind==='initial'?w.initial:v.kind==='restore'?w.restoredKind:w.save;const date=new Date(v.saved_at).toLocaleString(ctx.language(),{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});b.innerHTML=`<span class="vh-kind">${esc(kind)}</span><time>${esc(date)}</time>`;b.setAttribute('aria-current',String(version?.id===v.id));b.title=b.textContent;b.onclick=()=>run(()=>select(d,v));nav.append(b);}}if(!nav.children.length)nav.textContent=w.empty;}
+    function renderList() {
+      const nav = $('[data-list]');
+      nav.replaceChildren();
+      const activeId = ctx.documentId || data?.activeDocumentId;
+      const labels = { initial: w.initial, save: w.save, restore: w.restoredKind, revision: w.revision };
+      for (const d of (data?.documents || []).filter(entry => entry.id === activeId)) {
+        const heading = document.createElement('p');
+        heading.textContent = d.canonical_path.split(/[\\/]/).pop() +
+          (data.availability?.[d.id] === false ? ' · ' + w.missing : '');
+        heading.title = d.canonical_path;
+        heading.className = 'vh-document';
+        nav.append(heading);
+        for (const v of [...d.versions].reverse()) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          const date = new Date(v.saved_at).toLocaleString(ctx.language(), {
+            year: 'numeric', month: '2-digit', day: '2-digit',
+            hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false
+          });
+          button.innerHTML = `<span class="vh-kind">${esc(labels[v.kind] || w.save)}</span><time>${esc(date)}</time>`;
+          button.setAttribute('aria-current', String(version?.id === v.id));
+          button.onclick = () => run(() => select(d, v));
+          nav.append(button);
+        }
+      }
+      if (!nav.children.length) nav.textContent = w.empty;
+    }
     const refresh=async()=>{data=await ctx.invoke('list_document_versions',{payload:ctx.target||{}});if(disposed)return;const selected=data.documents.find(d=>d.id===(doc?.id||data.activeDocumentId));doc=selected||null;version=doc?.versions.find(v=>v.id===version?.id)||null;renderList();};
     const close=async()=>{if(disposed)return;disposed=true;pendingPrompt?.();current=null;window.removeEventListener('keydown',keys,true);if(ctx.container)dialog.remove();await revoke().catch(()=>{});if(!ctx.container)dialog.close();dialog.remove();ctx.restoreFocus?.();};current={close,embedded:Boolean(ctx.container)};
     const exitPreview=async()=>{if(busy||disposed)return;await close();if(ctx.onBack&&(!ctx.isActive||ctx.isActive()))await ctx.onBack();};
@@ -204,7 +230,16 @@
     });
     $('[data-restore]').onclick=()=>run(async()=>{
       const selectedDoc=doc,selectedVersion=version;let dirty=ctx.dirty();
-      const choice=dirty?await prompt(w.dirty,[['cancel',w.cancel],['discard',w.discardRestore],['save',w.saveRestore]]):await prompt(w.confirmRestore,[['cancel',w.cancel],['discard',w.confirm]]);
+      let choice;
+      if (ctx.discardUnsavedOnRestore) {
+        const question = ctx.language() === 'en-US'
+          ? (dirty ? 'Restoring will discard unsaved edits. Continue?' : 'Restore the selected version?')
+          : (dirty ? '恢复后将丢弃未保存的改动。是否继续？' : '恢复到选中的版本？');
+        choice = await prompt(question, [['cancel', w.cancel], ['discard', dirty ? w.discardRestore : w.confirm]]);
+      } else {
+        choice = dirty ? await prompt(w.dirty, [['cancel', w.cancel], ['discard', w.discardRestore], ['save', w.saveRestore]])
+          : await prompt(w.confirmRestore, [['cancel', w.cancel], ['discard', w.confirm]]);
+      }
       if(choice==='cancel')return;if(choice==='save'&&!await ctx.save()){status(w.error+(ctx.language()==='en-US'?'Save did not complete':'保存未完成'));return;}
       const incomplete=Object.values(selectedVersion.snapshot.dependencies).some(d=>d.state!=='captured');
       if(dependencyInfo(selectedVersion.snapshot).actionable.length&&!await prompt(w.confirmIncomplete,[[false,w.cancel],[true,w.confirm]]))return;
