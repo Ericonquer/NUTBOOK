@@ -29,10 +29,7 @@ async function run({choice, saved = false, sourceMode = 'markdown', allowSwitch 
   const notifications = Array.isArray(queued) && queued.length ? [...queued] : [queued];
   let clearedIntents = 0;
   const context = vm.createContext({
-    window: {openNutbookNutsReview: async ({issueId: id, version}) => {
-      calls.push(['review', id, version]);
-      reviewDialog.open = true;
-    }},
+    window: {},
     document: {getElementById: () => reviewDialog},
     nutsCopy: text => text,
     showToast: text => calls.push(['toast', text]),
@@ -51,8 +48,11 @@ async function run({choice, saved = false, sourceMode = 'markdown', allowSwitch 
       return saved;
     },
     destroyMarkdownEditorSession: id => calls.push(['discard', id]),
-    activateNutsTab: async issue => {
-      if (allowSwitch) active = {nutsIssueId: issue.id};
+    activateNutsTab: async (issue, _management, _candidate, _note, draft) => {
+      if (!allowSwitch) return;
+      active = { id: `nuts:review:${issue.id}:${draft.version}`, nutsIssueId: issue.id };
+      calls.push(['review', issue.id, draft.version]);
+      reviewDialog.open = true;
     },
     getActiveTab: () => active,
     invoke: async (command, args) => {
@@ -127,3 +127,44 @@ assert.deepEqual(changedDuringSave.calls, [['confirm'], ['save']]);
 const retry = await run({choice: 'continue', queued: consecutive, retryExplicitly: true});
 assert.deepEqual(retry.calls, [['confirm'], ['confirm']]);
 console.log('Review notification regression passed: unsaved edits, cancellation of queued clicks, explicit retry and stale drafts.');
+
+const revisionOpen = html.slice(html.indexOf('      window.__NUTBOOK_OPEN_REVISED_DOCUMENT__'),
+  html.indexOf('      function renderDocumentMoreMenu()'));
+const revisionRequest = {id:'revision-sample', itemId:42, review:false};
+
+async function openRevision({fileType = 'html-runtime', opened = 'markdown', review = false, alreadyOpen = false, failPanel = false} = {}) {
+  const calls = [];
+  let tab = {id: alreadyOpen ? 42 : 17, preview: {fileType}};
+  const context = vm.createContext({
+    window: {},
+    getActiveTab: () => tab,
+    openItem: async itemId => {
+      calls.push(['navigate', itemId]);
+      if (opened) tab = {id: itemId, preview: {fileType: opened}};
+    },
+    documentRevisions: () => ({panel: async target => {
+      calls.push(['panel', target.id]);
+      if (failPanel) throw new Error('panel failed');
+    }}),
+    invoke: async (command, request) => {
+      assert.equal(command, 'desktop_revision_opened');
+      calls.push(['read', request.id, request.itemId]);
+    },
+    setStatus: error => calls.push(['error', error]),
+    normalizeError: error => error.message,
+  });
+  vm.runInContext(revisionOpen, context);
+  await context.window.__NUTBOOK_OPEN_REVISED_DOCUMENT__({...revisionRequest, review});
+  return calls;
+}
+
+const readRevision = ['read', revisionRequest.id, revisionRequest.itemId];
+for (const fileType of ['html-runtime', 'html-runtime-external', 'markdown']) {
+  assert.deepEqual(await openRevision({fileType}), [['navigate', 42], readRevision]);
+}
+assert.deepEqual(await openRevision({opened:null}), [['navigate', 42]]);
+assert.deepEqual(await openRevision({opened:'markdown-loading'}), [['navigate', 42]]);
+assert.deepEqual(await openRevision({fileType:'markdown', alreadyOpen:true}), [readRevision]);
+assert.deepEqual(await openRevision({review:true}), [['navigate',42], ['panel',42], readRevision]);
+assert.deepEqual(await openRevision({review:true, failPanel:true}), [['navigate',42], ['panel',42], ['error','panel failed']]);
+console.log('Revision notification navigation and acknowledgement checks passed.');

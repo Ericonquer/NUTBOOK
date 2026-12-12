@@ -10,6 +10,7 @@ pub mod materials;
 pub mod references;
 pub mod result_references;
 pub mod review;
+pub mod revisions;
 pub mod retro;
 pub mod settings;
 
@@ -85,6 +86,11 @@ fn open(data_dir: &Path) -> Result<Connection> {
             issue_id TEXT NOT NULL, version INTEGER NOT NULL, token TEXT UNIQUE NOT NULL,
             markdown TEXT NOT NULL, PRIMARY KEY(issue_id, version)
         );
+        CREATE TABLE IF NOT EXISTS nuts_document_revisions (
+            issue_id TEXT PRIMARY KEY, path TEXT NOT NULL, state TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS nuts_one_running_revision
+            ON nuts_document_revisions(path) WHERE state IN ('running','ready');
         CREATE TABLE IF NOT EXISTS nuts_review_notification_events (
             seq INTEGER PRIMARY KEY AUTOINCREMENT,
             issue_id TEXT NOT NULL,
@@ -240,7 +246,7 @@ pub fn list(data_dir: &Path) -> Result<Vec<Issue>> {
             (SELECT version FROM results WHERE issue_id = issues.id),
             COALESCE((SELECT board_id FROM nuts_issue_boards WHERE issue_id = issues.id), 'default'), (SELECT MAX(version) FROM drafts WHERE issue_id = issues.id),
             (SELECT archived_at FROM nuts_archived_issues WHERE issue_id = issues.id),
-            (SELECT provider FROM nuts_agent_preferred_provider WHERE issue_id=issues.id) FROM issues ORDER BY rowid DESC")
+            (SELECT provider FROM nuts_agent_preferred_provider WHERE issue_id=issues.id) FROM issues WHERE NOT EXISTS (SELECT 1 FROM nuts_document_revisions r WHERE r.issue_id=issues.id) ORDER BY rowid DESC")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], read_issue)
@@ -327,6 +333,7 @@ pub(crate) fn review_notifications(
          JOIN issues i ON i.id = e.issue_id
          WHERE e.seq > ?1 AND i.status = 'review'
            AND NOT EXISTS (SELECT 1 FROM nuts_archived_issues a WHERE a.issue_id = i.id)
+           AND NOT EXISTS (SELECT 1 FROM nuts_document_revisions r WHERE r.issue_id = i.id)
            AND e.version = (SELECT MAX(d.version) FROM drafts d WHERE d.issue_id = i.id)
          ORDER BY e.seq"
     ).map_err(|error| error.to_string())?;
@@ -391,7 +398,7 @@ pub fn claim_next(data_dir: &Path, board_id: Option<&str>) -> Result<Option<Clai
         .query_row(
             "SELECT i.id FROM issues i LEFT JOIN nuts_open_order o ON o.issue_id = i.id
          LEFT JOIN nuts_issue_boards b ON b.issue_id = i.id
-         WHERE i.status = 'open' AND (?1 IS NULL OR COALESCE(b.board_id, 'default') = ?1)
+         WHERE i.status = 'open' AND NOT EXISTS (SELECT 1 FROM nuts_document_revisions r WHERE r.issue_id=i.id) AND (?1 IS NULL OR COALESCE(b.board_id, 'default') = ?1)
          ORDER BY o.seq IS NOT NULL, COALESCE(o.seq, i.rowid), i.rowid LIMIT 1",
             [board_id],
             |r| r.get::<_, String>(0),
@@ -504,7 +511,7 @@ pub fn submit(data_dir: &Path, id: &str, token: &str, markdown: &str) -> Result<
 pub(super) fn submit_file_from_agent(data_dir: &Path, id: &str, token: &str, path: &Path, provider: &str) -> Result<i64> {
     if !matches!(provider,"codex"|"workbuddy") { return Err("Unsupported execution Agent".into()); }
     let markdown=read_markdown(path)?;
-    let assets=draft_assets::collect(path,&markdown)?;
+    let assets=if revisions::is_revision(data_dir,id)? { Vec::new() } else { draft_assets::collect(path,&markdown)? };
     submit_with_assets(data_dir,id,token,&markdown,&assets,Some(provider))
 }
 

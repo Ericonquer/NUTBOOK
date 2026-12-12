@@ -162,5 +162,23 @@ try{
  await page.waitForFunction(count=>f.calls.filter(([c])=>c==='save_document_version_as').length===count+1,saveCalls);
  await page.evaluate(()=>NutbookVersions.close());
  assert.equal(await page.locator('[data-restored-panel]').count(),0,'internal restore directories are not a user-facing management task');
+ await page.evaluate(async()=>{
+   f.dirty=true;
+   f.incomplete=false;
+   f.documents[0].versions.at(-1).snapshot.dependencies={};
+   ctx.discardUnsavedOnRestore=true;
+   ctx.save=()=>{throw new Error("restoring must not save the live draft");};
+   await NutbookVersions.open(ctx);
+ });
+ await page.locator('[data-restore]').click();
+ await page.getByText('Restoring will discard unsaved edits. Continue?',{exact:true}).waitFor();
+ assert.equal(await page.getByRole('button',{name:'Save and restore',exact:true}).count(),0);
+ await page.getByRole('button',{name:'Cancel',exact:true}).click();
+ assert.equal(await page.evaluate(()=>f.dirty),true);
+ const restoreCount = await page.evaluate(()=>f.restored);
+ await page.locator('[data-restore]').click();
+ await page.getByRole('button',{name:'Discard and restore',exact:true}).click();
+ await page.waitForFunction(count=>f.restored===count+1,restoreCount);
+ await page.evaluate(()=>NutbookVersions.close());
  console.log('document history frontend mock tests passed (not native GUI evidence)');
 }finally{await browser.close();}

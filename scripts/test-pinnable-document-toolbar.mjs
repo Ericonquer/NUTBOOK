@@ -93,6 +93,43 @@ try {
   await child.waitForFunction(() => window.pinActions.length === 1);
   assert.equal(await child.evaluate(() => window.pinActions[0].name), 'prepare-native-presentation');
   assert.equal(await child.locator('#menu').getAttribute('aria-hidden'), 'false');
+  const revisionPin = child.locator('[data-pin-action="revision-annotations"]');
+  assert.equal(await revisionPin.getAttribute('aria-label'), '固定到工具栏');
+  assert.equal(await revisionPin.getAttribute('title'), null);
+  await revisionPin.click();
+  await child.waitForFunction(() => window.pinActions.some(action => action.name === 'revision-annotations'));
+  const revisionAction = await child.evaluate(() => window.pinActions.find(action => action.name === 'revision-annotations'));
+  const withRevision = await page.evaluate(async action => {
+    await window.__NUTBOOK_HANDLE_HTML_RUNTIME_CONTROLS_ACTION__({ ...action, itemId: 982 });
+    return runtimeControlsOverlayState(getActiveTab(), false);
+  }, revisionAction);
+  assert.deepEqual(withRevision.toolbar.pinned, [...payload.toolbar.pinned, 'revision-annotations']);
+  assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('nutbook.documentToolbar.v1')).html.includes('revision-annotations')));
+  await child.evaluate(next => window.__NUTBOOK_UPDATE_OVERLAY_STATE__(next), withRevision);
+  assert.equal(await revisionPin.getAttribute('aria-pressed'), 'true');
+  const pinnedRevision = child.locator('#pinnedActions button[aria-label="AI 标注修订"]');
+  await pinnedRevision.waitFor();
+  await child.evaluate(next => window.__NUTBOOK_UPDATE_OVERLAY_STATE__({ ...next, isPrimaryBusy: true }), withRevision);
+  assert.equal(await pinnedRevision.isDisabled(), true);
+  await child.evaluate(next => {
+    window.revisionActions = [];
+    new MutationObserver(() => {
+      if (!document.title.startsWith('__NUTBOOK_HTML_CONTROLS__:')) return;
+      const action = JSON.parse(document.title.slice('__NUTBOOK_HTML_CONTROLS__:'.length));
+      if (action.action === 'revision-annotations') window.revisionActions.push(action);
+    }).observe(document.querySelector('title'), { childList: true, subtree: true, characterData: true });
+    window.__NUTBOOK_UPDATE_OVERLAY_STATE__(next);
+  }, withRevision);
+  await pinnedRevision.click();
+  await child.waitForFunction(() => window.revisionActions.length === 1);
+  await child.locator('#moreButton').click();
+  await revisionPin.click();
+  await child.waitForFunction(() => window.pinActions.filter(action => action.name === 'revision-annotations').length === 2);
+  await page.evaluate(async () => {
+    await window.__NUTBOOK_HANDLE_HTML_RUNTIME_CONTROLS_ACTION__({ action: 'toggle-toolbar-pin', name: 'revision-annotations', itemId: 982 });
+  });
+  assert.equal(await page.evaluate(() => documentToolbarPreferences.html.includes('revision-annotations')), false);
+
   await child.evaluate(payload => window.__NUTBOOK_UPDATE_OVERLAY_STATE__({ ...payload, isEditing:true }), payload);
   assert.equal(await child.locator('#pinnedActions button:disabled').count(), 2);
   assert.equal(await child.locator('.toolbar-pin:disabled').count(), 0);
@@ -101,6 +138,24 @@ try {
   assert.equal(await child.locator('#pinnedActions button').getAttribute('aria-label'), 'Presentation mode');
   await child.locator('#pinnedActions button').click();
   assert.equal(await child.locator('#nativePresentationProgress').isVisible(), true);
+  await page.evaluate(() => {
+    appState.isTauri = true;
+    appState.tabs = [{ id: 983, sourceMode: 'library', preview: { fileType: 'markdown', raw: '# Annotation fixture' },
+      detail: { fileHash: 'sample' }, item: { fileName: 'toolbar.md', filePath: '/toolbar.md' }, isDirty: false }];
+    appState.activeTabId = 983;
+    documentToolbarPreferences.markdown = [];
+    document.querySelector('.document-toolbar').style.width = '1100px';
+    renderDocumentMoreMenu();
+    openDocumentMoreMenu();
+  });
+  const markdownPin = page.locator('#documentMoreMenu [data-pin-action="document-revisions"]');
+  await markdownPin.click();
+  assert.equal(await markdownPin.getAttribute('aria-pressed'), 'true');
+  await page.locator('[data-pinned-action="document-revisions"]').click();
+  assert.equal(await page.locator('.document-revision-pane').isVisible(), true);
+  await page.evaluate(() => openDocumentMoreMenu());
+  await markdownPin.click();
+  assert.equal(await page.locator('[data-pinned-action="document-revisions"]').count(), 0);
   assert.deepEqual(errors, []);
   console.log('pinnable document toolbar passed (Chromium; native WKWebView acceptance pending).');
 } finally { await browser.close(); }

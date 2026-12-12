@@ -145,10 +145,16 @@ try{
  });
  await wait('markdown-editor',async()=>{await prompt();return execute(`return !!document.querySelector('.ProseMirror');`);});
  await execute(`document.querySelector('[data-join-external-tab]')?.click();`);
- await wait('joined-library',()=>execute(`return getActiveTab()?.sourceMode==='library'||getActiveTab()?.external?.joined===true;`));
+ // Joining updates the binding before the library refresh finishes. Wait
+ // for the join control to disappear and the refreshed editor to be usable.
+ await wait('joined-library',()=>execute(`const tab=getActiveTab();return !!tab&&(tab.sourceMode==='library'||tab.external?.joined===true)&&!document.querySelector('.tab-chip.active [data-join-external-tab]');`));
  await wait('local-svg-loaded',()=>execute(`return [...document.querySelectorAll('.ProseMirror img')].some(img=>img.complete&&img.naturalWidth>0&&img.getBoundingClientRect().width>0&&img.getBoundingClientRect().height>0&&!img.src.startsWith('data:'));`));
- const element=await request('POST',`/session/${session}/element`,{using:'css selector',value:'.ProseMirror'});
- const elementId=element['element-6066-11e4-a52e-4f735466cecf'];assert(elementId);
+ let elementId;
+ await wait('joined-editor-element',async()=>{
+   const element=await request('POST',`/session/${session}/element`,{using:'css selector',value:'.ProseMirror'});
+   elementId=element['element-6066-11e4-a52e-4f735466cecf'];
+   return !!elementId;
+ });
  const marker='Windows 保存重开 '+Date.now();
  await request('POST',`/session/${session}/element/${elementId}/value`,{text:'\uE009\uE010\uE000\n'+marker+'\n'});
  // Exercise the real OS clipboard -> editor paste -> Tauri asset writer path.

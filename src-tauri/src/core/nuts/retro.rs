@@ -459,6 +459,7 @@ mod tests {
                 start: None,
                 end: None,
                 quote: None,
+                color: None,
                 text: "以后每张分流图都先核对每条路径专属道具。".into(),
             }],
         )

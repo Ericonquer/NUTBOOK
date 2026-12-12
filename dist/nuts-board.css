@@ -869,7 +869,7 @@
 .nuts-review-document { font-size: 15px; line-height: 1.7; border-block: 1px solid var(--line); }
 .nuts-review-layout aside {
   display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
   padding: 0;
@@ -884,7 +884,7 @@
   background: var(--surface);
 }
 .nuts-review-comments {
-  grid-row: 2;
+  grid-row: 3;
   min-height: 0;
   overflow: auto;
   padding: 8px 18px 18px;
@@ -961,7 +961,7 @@
   font-size: 11px;
   font-weight: 650;
 }
-#nutsReviewDialog .nuts-review-marker {
+:is(#nutsReviewDialog, .markdown-review-card) .nuts-review-marker {
   position: absolute;
   inset-inline-start: 12px;
   padding: 0;
@@ -1617,3 +1617,12 @@
   background: var(--surface-muted);
   border-color: var(--line);
 }
+
+:is(#nutsReviewDialog, .nuts-document-review-pane, .markdown-review-card) :is(.nuts-review-marker, .nuts-review-number) { background: var(--review-fill); color: #252525; }
+#nutsReviewDialog .nuts-review-tools .review-palette-trigger { border-color: transparent; }
+#nutsReviewDialog .nuts-review-tools .review-palette-trigger:not(:hover) { background: transparent; }
+::highlight(nuts-review-yellow) { background: #fde68a80; }
+::highlight(nuts-review-blue) { background: #bfdbfe80; }
+::highlight(nuts-review-green) { background: #bbf7d080; }
+::highlight(nuts-review-pink) { background: #fbcfe880; }
+::highlight(nuts-review-purple) { background: #ddd6fe80; }

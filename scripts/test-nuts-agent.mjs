@@ -12,6 +12,8 @@ try {
   await page.addInitScript(() => {
     window.agentCalls = []; window.connected = false; window.agentAvailable = true;
     window.workbuddyModel = "";
+    window.codexModel = "gpt-6.2-sol";
+    window.codexReasoning = { "gpt-6.2-sol": "" };
     window.localStorage.setItem("nutbook.agentIntegrationGuideShown", "1");
     window.testIssue = { id: "agent-test", title: "虚构课堂验收", status: "open", source_name: "sample.md", board_id: "default", result_version: null, latest_version: null };
     window.__TAURI__ = { event: { listen: async (name, listener) => { if (name === "nuts-agent-progress") window.agentListener = listener; return () => {}; } } };
@@ -27,12 +29,18 @@ try {
         case "nuts_agent_disconnect": window.connected = false; return;
         case "nuts_agent_status": return { available: args?.provider === "codex" ? false : window.agentAvailable, connected: args?.provider === "codex" ? false : window.connected, active_issue: null };
         case "nuts_agent_connect": window.connected = true; return;
-        case "nuts_agent_model": return args.provider === "workbuddy" ? window.workbuddyModel : "";
+        case "nuts_agent_model": return args.provider === "workbuddy" ? window.workbuddyModel : window.codexModel;
+        case "nuts_codex_reasoning":
+          if (args.effort !== undefined) window.codexReasoning[args.model] = args.effort;
+          return window.codexReasoning[args.model] || "";
         case "nuts_agent_models":
-          if (args.provider !== "workbuddy") throw new Error("Unexpected model provider");
+          if (args.provider === "codex") return [
+            { id: "gpt-6.2-sol", name: "gpt-6.2-sol", reasoning_levels: ["low","medium","high"], default_reasoning_level: "low" },
+            { id: "gpt-6-luna", name: "gpt-6-luna", reasoning_levels: ["minimal","low"], default_reasoning_level: "minimal" },
+          ];
           return new Promise(resolve => { window.finishModelCatalog = () => resolve([{id: "auto", name: "Auto"}, {id: "glm-5.3-flash", name: "GLM-5.3-Flash"}]); });
         case "nuts_save_agent_model":
-          if (args.provider !== "workbuddy") throw new Error("Unexpected model provider");
+          if (args.provider === "codex") return (window.codexModel = args.model);
           return (window.workbuddyModel = args.model);
         case "nuts_agent_dispatch": {
           window.agentCalls.push(args);
@@ -80,6 +88,32 @@ try {
   assert.equal(await connect.locator("svg").count(), 1);
   assert.equal(await connect.getAttribute("data-tooltip"), "断开 WorkBuddy");
   assert.equal(await connect.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+  const effort = page.locator("#nutsCodexReasoningPicker");
+  await effort.waitFor({ state: "hidden" });
+  await page.locator('[data-nbskill-agent-id="codex"]').click();
+  await effort.click();
+  const defaultEffort = page.getByRole("menuitemradio", { name: "模型默认（低）", checked: true });
+  await defaultEffort.waitFor();
+  assert.equal(await effort.getAttribute("data-tooltip"), await effort.getAttribute("aria-label"));
+  await page.getByRole("menuitemradio", { name: "高", exact: true }).click();
+  await page.getByRole("button", { name: "选择思考档位（高）", exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => window.codexReasoning["gpt-6.2-sol"]), "high");
+  await effort.click();
+  await page.getByRole("menuitemradio", { name: "高", checked: true }).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal(await effort.evaluate(node => node === document.activeElement), true);
+  await model.click();
+  await page.getByRole("menuitemradio", { name: "gpt-6-luna", exact: true }).click();
+  await page.getByRole("button", { name: "选择思考档位（模型默认（最低））", exact: true }).click();
+  await page.getByRole("menuitemradio", { name: "最低", exact: true }).waitFor();
+  assert.equal(await page.getByRole("menuitemradio", { name: "高", exact: true }).count(), 0);
+  await page.keyboard.press("Escape");
+  await model.click();
+  await page.getByRole("menuitemradio", { name: "使用 Codex 默认模型", exact: true }).click();
+  await page.getByRole("button", { name: "选择任务模型后可指定思考档位" }).waitFor();
+  assert.equal(await effort.isDisabled(), true);
+  await page.locator('[data-nbskill-agent-id="workbuddy"]').click();
+  await effort.waitFor({ state: "hidden" });
   await page.locator("#closeSettingsButton").click();
   await page.keyboard.press("Control+n");
   await page.locator("#nutsBoardInput").waitFor({ state: "visible" });
@@ -131,5 +165,5 @@ try {
   assert.equal(await connect.isDisabled(), true);
   assert.equal(await connect.evaluate(node => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
   assert.deepEqual(errors, []);
-  console.log("WorkBuddy UI passed: settings connection, SVG/tooltip, issue dispatch, progress, cancel/retry and returned draft (mock native storage)");
+  console.log("Codex reasoning and WorkBuddy UI passed: settings connection, SVG/tooltip, issue dispatch, progress, cancel/retry and returned draft (mock native storage)");
 } finally { await browser.close(); }

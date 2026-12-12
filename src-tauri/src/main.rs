@@ -483,6 +483,9 @@ fn main() {
             if let Err(error) = quick_capture::install(app.handle()) {
                 eprintln!("NUTBOOK quick capture setup: {error}");
             }
+            if let Err(error) = nutbook_backend::core::nuts::revisions::recover(&app.state::<AppState>().app_data_dir) {
+                eprintln!("NUTBOOK document revision recovery: {error}");
+            }
             desktop_notifications::start_review_watcher(app.handle());
             #[cfg(target_os = "macos")]
             nutbook_backend::core::html_runtime::install_html_runtime_minimize_observer(app.handle());
@@ -559,6 +562,7 @@ fn main() {
             commands::nuts::nuts_agent_connect,
             commands::nuts::nuts_agent_model,
             commands::nuts::nuts_agent_models,
+            commands::nuts::nuts_codex_reasoning,
             commands::nuts::nuts_save_agent_model,
             commands::nuts::nuts_agent_disconnect,
             commands::nuts::nuts_agent_dispatch,
@@ -738,6 +742,14 @@ fn main() {
             commands::document_versions::get_document_version_preview,
             commands::document_versions::close_document_version_preview,
             commands::document_versions::restore_document_version,
+            commands::document_revisions::dispatch_document_revision,
+            commands::document_revisions::apply_document_revision,
+            commands::document_revisions::document_revision_candidate,
+            commands::document_revisions::dismiss_document_revision,
+            commands::document_revisions::pending_document_revision,
+            commands::document_revisions::cancel_html_document_revision,
+            commands::document_revisions::notify_document_revision_problem,
+            commands::document_revisions::document_revision_point,
             commands::document_versions::save_document_version_as,
             commands::document_versions::delete_document_versions,
             commands::document_versions::set_version_history_limit,
@@ -770,6 +782,7 @@ fn main() {
             desktop_notifications::desktop_review_next,
             desktop_notifications::desktop_review_clear_intents,
             desktop_notifications::desktop_review_opened,
+            desktop_notifications::desktop_revision_opened,
             desktop_notifications::desktop_review_summary_shown,
             commands::html_export::inspect_html_export,
             commands::html_export::export_html_presentation,
@@ -1039,6 +1052,7 @@ fn webview_may_invoke(label: &str, command: &str) -> bool {
                 | "motion_preferences"
                 | "write_editable_html_copy"
                 | "html_runtime_view_state_command"
+                | "document_revision_point"
                 // P2 / §6.2：外部阅读面没有常驻 view-state 脚本，promotion 前
                 // 的一次性采集靠这条专用回报命令（命令内按 External 角色 +
                 // 会话/代次校验，语义只限「回传一次滚动/hash 快照」）。

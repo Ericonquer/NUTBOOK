@@ -46,6 +46,14 @@ fn target(state: &AppState, value: &HistoryTarget) -> Result<(PathBuf, PathBuf),
         Err(AppError::InvalidParams)
     }
 }
+fn html_restore_allowed(state: &AppState, id: i64, path: &str) -> Result<bool, AppError> {
+    if super::html_edit::manifest_managed_source_allowed(state, id, path)? {
+        return Ok(true);
+    }
+    let path = PathBuf::from(path).canonicalize().map_err(|_| AppError::IoError)?;
+    Ok(crate::core::nuts::revisions::published(&state.app_data_dir, &path.to_string_lossy()).unwrap_or(false))
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryList {
@@ -86,7 +94,7 @@ pub fn list_document_versions(
     for id in store.pending_index_documents()? { let _=state.synchronize_history_index(&id); }
     let restore_allowed = if let Some(id) = payload.item_id {
         state.get_item_detail(id).ok().is_some_and(|item| item.summary.file_type == "markdown"
-            || (item.summary.file_type == "html" && super::html_edit::manifest_managed_source_allowed(&state,id,&item.summary.file_path).unwrap_or(false)))
+            || (item.summary.file_type == "html" && html_restore_allowed(&state,id,&item.summary.file_path).unwrap_or(false)))
     } else { payload.session_id.is_some() };
     let documents = store.documents()?;
     let active_document_id = target(&state, &payload).ok().and_then(|(path, _)| {
@@ -236,14 +244,18 @@ pub fn restore_document_version(
         let id = payload.target.item_id.ok_or(AppError::InvalidSession)?;
         if payload.target.session_id.is_some() { return Err(AppError::InvalidSession); }
         let item = state.get_item_detail(id)?;
-        if item.summary.file_type != "html" || !super::html_edit::manifest_managed_source_allowed(&state,id,&item.summary.file_path)? { return Err(AppError::InvalidParams); }
+        if item.summary.file_type != "html" || !html_restore_allowed(&state,id,&item.summary.file_path)? { return Err(AppError::InvalidParams); }
         let path_lock = state.html_edit_path_lock(&path)?;
         let _path_guard = path_lock.lock().map_err(|_| AppError::InternalError)?;
         let manifest_lock = state.html_edit_manifest_lock(item.summary.library_id)?;
         let _manifest_guard = manifest_lock.lock().map_err(|_| AppError::InternalError)?;
-        if !super::html_edit::manifest_managed_source_allowed(&state,id,&item.summary.file_path)? { return Err(AppError::InvalidParams); }
+        if !html_restore_allowed(&state,id,&item.summary.file_path)? { return Err(AppError::InvalidParams); }
         state.with_no_html_edit_session(|| {
-            crate::core::html_edit::restore_html_history_for_file(&store,&root,&path,&payload.document_id,&payload.version_id,&payload.expected_hash,payload.allow_incomplete)?;
+            if super::html_edit::manifest_managed_source_allowed(&state,id,&item.summary.file_path)? {
+                crate::core::html_edit::restore_html_history_for_file(&store,&root,&path,&payload.document_id,&payload.version_id,&payload.expected_hash,payload.allow_incomplete)?;
+            } else {
+                store.restore_html(&payload.document_id,&payload.version_id,&root,&payload.expected_hash,payload.allow_incomplete)?;
+            }
             // Queue reload before a new editor lease can start. No late frontend
             // callback may reload a newly opened editor and erase its draft.
             let _ = crate::core::html_runtime::eval_html_runtime_script(&app,id,"window.location.reload();");

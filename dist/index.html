@@ -7428,6 +7428,8 @@
       .agent-capability-row p { margin:0; color:var(--ink-soft); font-size:12px; overflow-wrap:anywhere; }
       .agent-model-settings { padding-bottom:18px; }
       .agent-model-row { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px 16px; }
+      .agent-model-row[hidden] { display:none; }
+      .agent-model-row + .agent-model-row { margin-top:16px; }
       .agent-model-row label { font-size:13px; font-weight:500; color:var(--ink); }
       .settings-modal .agent-model-trigger { display:flex; align-items:center; justify-content:space-between; gap:8px; width:min(174px, 100%); min-height:30px; padding:0 9px; border:1px solid var(--line-strong); border-radius:7px; background:var(--surface); color:var(--ink); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
       .agent-model-trigger span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
@@ -8157,7 +8159,8 @@
         transition: opacity 120ms ease;
       }
 
-      .markdown-format-toolbar button:hover .markdown-format-tooltip {
+      .markdown-format-toolbar button:hover .markdown-format-tooltip,
+      .markdown-format-toolbar [data-revision-annotation]:focus-visible .markdown-format-tooltip {
         opacity: 1;
       }
 
@@ -9289,6 +9292,7 @@
               <article class="nuts-review-document" tabindex="0"></article>
               <aside aria-label="Review comments">
                 <div class="nuts-review-tools"><button type="button"></button><button type="button"></button><button type="button"></button></div>
+                <div class="review-round-notice" role="status" hidden></div>
                 <div class="nuts-review-comments">
                   <div></div>
                   <form hidden><p></p><textarea required maxlength="4000" rows="4" aria-label="修改意见"></textarea><button type="submit"></button><button type="button"></button></form>
@@ -9472,6 +9476,12 @@
                       <span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
                     </button>
                   </div>
+                  <div id="nutsCodexReasoningRow" class="agent-model-row" hidden>
+                    <label id="nutsCodexReasoningLabel" for="nutsCodexReasoningPicker"></label>
+                    <button id="nutsCodexReasoningPicker" class="agent-model-trigger" type="button" aria-haspopup="menu" aria-expanded="false" disabled>
+                      <span></span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+                    </button>
+                  </div>
                   <p id="nutsAgentModelStatus" class="nbskill-install-feedback" role="status"></p>
                 </div>
                 <p id="settingsNbskillInstallFeedback" class="nbskill-install-feedback" role="status"></p>
@@ -9635,6 +9645,8 @@
   <script src="./document-toolbar.js"></script>
     <script src="./markdown-formatting.js"></script>
     <script src="./document-versions.js"></script>
+    <link rel="stylesheet" href="./document-revisions.css">
+    <script src="./document-revisions.js"></script>
     <script src="./assets/update-ui.js"></script>
     <script src="./i18n.js?v=20260525-update-check"></script>
     <script src="./assets/markdown-document-title.js?v=20260821-b3"></script>
@@ -9645,6 +9657,7 @@
     <script src="./nuts-drawers.js"></script>
     <script src="./nuts-candidate-reader.js"></script>
     <script src="./nuts-agent.js"></script>
+    <script src="./review-colors.js"></script>
     <script src="./nuts-review.js"></script>
     <script>
       const i18n = window.NutbookI18n;
@@ -10386,8 +10399,6 @@
       }
 
       let toastTimer = null;
-      let offerSystemNotifications = false;
-      let notificationPermissionFeedback = null;
       const desktopPermissionKeys = {
         banner_enabled: "markdown.notificationBannerEnabled",
         notifications_enabled: "markdown.notificationAllowed",
@@ -10453,6 +10464,105 @@
           }
         });
       };
+
+      if (!window.__nutbookChipTipController) {
+        window.__nutbookChipTipController = {
+            floatingTip: null,
+            token: 0,
+            pendingRaf: null,
+            activeBadge: null,
+            ensureTip() {
+              if (this.floatingTip) return this.floatingTip;
+              this.floatingTip = document.createElement("span");
+              this.floatingTip.className = "chip-tooltip chip-tooltip--floating";
+              this.floatingTip.setAttribute("aria-hidden", "true");
+              document.body.appendChild(this.floatingTip);
+              return this.floatingTip;
+            },
+            hide(forceToken) {
+              if (forceToken !== undefined && forceToken !== this.token) return;
+              this.token += 1;
+              if (this.pendingRaf) {
+                cancelAnimationFrame(this.pendingRaf);
+                this.pendingRaf = null;
+              }
+              const tip = this.ensureTip();
+              tip.style.opacity = "0";
+              this.activeBadge = null;
+            },
+            show(anchor, text, options) {
+              if (!anchor || !anchor.isConnected) return;
+              const textValue = (text || "").trim();
+              if (!textValue) return;
+              // A1.3 用户反馈（hover tooltip 闪烁/延迟）：mouseover 委托在 badge 内部
+              // 子元素间移动时 closest() 仍返回同一 badge，会反复调用 show()。
+              // 同锚点 + 同文本 → 直接跳过（无论当前 opacity 是否已 1）：若等 opacity 变 1
+              // 才跳过，第一次 rAF 尚未执行（opacity 仍 0）时第二次 show 会 token++ cancel rAF
+              // 重排队，鼠标快速移动时 rAF 被反复取消 → tooltip 停在 opacity 0（闪烁/延迟）。
+              // hide() 会把 activeBadge 置 null，故真正移出后重新进入会正常重新 show。
+              if (this.activeBadge === anchor && this.floatingTip &&
+                  this.floatingTip.textContent === textValue) return;
+              const token = ++this.token;
+              if (this.pendingRaf) {
+                cancelAnimationFrame(this.pendingRaf);
+                this.pendingRaf = null;
+              }
+              this.activeBadge = anchor;
+              const tip = this.ensureTip();
+              tip.textContent = textValue;
+              const rect = anchor.getBoundingClientRect();
+              tip.style.position = "fixed";
+              tip.style.left = "0px";
+              tip.style.top = "0px";
+              tip.style.transform = "none";
+              tip.style.opacity = "0";
+              // A1.3 返工（Markdown toolbar 切割/路径栏遮挡）：toolbar 紧贴 viewer 顶部，
+              // tooltip 向上弹会被路径栏遮挡且文本不完整显。Markdown toolbar 徽标传
+              // preferBelow:true 强制向下；主页卡片继续走默认适应策略。
+              const preferBelow = !!(options && options.preferBelow);
+              this.pendingRaf = requestAnimationFrame(() => {
+                this.pendingRaf = null;
+                if (token !== this.token) return;
+                // 锚点断开（列表重建/删除）后不得复活
+                if (!anchor.isConnected) {
+                  this.hide(token);
+                  return;
+                }
+                const tr = tip.getBoundingClientRect();
+                const tipW = tr.width;
+                const tipH = tr.height;
+                const gap = 6;
+                const pad = 4;
+                const vw = window.innerWidth;
+                let top, transform;
+                if (preferBelow) {
+                  top = rect.bottom + gap;
+                  transform = "translateX(-50%) translateY(0)";
+                } else {
+                  top = rect.top - gap;
+                  transform = "translateX(-50%) translateY(-100%)";
+                  if (rect.top - gap < tipH + pad) {
+                    top = rect.bottom + gap;
+                    transform = "translateX(-50%) translateY(0)";
+                  }
+                }
+                // 水平 clamp：实测 tipW 必须完整落入 viewport
+                let left = rect.left + rect.width / 2 - tipW / 2;
+                if (left < pad) left = pad;
+                if (left + tipW > vw - pad) left = vw - pad - tipW;
+                if (left < rect.left) {
+                  transform = transform.replace("translateX(-50%)", "translateX(0)");
+                } else if (left + tipW > rect.right) {
+                  transform = transform.replace("translateX(-50%)", "translateX(-100%)");
+                }
+                tip.style.left = `${left}px`;
+                tip.style.top = `${top}px`;
+                tip.style.transform = transform;
+                tip.style.opacity = "1";
+              });
+            }
+          };
+      }
 
       function showToast(message, options = {}) {
         if (!els.toast) return;
@@ -14907,6 +15017,8 @@
             fileName: tab.item?.fileName || tab.preview?.title || "",
             language: appState.language,
             tableToolsEnabled: appState.markdownPreferences.tableToolsEnabled,
+            onRevisionAnnotation: tab.sourceMode !== "external" && appState.isTauri
+              ? target => openRevisionPanel(tab, target) : null,
             resolveImageSrc(src) {
               return markdownEditorImageUrl(src, tab);
             },
@@ -14979,6 +15091,7 @@
           });
           appState.activeMarkdownEditor = editor;
           appState.activeMarkdownEditorTabId = expectedTabId;
+          revisionsController?.syncEditor(tab);
           tab.markdownBaseline = editor.getBaselineMarkdown?.() ?? content;
           tab.draft = tab.markdownBaseline;
           tab.isDirty = false;
@@ -15657,7 +15770,9 @@
       }
 
       function normalizeItemDetail(detail) {
-        const summary = normalizeItemSummary(detail.summary ?? detail);
+        // The flat item payload uses "summary" for a text excerpt.
+        const nestedSummary = detail.summary && typeof detail.summary === "object";
+        const summary = normalizeItemSummary(nestedSummary ? detail.summary : detail);
         return {
           ...summary,
           fileHash: detail.fileHash ?? detail.file_hash ?? null,
@@ -15745,7 +15860,7 @@
       function renderDocumentTagMenu() {
         const tab = getActiveTab();
         if (documentTagEditorOwner && documentTagEditorOwner !== tab) appState.isDocumentTagMenuOpen = false;
-        const open = Boolean(appState.isDocumentTagMenuOpen && tab?.item && tab.preview?.fileType !== "html-runtime");
+        const open = Boolean(appState.isDocumentTagMenuOpen && tab?.item && !tab.nutsReview && tab.preview?.fileType !== "html-runtime");
         els.documentTagMenu.classList.toggle("open", open);
         els.documentTagMenu.setAttribute("aria-hidden", String(!open));
         els.documentToolbar?.classList.toggle("tag-menu-open", open);
@@ -18182,6 +18297,12 @@
 
       function documentActionOptions() {
         const tab = getActiveTab();
+        if (tab?.nutsReview) return [{
+          action: "save-nuts-review-copy",
+          label: t("actions.saveAsFile"),
+          icon: MENU_ICON_SVG.exportFile,
+          disabled: Boolean(tab.savingReviewCopy)
+        }];
         const isMarkdown = tab?.preview?.fileType === "markdown";
         const isHtmlRuntime = tab?.preview?.fileType === "html-runtime";
         // 固定顺序：Markdown=[排版发布, 导出中心, 另存文件, 移除文件]；HTML runtime=[演示模式, 全屏查看, 移除文件]。
@@ -18259,6 +18380,12 @@
         if (isHtmlRuntime && tab.sourceMode !== "external" && /Mac|Win/i.test(globalThis.navigator?.platform || "")) {
           options.splice(1, 0, { action: "export-html-center", label: t("actions.exportCenter"), icon: MENU_ICON_SVG.exportCenter, disabled: false });
         }
+        if (isMarkdown && tab.sourceMode !== "external" && appState.isTauri) {
+          options.splice(options.findIndex(option => option.action === "remove-from-nutbook"), 0, {
+            action: "document-revisions", label: appState.language === "en-US" ? "AI revision annotations" : "AI 标注修订",
+            icon: NutbookDocumentToolbar.icons.revision, disabled: false
+          });
+        }
         if (isMarkdown || (isHtmlRuntime && tab.sourceMode !== "external")) options.splice(options.findIndex(option => option.action === "remove-from-nutbook"), 0, { action: "document-versions", label: appState.language === "en-US" ? "Version history" : "版本历史", icon: MENU_ICON_SVG.versionHistory, disabled: false });
         return options;
       }
@@ -18281,7 +18408,7 @@
           // Raw /var and canonical /private/var spellings may identify one file.
           canRestore: doc => Boolean(Object.keys(target).length && doc),
           dirty: () => { captureActiveMarkdownDraft(); return tab ? isMarkdownTabDirty(tab) : false; },
-          save: () => saveActiveMarkdown(),
+          discardUnsavedOnRestore: Boolean(target.itemId || target.sessionId),
           expectedHash: async () => tab.sourceMode === "external" ? (tab.detail?.fileHash || await sha256Hex(tab.preview.raw || "")) : (tab.detail.fileHash || await sha256Hex(tab.preview.raw || "")),
           applied: async result => {
             if (getActiveTab() !== tab) return;
@@ -18302,6 +18429,79 @@
           restoreFocus: () => focus?.isConnected && focus.focus()
         });
       }
+
+      let revisionsController;
+
+      function documentRevisions() {
+        revisionsController ||= NutbookRevisions.create({
+          active: getActiveTab, english: () => appState.language === "en-US",
+          invoke, listen: listenRaw, error: normalizeError,
+          editor(tab) { return appState.markdownEditorSessions.get(tab.id)?.editor; },
+          syncHtml: () => syncActiveRuntimeHost(),
+          feedback(tab, message) {
+            if (tab.preview?.fileType === "markdown") showToast(message);
+            else void invoke("notify_document_revision_problem", { itemId: tab.id, problem: message }).catch(console.error);
+          },
+          async withDraft(tab, task) {
+            if (tab.preview?.fileType !== "markdown" || getOpenTab(tab.id) !== tab) return task();
+            if (getActiveTab() === tab && !convergePendingMarkdownTitle(tab)) {
+              throw new Error(appState.language === "en-US" ? "Finish editing the document title and try again." : "请先完成标题输入再重试。");
+            }
+            const lock = await acquireMarkdownSaveLock(tab);
+            if (!lock) throw new Error(appState.language === "en-US" ? "Finish typing and try again." : "请先完成输入再重试。");
+            try {
+              const source = markdownContentForTab(tab);
+              const expectedHash = tab.detail?.fileHash || await sha256Hex(tab.preview.raw || "");
+              return await task({ content: source, expectedHash });
+            } finally {
+              releaseMarkdownSaveLock(lock);
+            }
+          },
+          async refresh(tab, result, markdownDraft) {
+            if (tab.preview?.fileType !== "markdown") {
+              await loadItems().catch(() => {});
+              return;
+            }
+            const changedDuringMerge = () => markdownDraft
+              ? markdownContentForTab(tab) !== markdownDraft.content
+              : isMarkdownTabDirty(tab);
+            if (getOpenTab(tab.id) !== tab || changedDuringMerge()) return;
+            const detail = normalizeItemDetail(await invoke("get_item_detail", { itemId: tab.id }));
+            const preview = normalizePreview(await invoke("get_item_preview", { itemId: tab.id }));
+            if (getOpenTab(tab.id) !== tab || changedDuringMerge()) return;
+            destroyMarkdownEditorSession(tab.id);
+            tab.detail = detail;
+            tab.draft = result.body;
+            tab.markdownBaseline = result.body;
+            tab.isDirty = false;
+            tab.item = normalizeItemSummary(detail);
+            replaceTabPreview(tab, preview);
+            if (getActiveTab() === tab) renderViewerPreservingMarkdownScroll();
+            renderTabs();
+            await loadItems().catch(() => {});
+          }
+        });
+        return revisionsController;
+      }
+
+      function openRevisionPanel(tab, target) {
+        return documentRevisions().panel(tab, target).catch(error => {
+          setStatus(normalizeError(error), "error");
+        });
+      }
+
+      window.__NUTBOOK_OPEN_REVISED_DOCUMENT__ = async ({ id, itemId, review }) => {
+        if (typeof id !== "string" || !Number.isSafeInteger(itemId)) return;
+        try {
+          if (getActiveTab()?.id !== itemId) await openItem(itemId);
+          const tab = getActiveTab();
+          if (tab?.id !== itemId || tab.preview?.fileType === "markdown-loading") return;
+          if (review) await documentRevisions().panel(tab);
+          if (getActiveTab() === tab) await invoke("desktop_revision_opened", { id, itemId });
+        } catch (error) {
+          setStatus(normalizeError(error), "error");
+        }
+      };
 
       function renderDocumentMoreMenu() {
         const options = documentActionOptions();
@@ -18336,6 +18536,22 @@
         const option = documentActionOptions().find(option => option.action === action);
         if (!option || option.disabled) return;
         closeDocumentMoreMenu({ restoreFocus: true });
+        if (action === "save-nuts-review-copy") {
+          const tab = getActiveTab();
+          const { issue, draft } = tab.nutsReview;
+          tab.savingReviewCopy = true;
+          try {
+            const folder = await invoke("nuts_export_markdown", { issueId: issue.id, version: draft.version, result: false });
+            if (folder) showToast(nutsCopy(`已另存到 ${folder}`, `Saved a copy to ${folder}`));
+          } catch (error) {
+            showToast(normalizeError(error));
+          } finally {
+            tab.savingReviewCopy = false;
+            if (getActiveTab() === tab) renderDocumentMoreMenu();
+          }
+          return;
+        }
+        if (action === "document-revisions") { await openRevisionPanel(getActiveTab()); return; }
         if (action === "document-versions") { await openDocumentVersions(false); return; }
         if (action === "save-markdown") {
           await saveActiveMarkdown();
@@ -18836,9 +19052,6 @@
         const exportErrorBanner = appState.exportErrorMessage
           ? `<div class="export-error-banner" role="alert">${escapeHtml(appState.exportErrorMessage)}</div>`
           : "";
-        const permissionFeedback = notificationPermissionFeedback
-          ? `<div class="export-engine-status" role="status">${escapeHtml(t(desktopPermissionKeys[notificationPermissionFeedback]))}</div>`
-          : "";
         const splitPrompt = appState.exportPendingLongImageSplitPayload
           ? `<div class="export-split-prompt" role="alert"><span class="export-split-prompt-icon">!</span><span>${escapeHtml(t("markdown.exportLongImageSplitPrompt"))}</span></div>`
           : "";
@@ -18851,31 +19064,13 @@
             <div class="settings-tabbar export-format-tabbar">${tab("html", "HTML")}${tab("pdf", "PDF")}${tab("image", t("markdown.exportLongImage"))}</div>
             ${activePanel}
             ${exportErrorBanner}
-            ${permissionFeedback}
             ${splitPrompt}
             <div class="export-actions">
-              ${offerSystemNotifications && !appState.exportInProgress ? `<button class="export-action-button" type="button" data-enable-system-notifications>${escapeHtml(t("markdown.enableSystemNotifications"))}</button>` : ""}
-              ${["settings_required", "unavailable"].includes(notificationPermissionFeedback) ? `<button class="export-action-button" type="button" data-open-notification-settings>${escapeHtml(t("markdown.openNotificationSettings"))}</button>` : ""}
               ${actionButtons}
             </div>
           </div>`;
         els.exportScrim.querySelectorAll("[data-export-cancel]").forEach((node) => node.addEventListener("click", closeMarkdownExportDialog));
         els.exportScrim.querySelector("[data-export-submit]")?.addEventListener("click", exportActiveMarkdownSelectedFormat);
-        els.exportScrim.querySelector("[data-open-notification-settings]")?.addEventListener("click", () => {
-          invoke("open_desktop_notification_settings").catch(error => showToast(normalizeError(error)));
-        });
-        const permissionButton = els.exportScrim.querySelector("[data-enable-system-notifications]");
-        acknowledgeDesktopPermissionOffer(permissionButton);
-        permissionButton?.addEventListener("click", async (event) => {
-          const button = event.currentTarget;
-          button.disabled = true;
-          offerSystemNotifications = false;
-          const status = await invoke("request_desktop_notification_permission").catch(() => "unavailable");
-          if (!button.isConnected) return;
-          notificationPermissionFeedback = status;
-          renderMarkdownExportDialog();
-          els.exportScrim.querySelector("[data-open-notification-settings], [data-export-submit]")?.focus();
-        });
         els.exportScrim.querySelector("[data-export-split-cancel]")?.addEventListener("click", () => { appState.exportPendingLongImageSplitPayload = null; renderMarkdownExportDialog(); });
         els.exportScrim.querySelector("[data-export-split-confirm]")?.addEventListener("click", exportPendingMarkdownLongImageSplit);
         els.exportScrim.querySelectorAll("[data-export-format]").forEach((node) => node.addEventListener("click", () => { appState.exportErrorMessage = ""; appState.exportPendingLongImageSplitPayload = null; appState.exportActiveFormat = node.dataset.exportFormat || "html"; renderMarkdownExportDialog(); }));
@@ -21200,7 +21395,7 @@
         const hasActiveTab = Boolean(getActiveTab());
         const homeMode = !hasActiveTab && appState.homeTabOpen;
         els.mainShell.classList.toggle("home-mode", homeMode);
-        els.mainShell.classList.toggle("nuts-mode", isNutsTab(getActiveTab()));
+        els.mainShell.classList.toggle("nuts-mode", isNutsTab(getActiveTab()) && !getActiveTab()?.nutsReview);
         els.mainShell.classList.toggle("no-tabs-mode", !hasActiveTab && !appState.homeTabOpen);
         els.listTitle.textContent = hasActiveTab ? t("home.fileList") : t("nav.all");
         applyHomeLayout();
@@ -22227,107 +22422,6 @@
 // - 上下翻转 + 四边 viewport clamp。
 // - 卡片键盘 focus（role=button tabindex=0）时显示完整来源名，但 badge 本身不加 tab stop。
 // per-badge 的 .chip-tooltip span 只作为文本源（CSS display:none）。
-let chipTipController = window.__nutbookChipTipController;
-if (!chipTipController) {
-          chipTipController = {
-            floatingTip: null,
-            token: 0,
-            pendingRaf: null,
-            activeBadge: null,
-            ensureTip() {
-              if (this.floatingTip) return this.floatingTip;
-              this.floatingTip = document.createElement("span");
-              this.floatingTip.className = "chip-tooltip chip-tooltip--floating";
-              this.floatingTip.setAttribute("aria-hidden", "true");
-              document.body.appendChild(this.floatingTip);
-              return this.floatingTip;
-            },
-            hide(forceToken) {
-              if (forceToken !== undefined && forceToken !== this.token) return;
-              this.token += 1;
-              if (this.pendingRaf) {
-                cancelAnimationFrame(this.pendingRaf);
-                this.pendingRaf = null;
-              }
-              const tip = this.ensureTip();
-              tip.style.opacity = "0";
-              this.activeBadge = null;
-            },
-            show(anchor, text, options) {
-              if (!anchor || !anchor.isConnected) return;
-              const textValue = (text || "").trim();
-              if (!textValue) return;
-              // A1.3 用户反馈（hover tooltip 闪烁/延迟）：mouseover 委托在 badge 内部
-              // 子元素间移动时 closest() 仍返回同一 badge，会反复调用 show()。
-              // 同锚点 + 同文本 → 直接跳过（无论当前 opacity 是否已 1）：若等 opacity 变 1
-              // 才跳过，第一次 rAF 尚未执行（opacity 仍 0）时第二次 show 会 token++ cancel rAF
-              // 重排队，鼠标快速移动时 rAF 被反复取消 → tooltip 停在 opacity 0（闪烁/延迟）。
-              // hide() 会把 activeBadge 置 null，故真正移出后重新进入会正常重新 show。
-              if (this.activeBadge === anchor && this.floatingTip &&
-                  this.floatingTip.textContent === textValue) return;
-              const token = ++this.token;
-              if (this.pendingRaf) {
-                cancelAnimationFrame(this.pendingRaf);
-                this.pendingRaf = null;
-              }
-              this.activeBadge = anchor;
-              const tip = this.ensureTip();
-              tip.textContent = textValue;
-              const rect = anchor.getBoundingClientRect();
-              tip.style.position = "fixed";
-              tip.style.left = "0px";
-              tip.style.top = "0px";
-              tip.style.transform = "none";
-              tip.style.opacity = "0";
-              // A1.3 返工（Markdown toolbar 切割/路径栏遮挡）：toolbar 紧贴 viewer 顶部，
-              // tooltip 向上弹会被路径栏遮挡且文本不完整显。Markdown toolbar 徽标传
-              // preferBelow:true 强制向下；主页卡片继续走默认适应策略。
-              const preferBelow = !!(options && options.preferBelow);
-              this.pendingRaf = requestAnimationFrame(() => {
-                this.pendingRaf = null;
-                if (token !== this.token) return;
-                // 锚点断开（列表重建/删除）后不得复活
-                if (!anchor.isConnected) {
-                  this.hide(token);
-                  return;
-                }
-                const tr = tip.getBoundingClientRect();
-                const tipW = tr.width;
-                const tipH = tr.height;
-                const gap = 6;
-                const pad = 4;
-                const vw = window.innerWidth;
-                let top, transform;
-                if (preferBelow) {
-                  top = rect.bottom + gap;
-                  transform = "translateX(-50%) translateY(0)";
-                } else {
-                  top = rect.top - gap;
-                  transform = "translateX(-50%) translateY(-100%)";
-                  if (rect.top - gap < tipH + pad) {
-                    top = rect.bottom + gap;
-                    transform = "translateX(-50%) translateY(0)";
-                  }
-                }
-                // 水平 clamp：实测 tipW 必须完整落入 viewport
-                let left = rect.left + rect.width / 2 - tipW / 2;
-                if (left < pad) left = pad;
-                if (left + tipW > vw - pad) left = vw - pad - tipW;
-                if (left < rect.left) {
-                  transform = transform.replace("translateX(-50%)", "translateX(0)");
-                } else if (left + tipW > rect.right) {
-                  transform = transform.replace("translateX(-50%)", "translateX(-100%)");
-                }
-                tip.style.left = `${left}px`;
-                tip.style.top = `${top}px`;
-                tip.style.transform = transform;
-                tip.style.opacity = "1";
-              });
-            }
-          };
-          window.__nutbookChipTipController = chipTipController;
-        }
-
         // PR C / C2：在线封面卡片的 lazy 加载 / 比例复核 / 失败与恢复控制器。
         // 远程 SVG 只能作为被动 <img>（禁止 fetch 后 inline）；no-referrer +
         // loading=lazy + 异步解码；onload 复核自然尺寸 有效自然尺寸，合格才整体替换
@@ -22634,13 +22728,15 @@ if (!chipTipController) {
           const tooltip = els.searchInput.parentElement?.querySelector(".topbar-search-tooltip");
           if (tooltip) tooltip.textContent = localFind ? t("markdown.findBody") : `${t("home.searchPlaceholder").replace(/\.\.\.$/, "")}（⌘K）`;
         }
-        els.documentFavoriteButton.disabled = !tab || tab.sourceMode === "external";
-        els.documentMoreButton.disabled = !isMarkdown && !isHtmlRuntime;
+        els.documentFavoriteButton.hidden = Boolean(tab?.nutsReview);
+        els.documentFavoriteButton.disabled = !tab || tab.sourceMode === "external" || Boolean(tab.nutsReview);
+        els.documentMoreButton.disabled = !isMarkdown && !isHtmlRuntime && !tab?.nutsReview;
         // 主操作按文件类型投影：Markdown=保存，HTML runtime=编辑/完成。
         // 临时 HTML 也要显示主操作（同图标同标签），但恒禁用——空按钮会被
         // 误读成「功能被扣掉」，禁用态明确表达「可解锁但不能用」。
         const showPrimary = Boolean(tab) && (isMarkdown || isHtmlRuntime || isExternalHtmlRuntime);
         const primaryActionBusy = primaryActionBusyItemId != null;
+        els.documentPrimaryButton.closest(".document-action-wrap").hidden = Boolean(tab?.nutsReview);
         els.documentPrimaryButton.disabled = !showPrimary || primaryActionBusy || isExternalHtmlRuntime;
         els.documentPrimaryButton.setAttribute("aria-busy", primaryActionBusy ? "true" : "false");
         if (isHtmlRuntime) {
@@ -23111,6 +23207,12 @@ if (!chipTipController) {
           if (getActiveTab()?.id === itemId) await openHtmlExportCenter(getActiveTab());
           return;
         }
+        if (action === "revision-annotations") {
+          const tab = getActiveTab();
+          if (tab?.id !== itemId || tab.preview?.fileType !== "html-runtime" || tab.sourceMode === "external") return;
+          await openRevisionPanel(tab);
+          return;
+        }
         if (action === "open-version-history") {
           if (getActiveTab()?.id !== itemId || getActiveTab()?.preview?.fileType !== "html-runtime") return;
           await openDocumentVersions(false);
@@ -23354,9 +23456,14 @@ if (!chipTipController) {
         return true;
       };
 
+      let nutsDocumentReviewCleanup;
+
       function renderViewer() {
+        revisionsController?.syncTab(getActiveTab());
         if (globalThis.NutbookFormatting?.activeId() != null && globalThis.NutbookFormatting.activeId() === appState.activeTabId) return;
         hideMarkdownLinkTooltip();
+        nutsDocumentReviewCleanup?.();
+        nutsDocumentReviewCleanup = null;
         const tab = getActiveTab();
         // 每次真正激活另一 Markdown surface 都推进 token。文件选择/复制 promise
         // 捕获该 token，因此 A→B→A 后旧结果仍会失效，而不是仅凭“当前又是 A”误放行。
@@ -23386,7 +23493,7 @@ if (!chipTipController) {
         els.viewerBody.classList.toggle("runtime-mode", isRuntimeHostTab(tab));
 
         syncNutsWorkspace(tab);
-        if (isNutsTab(tab)) {
+        if (isNutsTab(tab) && !tab.nutsReview) {
           els.viewerBody.replaceChildren();
           return;
         }
@@ -23440,8 +23547,12 @@ if (!chipTipController) {
         els.breadcrumbItem.title = documentPath;
         els.breadcrumbItem.dir = "rtl";
         els.breadcrumbItem.setAttribute("aria-label", documentPath);
-        if (els.breadcrumbTags) {
-          const typeLabel = tab.preview.fileType === "markdown" || tab.preview.fileType === "markdown-loading"
+        if (els.breadcrumbTags && tab.nutsReview) {
+          els.breadcrumbTags.classList.remove("host-overlay-mode");
+          els.breadcrumbTags.innerHTML = '<span class="tag-chip"><span class="tag-chip-label">Markdown</span></span>';
+          appState.isDocumentTagMenuOpen = false;
+        } else if (els.breadcrumbTags) {
+          const typeLabel = tab.preview.fileType === "markdown" || tab.preview.fileType === "markdown-loading" || tab.nutsReview
             ? "Markdown"
             : (isRuntimeHostTab(tab) || tab.preview.fileType === "html")
               ? "HTML"
@@ -23499,11 +23610,12 @@ if (!chipTipController) {
           return;
         }
 
-        if (tab.preview.fileType === "markdown") {
+        if (tab.preview.fileType === "markdown" || tab.nutsReview) {
+          const review = tab.nutsReview;
           const markdownRenderStartedAt = performance.now();
           const detail = tab.detail || {};
-          const sourceMode = appState.markdownEditMode === "source";
-          const markdownContent = tab.draft ?? tab.preview.raw ?? "";
+          const sourceMode = !review && appState.markdownEditMode === "source";
+          const markdownContent = review?.draft.markdown ?? tab.draft ?? tab.preview.raw ?? "";
           const markdownShellTitle = markdownDocumentTitle(markdownContent, tab.item?.fileName || "Markdown");
           const markdownOutline = buildMarkdownOutline(markdownContent);
           tab.markdownOutlineSignature = markdownOutlineSignature(markdownOutline);
@@ -23520,14 +23632,14 @@ if (!chipTipController) {
             <div class="markdown-document-shell ${showMarkdownOutline ? "" : "no-outline"} ${outlineCollapsed ? "outline-collapsed" : ""}">
               ${showMarkdownOutline ? renderMarkdownOutline(markdownOutline, tab) : ""}
               <div class="markdown-document-main">
-                <div class="content-card editing ${codeThemeClass} ${sourceMode ? "source-editing" : ""}">
+                <div class="content-card ${review ? "markdown-review-card" : "editing"} ${codeThemeClass} ${sourceMode ? "source-editing" : ""}">
                   <div class="content-head">
                     <div class="markdown-title-copy">
-                      <textarea id="markdownTitleInput" class="content-title markdown-title-input" rows="1" aria-label="文档标题" autocomplete="off" spellcheck="false">${escapeHtml(markdownShellTitle)}</textarea>
-                      <div class="content-meta">修改时间：${escapeHtml(formatTimestamp(detail.modifiedAt || tab.item.modifiedAt || ""))} · 修改后按 ⌘S 保存</div>
+                      ${review ? `<h1 class="content-title">${escapeHtml(markdownShellTitle)}</h1>` : `<textarea id="markdownTitleInput" class="content-title markdown-title-input" rows="1" aria-label="文档标题" autocomplete="off" spellcheck="false">${escapeHtml(markdownShellTitle)}</textarea>
+                      <div class="content-meta">修改时间：${escapeHtml(formatTimestamp(detail.modifiedAt || tab.item.modifiedAt || ""))} · 修改后按 ⌘S 保存</div>`}
                     </div>
                   </div>
-                  ${!sourceMode
+                  ${review ? `<article class="markdown-preview nuts-review-document" tabindex="0">${markdownToHtml(markdownContent)}</article>` : !sourceMode
                     ? `<article class="markdown-preview">${tab.preview.html}</article><div id="milkdownEditorRoot" class="milkdown-editor-root"></div>`
                     : `<article class="markdown-preview">${tab.preview.html}</article>`}
                   ${sourceMode && appState.markdownEditorError
@@ -23542,6 +23654,21 @@ if (!chipTipController) {
             </div>
           `;
           const markdownCard = els.viewerBody.querySelector(".content-card");
+          if (review) {
+            setupMarkdownOutline(markdownCard);
+            setupMarkdownCodeCopyButton(markdownCard);
+            const { issue, draft } = review;
+            void window.openNutbookNutsReview({
+              invoke, copy: nutsCopy, markdownToHtml, issueId: issue.id, version: draft.version,
+              markdown: draft.markdown, canEdit: issue.status === "review", issueState: issue,
+              openVersion: next => openNutsReviewVersion(issue.id, next), onQueued: loadNutsIssues,
+              documentView: { article: markdownCard.querySelector("article"), parent: els.viewerBody.parentElement,
+                cleanup: fn => { nutsDocumentReviewCleanup = fn; } }
+            });
+            renderDocumentMoreMenu();
+            scheduleRuntimeHostSync();
+            return;
+          }
           const hasPreservedMarkdownSession = !sourceMode && appState.markdownEditorSessions.has(tab.id);
           // A resumed session brings back its original card, title input and
           // card/root listeners. Binding the temporary placeholder here would
@@ -23776,6 +23903,8 @@ if (!chipTipController) {
         if (!session) return;
         const nextState = normalizeHtmlRuntimeViewState(data);
         if (!nextState) return;
+        // A reload keeps the surface token but starts the page's sequence over.
+        if (nextState.sequence === 1) revisionsController?.syncHtmlMarkers(itemId);
         const previousState = session.viewState;
         if (
           previousState?.surfaceToken === surfaceToken
@@ -24257,7 +24386,7 @@ if (!chipTipController) {
 
       function runtimeControlsOverlayHeight() {
         if (appState.runtimeControlsOverlayMode === "tags") return 360;
-        if (appState.runtimeControlsOverlayMode === "more") return /Mac/i.test(globalThis.navigator?.platform || "") ? 260 : 220;
+        if (appState.runtimeControlsOverlayMode === "more") return /Mac/i.test(globalThis.navigator?.platform || "") ? 296 : 256;
         // A1.3：来源徽标 tooltip 展开态（多行完整来源名），须高于 hover 68px 才不会被裁。
         if (appState.runtimeControlsOverlayMode === "badge-tip") return 100;
         if (appState.runtimeControlsOverlayMode === "hover") return 68;
@@ -26237,10 +26366,6 @@ if (!chipTipController) {
         }
         const ready = await ensureMarkdownSavedBeforeContinue(tab);
         if (!ready) return;
-        notificationPermissionFeedback = null;
-        offerSystemNotifications = appState.isTauri
-          ? await invoke("desktop_notification_offer").catch(() => false)
-          : false;
         if (tab !== getActiveTab()) return;
         appState.exportActiveFormat = "html";
         appState.exportHtmlMode = "reading";
@@ -26334,7 +26459,6 @@ if (!chipTipController) {
       async function exportActiveMarkdownPdf() {
         const tab = getActiveTab();
         if (!tab || tab.preview?.fileType !== "markdown" || appState.exportInProgress) return;
-        offerSystemNotifications = false;
         appState.exportInProgress = true;
         renderMarkdownExportDialog();
         try {
@@ -28236,12 +28360,12 @@ if (!chipTipController) {
       }
 
       function isNutsTab(tab) {
-        return ["nuts-board", "nuts-issue", "nuts-management", "nuts-candidate", "nuts-note"].includes(tab?.preview?.fileType);
+        return ["nuts-board", "nuts-issue", "nuts-management", "nuts-candidate", "nuts-note", "nuts-review"].includes(tab?.preview?.fileType);
       }
 
-      async function activateNutsTab(issue, management = false, candidate = null, note = null) {
+      async function activateNutsTab(issue, management = false, candidate = null, note = null, review = null) {
         if (!appState.isTauri) return;
-        const id = note ? `nuts:note:${note.id}` : candidate ? `nuts:candidate:${candidate.id}` : management ? nutsManagementId : issue ? `nuts:issue:${issue.id}` : nutsBoardId;
+        const id = review ? `nuts:review:${issue.id}:${review.version}` : note ? `nuts:note:${note.id}` : candidate ? `nuts:candidate:${candidate.id}` : management ? nutsManagementId : issue ? `nuts:issue:${issue.id}` : nutsBoardId;
         const previous = appState.activeTabId;
         if (id === previous) return;
         cancelExternalOpenPromptForNavigation();
@@ -28254,9 +28378,10 @@ if (!chipTipController) {
           if (existingTab && note) existingTab.nutsNote = note;
           if (!existingTab) {
             appState.tabs.push({
-              id, item: { fileName: note ? note.title : candidate ? candidate.title : management ? nutsCopy("全部议题", "Issues") : issue?.title || "NUTS" },
-              preview: { fileType: note ? "nuts-note" : candidate ? "nuts-candidate" : management ? "nuts-management" : issue ? "nuts-issue" : "nuts-board" },
+              id, item: { fileName: review ? nutsCopy(`${issue.title} · 第 ${review.version} 版`, `${issue.title} · v${review.version}`) : note ? note.title : candidate ? candidate.title : management ? nutsCopy("全部议题", "Issues") : issue?.title || "NUTS" },
+              preview: { fileType: review ? "nuts-review" : note ? "nuts-note" : candidate ? "nuts-candidate" : management ? "nuts-management" : issue ? "nuts-issue" : "nuts-board" },
               nutsNote: note,
+              nutsReview: review ? { issue, draft: review } : undefined,
               nutsIssueId: issue?.id,
               nutsCandidateId: candidate?.id,
               nutsCandidateBoard: candidate ? nutsBoard.current() : undefined,
@@ -28334,16 +28459,10 @@ if (!chipTipController) {
               }
             }
             if (getActiveTab() !== previous) return await invoke("desktop_review_clear_intents");
-            await activateNutsTab(issue);
-            if (getActiveTab()?.nutsIssueId !== issueId) return await invoke("desktop_review_clear_intents");
-            await window.openNutbookNutsReview({
-              invoke, copy: nutsCopy, markdownToHtml, wireExport: wireNutsMarkdownExport,
-              issueId, version, markdown: draft.markdown, canEdit: true, pointerOpened: false,
-              onQueued: loadNutsIssues
-            });
-            if (dialog.open && getActiveTab()?.nutsIssueId === issueId) {
-              await invoke("desktop_review_opened", { id, issueId, version });
-            }
+            await activateNutsTab(issue, false, null, null, draft);
+            if (getActiveTab()?.id !== `nuts:review:${issueId}:${version}`) return await invoke("desktop_review_clear_intents");
+            await invoke("desktop_review_opened", { id, issueId, version });
+            return;
           }
         } catch (error) {
           await invoke("desktop_review_clear_intents").catch(() => false);
@@ -28354,6 +28473,18 @@ if (!chipTipController) {
       };
 
       document.getElementById("nutsReviewDialog").addEventListener("close", window.__NUTBOOK_DESKTOP_REVIEWS__);
+
+      async function openNutsReviewVersion(issueId, version) {
+        try {
+          const previous = getActiveTab();
+          const [issues, drafts] = await Promise.all([invoke("nuts_list"), invoke("nuts_drafts", { issueId })]);
+          const issue = issues.find(entry => entry.id === issueId);
+          const draft = drafts.find(entry => entry.version === version);
+          if (issue && draft && getActiveTab() === previous) await activateNutsTab(issue, false, null, null, draft);
+        } catch (error) {
+          showToast(normalizeError(error));
+        }
+      }
 
       async function openNutsIssue(id) {
         const issue = (await invoke("nuts_list")).find(entry => entry.id === id);
@@ -28450,7 +28581,7 @@ if (!chipTipController) {
       });
 
       function syncNutsWorkspace(tab) {
-        const id = isNutsTab(tab) ? tab.id : null;
+        const id = isNutsTab(tab) && !tab.nutsReview ? tab.id : null;
         if (id === nutsSurfaceId) return;
         nutsSkills.close();
         nutsCandidateReader.close();
@@ -28886,14 +29017,8 @@ if (!chipTipController) {
                 });
                 heading.onclick = event => {
                   event.preventDefault();
-                  void window.openNutbookNutsReview({
-                    invoke, copy: nutsCopy, markdownToHtml, wireExport: wireNutsMarkdownExport, issueId: issue.id, version: draft.version,
-                    markdown: draft.markdown, canEdit: row.dataset.stage === "review",
-                    pointerOpened: event.detail > 0,
-                    onQueued: async () => {
-                      await loadNutsIssues();
-                      nutsMessage.textContent = nutsCopy("已开放修订，等待 Agent 领取。", "Revision open. Waiting for an agent.");
-                    }
+                  void activateNutsTab(issue, false, null, null, draft).catch(error => {
+                    nutsMessage.textContent = normalizeError(error);
                   });
                 };
                 action.className = "nuts-save-draft";
@@ -32096,10 +32221,9 @@ if (!chipTipController) {
       // R4-3：IME 仍在组合时 lockEditing/等待都不得超时强锁——返回 null
       // 放弃本次另存（可重试），保留编辑状态。
       // 不 blur、不碰焦点、不锁可能切换后的全局 textarea——锁原 session。
-      async function acquireExternalSaveLock(tab) {
-        if (!tab?.external) return null;
+      async function acquireMarkdownSaveLock(tab) {
         const lock = { editor: null, textarea: null };
-        const editor = tab.id === appState.activeMarkdownEditorTabId ? appState.activeMarkdownEditor : null;
+        const editor = appState.markdownEditorSessions.get(tab.id)?.editor || (tab.id === appState.activeMarkdownEditorTabId ? appState.activeMarkdownEditor : null);
         if (editor?.lockEditing) {
           lock.editor = editor;
           const locked = await editor.lockEditing();
@@ -32144,15 +32268,25 @@ if (!chipTipController) {
             textarea.readOnly = true;
           }
         }
-        tab.external.saveLock = true;
         return lock;
+      }
+
+      async function acquireExternalSaveLock(tab) {
+        if (!tab?.external) return null;
+        const lock = await acquireMarkdownSaveLock(tab);
+        if (lock) tab.external.saveLock = true;
+        return lock;
+      }
+
+      function releaseMarkdownSaveLock(lock) {
+        lock?.editor?.unlockEditing?.();
+        if (lock?.textarea) lock.textarea.readOnly = false;
       }
 
       function releaseExternalSaveLock(tab, lock) {
         if (!tab?.external) return;
         tab.external.saveLock = false;
-        if (lock?.editor?.unlockEditing) lock.editor.unlockEditing();
-        if (lock?.textarea) lock.textarea.readOnly = false;
+        releaseMarkdownSaveLock(lock);
       }
 
       // 提取 Markdown/HTML 中本地相对图片引用（与后端 collect_relative_image_refs 同策略）。

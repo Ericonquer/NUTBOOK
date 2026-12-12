@@ -11,6 +11,8 @@ pub struct Comment {
     pub end: Option<usize>,
     pub quote: Option<String>,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
 }
 
 pub fn history(dir: &Path, id: &str, version: i64) -> Result<Vec<Comment>> {
@@ -109,6 +111,7 @@ mod tests {
             end: Some(5),
             quote: Some("Draft".into()),
             text: "Clarify the example".into(),
+            color: None,
         }];
         queue(dir, &id, 1, &comments).unwrap();
         assert!(queue(dir, &id, 2, &comments).is_err());

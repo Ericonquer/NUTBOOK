@@ -524,8 +524,15 @@ assert.equal(tagControlsBounds.width, defaultControlsBounds.width, "Custom Tag m
 assert.equal(moreControlsBounds.x, defaultControlsBounds.x, "More must share the same stable controls x coordinate");
 assert.equal(moreControlsBounds.width, defaultControlsBounds.width, "More must share the same stable controls width");
 assert.equal(defaultControlsBounds.height, 40, "closed controls keep their compact height");
-assert.equal(moreControlsBounds.height, 220, "More may change only the controls height");
+assert.equal(moreControlsBounds.height, 256, "More must fit the annotation action with the other rows");
 assert.equal(tagControlsBounds.height, 360, "Custom Tag may change only the controls height");
+controlsGeometry.navigator = { platform: "MacIntel" };
+controlsGeometry.appState.runtimeControlsOverlayMode = "more";
+const macMoreControlsBounds = controlsGeometry.runtimeControlsOverlayBounds(
+  controlsGeometryTab, controlsToolbarRect, controlsFallbackBounds
+);
+assert.deepEqual({ ...macMoreControlsBounds }, { ...moreControlsBounds, height: 296 },
+  "macOS More reserves room for Export center without moving the overlay");
 
 const controlsInvocations = [];
 let controlsRetryCount = 0;
@@ -729,6 +736,7 @@ for (const scenario of searchScopeScenarios) {
     }
   };
   const classList = { remove() {}, toggle() {} };
+  const primaryWrap = { hidden: false };
   const projectionContext = {
     appState: {
       activeMarkdownEditorTabId: scenario.editorMounted === false
@@ -739,7 +747,8 @@ for (const scenario of searchScopeScenarios) {
     },
     els: {
       searchInput,
-      documentPrimaryButton: { disabled: false, dataset: {}, classList, setAttribute() {} },
+      documentPrimaryButton: { disabled: false, dataset: {}, classList, setAttribute() {},
+        closest: (selector) => selector === ".document-action-wrap" ? primaryWrap : null },
       documentPrimaryLabel: { style: {}, textContent: "" },
       documentPrimaryIcon: { innerHTML: "" },
       documentPrimaryTooltip: { textContent: "" },
@@ -1194,6 +1203,11 @@ try {
     assert.equal(await runtimePage.evaluate(() => document.activeElement?.dataset.pinAction), "export-html-center");
     await runtimePage.keyboard.press("ArrowDown");
   }
+  assert.equal(await runtimePage.evaluate(() => document.activeElement?.id), "revisionAnnotationsOption");
+  assert.equal(await runtimePage.locator("#revisionAnnotationsOption").getAttribute("aria-label"), "AI 标注修订");
+  await runtimePage.keyboard.press("ArrowDown");
+  assert.equal(await runtimePage.evaluate(() => document.activeElement?.dataset.pinAction), "revision-annotations");
+  await runtimePage.keyboard.press("ArrowDown");
   assert.equal(await runtimePage.evaluate(() => document.activeElement?.id), "historyOption");
   assert.equal(await runtimePage.locator('#historyOption').getAttribute('title'), '版本历史');
   await runtimePage.keyboard.press("ArrowDown");
@@ -1215,7 +1229,7 @@ try {
   await runtimePage.locator("#moreButton").click();
   await runtimePage.waitForFunction(() => document.getElementById("menu")?.classList.contains("open"));
   const nativeMenuBottom = await runtimePage.locator("#menu").evaluate(node => node.getBoundingClientRect().bottom);
-  const menuBudget = htmlPdfVisible ? 260 : 220;
+  const menuBudget = htmlPdfVisible ? macMoreControlsBounds.height : moreControlsBounds.height;
   assert.ok(nativeMenuBottom <= menuBudget, `HTML menu must fit its ${menuBudget}px host overlay, got ${nativeMenuBottom}`);
   if (htmlPdfVisible) {
     await runtimePage.evaluate(() => {

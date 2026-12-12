@@ -13,8 +13,21 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   const modelPicker = document.getElementById('nutsAgentModelPicker');
   const modelValue = modelPicker.querySelector('span');
   const modelStatus = document.getElementById('nutsAgentModelStatus');
+  const reasoningRow = document.getElementById('nutsCodexReasoningRow');
+  const reasoningPicker = document.getElementById('nutsCodexReasoningPicker');
+  const reasoningValue = reasoningPicker.querySelector('span');
+  const reasoningLabel = (effort, model) => {
+    const names = {
+      none: copy('无', 'None'), minimal: copy('最低', 'Minimal'), low: copy('低', 'Low'),
+      medium: copy('中', 'Medium'), high: copy('高', 'High'), xhigh: copy('特高', 'Extra high'),
+      max: copy('最高', 'Maximum'), ultra: copy('Ultra', 'Ultra'),
+    };
+    if (effort) return names[effort] || effort;
+    const defaultLevel = names[model?.default_reasoning_level];
+    return defaultLevel ? copy(`模型默认（${defaultLevel}）`, `Model default (${defaultLevel})`) : copy('模型默认', 'Model default');
+  };
   const modelPrefs = new Map(providers.map(provider => [provider, {
-    saved: null, loading: false, saving: false, message: '', catalog: null, catalogRequest: null, expires: 0, prefetchAfter: 0,
+    saved: null, effort: null, loading: false, saving: false, message: '', catalog: null, catalogRequest: null, expires: 0, prefetchAfter: 0,
   }]));
   function modelLabel(provider, id) {
     if (!id) return provider === 'workbuddy' ? copy('Auto（自动选择）', 'Auto') : copy('使用 Codex 默认模型', 'Use Codex default');
@@ -70,8 +83,20 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     modelPicker.setAttribute('aria-label', pickerLabel);
     modelPicker.dataset.tooltip = pickerLabel;
     modelStatus.textContent = preference.message;
-    modelPicker.disabled = preference.saved === null;
+    modelPicker.disabled = preference.loading || preference.saved === null;
     modelPicker.setAttribute('aria-disabled', String(preference.saving || modelPicker.disabled));
+    reasoningRow.hidden = selectedAgent !== 'codex';
+    if (!reasoningRow.hidden) {
+      document.getElementById('nutsCodexReasoningLabel').textContent = copy('思考档位', 'Reasoning effort');
+      const model = preference.catalog?.find(item => item.id === preference.saved);
+      reasoningValue.textContent = reasoningLabel(preference.effort, model);
+      const label = preference.saved
+        ? copy(`选择思考档位（${reasoningValue.textContent}）`, `Choose reasoning effort (${reasoningValue.textContent})`)
+        : copy('选择任务模型后可指定思考档位', 'Choose a task model to set its reasoning effort');
+      reasoningPicker.setAttribute('aria-label', label);
+      reasoningPicker.dataset.tooltip = label;
+      reasoningPicker.disabled = !preference.saved || preference.loading || preference.saving;
+    }
   }
   async function loadModelPreference(provider) {
     const preference = modelPrefs.get(provider);
@@ -81,6 +106,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     paintConnection();
     try {
       preference.saved = await invoke('nuts_agent_model', { provider });
+      if (provider === 'codex') await loadReasoning(preference);
       preference.message = '';
     } catch (error) {
       preference.message = copy('读取模型设置失败，请重新打开 Agent 设置。', 'Could not read the model setting. Reopen Agent settings to retry.');
@@ -98,6 +124,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
         preference.expires = Date.now() + 5 * 60_000;
         paintConnection();
       }
+      return models;
     }).finally(() => {
       if (preference.catalogRequest === request) preference.catalogRequest = null;
     });
@@ -121,6 +148,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     try {
       preference.saved = await invoke('nuts_save_agent_model', { provider, model });
       preference.message = '';
+      if (provider === 'codex') await loadReasoning(preference);
     } catch (error) {
       preference.message = copy('模型未保存，请重新选择。', 'Model was not saved. Choose again to retry.');
     } finally {
@@ -128,6 +156,63 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
       paintConnection();
     }
   }
+  async function loadReasoning(preference) {
+    preference.effort = null;
+    try {
+      preference.effort = preference.saved ? await invoke('nuts_codex_reasoning', { model: preference.saved }) : '';
+    } catch {
+      preference.message = copy('读取思考档位失败，可重新选择。', 'Could not read reasoning effort. Choose it again to retry.');
+    }
+  }
+  async function saveReasoning(model, effort) {
+    const preference = modelPrefs.get('codex');
+    if (preference.saving || preference.saved !== model || preference.effort === effort) return;
+    preference.saving = true;
+    preference.message = copy('正在保存…', 'Saving…');
+    paintConnection();
+    try {
+      preference.effort = await invoke('nuts_codex_reasoning', { model, effort });
+      preference.message = '';
+    } catch {
+      preference.message = copy('思考档位未保存，请重新选择。', 'Reasoning effort was not saved. Choose again to retry.');
+    } finally {
+      preference.saving = false;
+      paintConnection();
+    }
+  }
+  reasoningPicker.onclick = () => {
+    const preference = modelPrefs.get('codex'), id = preference.saved;
+    return showPicker(reasoningPicker, copy('思考档位', 'Reasoning effort'), () => selectedAgent === 'codex' && preference.saved === id, async (menu, close, isClosed, position) => {
+      menu.classList.add('nuts-model-picker');
+      const status = document.createElement('p');
+      status.setAttribute('role', 'status');
+      status.textContent = copy('正在读取可用档位…', 'Reading available levels…');
+      menu.append(status);
+      let model;
+      try {
+        const catalog = preference.expires > Date.now() ? preference.catalog : await fetchCatalog('codex');
+        model = catalog?.find(item => item.id === id);
+        status.textContent = model?.reasoning_levels?.length ? '' : copy('此模型未提供可选档位。', 'This model did not report available levels.');
+      } catch {
+        status.textContent = copy('读取档位失败。请重新打开选框重试。', 'Could not read the levels. Reopen this menu to retry.');
+      }
+      if (isClosed()) return;
+      for (const effort of ['', ...new Set(model?.reasoning_levels || [])]) {
+        const option = document.createElement('button');
+        option.type = 'button';
+        option.setAttribute('role', 'menuitemradio');
+        option.setAttribute('aria-checked', String(effort === preference.effort));
+        option.textContent = reasoningLabel(effort, model);
+        option.setAttribute('aria-label', option.textContent);
+        option.dataset.tooltip = option.textContent;
+        option.onclick = () => { close(true); void saveReasoning(id, effort); };
+        menu.append(option);
+      }
+      if (!status.textContent) status.remove();
+      position();
+      if (document.activeElement === reasoningPicker) (menu.querySelector('[aria-checked="true"]') || menu.querySelector('button'))?.focus({ preventScroll: true });
+    }, true);
+  };
   modelPicker.onclick = () => {
     const provider = selectedAgent, name = names[provider], preference = modelPrefs.get(provider);
     if (preference.saving) return;
@@ -430,7 +515,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
       return true;
     },
     attachmentError,
-    selectAgent(id) { if (selectedAgent !== id) { if (pickerButton === modelPicker) closePicker(); selectedAgent = id; refresh(); } paintConnection(); },
+    selectAgent(id) { if (selectedAgent !== id) { if (pickerButton === modelPicker || pickerButton === reasoningPicker) closePicker(); selectedAgent = id; refresh(); } paintConnection(); },
     isRunning: id => Boolean(currentProvider(id)),
     bind(issue, button, status, reopen, reassign) {
       bindings.set(issue.id, { issue, button, status, reopen, reassign }); paint(issue.id);

@@ -28,7 +28,7 @@ CREATE VIEW IF NOT EXISTS nuts_agent_preferred_provider AS
  AND NOT EXISTS(SELECT 1 FROM nuts_agent_sessions s WHERE s.issue_id=b.issue_id);";
 struct Active { key: String, pid: Option<u32>, cancelled: bool, submitted: bool }
 static STOPPING: AtomicBool = AtomicBool::new(false);
-fn stopping() -> bool { STOPPING.load(Ordering::Acquire) }
+pub(crate) fn stopping() -> bool { STOPPING.load(Ordering::Acquire) }
 fn is_catalog(key: &str) -> bool { key.starts_with("workbuddy-models:") }
 fn busy() -> bool {
     active().lock().map_or(true, |slot| slot.as_ref().is_some_and(|task| !is_catalog(&task.key)))
@@ -63,6 +63,10 @@ pub struct Status { available: bool, connected: bool, active_issue: Option<Strin
 pub struct ModelOption {
     pub id: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reasoning_levels: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_reasoning_level: Option<String>,
 }
 
 fn runtime() -> Result<(PathBuf, PathBuf)> {
@@ -114,6 +118,10 @@ pub fn save_model(dir: &Path, provider: &str, value: &str) -> Result<String> {
     crate::core::html_edit::atomic_write_json(&folder.join("model.json"), &value)
         .map_err(|error| error.to_string())?;
     Ok(value.to_owned())
+}
+
+pub fn codex_reasoning(dir: &Path, model_id: &str, choice: Option<&str>) -> Result<String> {
+    codex::reasoning(dir, model_id, choice)
 }
 
 pub fn models(dir: &Path, provider: &str) -> Result<Vec<ModelOption>> {
@@ -412,7 +420,7 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
             }
         }
         let model = model(dir, provider)?;
-        bridge(dir,id,json!({"mode":"dispatch","workspace":workspace,"context":context,"output":output,"readable":readable,"session_id":session,"model":model}), |value| {
+        bridge(dir,id,json!({"mode":"dispatch","workspace":workspace,"context":context,"output":output,"readable":readable,"revisionInstructions":if super::revisions::is_revision(dir,id)? { Some(super::revisions::INSTRUCTIONS) } else { None },"session_id":session,"model":model}), |value| {
             if let Some(sid) = value["session_id"].as_str() {
                 db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,?2) ON CONFLICT(issue_id) DO UPDATE SET session_id=excluded.session_id",params![id,sid]).map_err(|e|e.to_string())?;
             }
@@ -457,7 +465,7 @@ fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
         let id=super::super::create(dir,"Legacy","source.md","Source").unwrap();
         let first=super::super::claim(dir,&id,None).unwrap();
         super::super::submit(dir,&id,&first.token,"# Legacy result").unwrap();
-        super::super::review::queue(dir,&id,1,&[super::super::review::Comment{start:None,end:None,quote:None,text:"Revise".into()}]).unwrap();
+        super::super::review::queue(dir,&id,1,&[super::super::review::Comment{start:None,end:None,quote:None,color:None,text:"Revise".into()}]).unwrap();
         let db=open(dir).unwrap();
         db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,?2)",params![id,uuid::Uuid::new_v4().to_string()]).unwrap();
         db.execute("INSERT INTO nuts_agent_runs VALUES(?1,?2,'complete','')",params![id,first.token]).unwrap();
@@ -705,7 +713,7 @@ fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
         let cwd: String = open(dir).unwrap().query_row("SELECT path FROM nuts_agent_workspaces WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
         assert!(!super::super::drafts(dir,&id).unwrap()[0].markdown.is_empty());
         assert!(dispatch(dir,&id, |_|{}).is_err()); // A review draft cannot be claimed again.
-        super::super::review::queue(dir,&id,1,&[super::super::review::Comment {start:None,end:None,quote:None,text:"稿件第一行改为 # 验收修订版，仍明确资料是虚构样本。".into()}]).unwrap();
+        super::super::review::queue(dir,&id,1,&[super::super::review::Comment {start:None,end:None,quote:None,color:None,text:"稿件第一行改为 # 验收修订版，仍明确资料是虚构样本。".into()}]).unwrap();
         if configured_model.is_some() {
             save_model(dir, "workbuddy", "").unwrap();
         }
