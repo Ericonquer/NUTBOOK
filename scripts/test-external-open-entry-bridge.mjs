@@ -252,7 +252,10 @@ assert.match(
   /releaseExternalSaveLock\(tab, saveLock\)/,
   "R3-1: the captured lock object (not the global textarea) must be released"
 );
-const lockSrc = extractFunctionSource(INDEX_HTML, "async function acquireExternalSaveLock(tab) {");
+const externalLockSrc = extractFunctionSource(INDEX_HTML, "async function acquireExternalSaveLock(tab) {");
+assert.match(externalLockSrc, /const lock = await acquireMarkdownSaveLock\(tab\)/,
+  "External save must use the same editor lock as document revision");
+const lockSrc = extractFunctionSource(INDEX_HTML, "async function acquireMarkdownSaveLock(tab) {");
 assert.match(
   lockSrc,
   /appState\.activeMarkdownEditorTabId[\s\S]*?editor\?\.lockEditing/,
@@ -894,7 +897,9 @@ assert.ok(
 const lockHelpers = [
   "function setupExternalTextareaCompositionTracking(textarea) {",
   "function isTrackedTextareaComposing(textarea) {",
+  "async function acquireMarkdownSaveLock(tab) {",
   "async function acquireExternalSaveLock(tab) {",
+  "function releaseMarkdownSaveLock(lock) {",
   "function releaseExternalSaveLock(tab, lock) {"
 ]
   .map((marker) => extractFunctionSource(INDEX_HTML, marker))
@@ -902,7 +907,7 @@ const lockHelpers = [
 const lockContext = {
   console, Promise, Error, Object,
   document: null,
-  appState: { activeMarkdownEditorTabId: null, activeMarkdownEditor: null, activeTabId: "t1" },
+  appState: { markdownEditorSessions: new Map(), activeMarkdownEditorTabId: null, activeMarkdownEditor: null, activeTabId: "t1" },
   showToast: (key) => { lockContext.lastToast = key; },
   setStatus: () => {},
   t: (key) => key

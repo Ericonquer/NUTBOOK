@@ -4317,7 +4317,7 @@ assert.match(
 );
 assert.match(
   mainRust,
-  /"html_runtime_view_state_command"\s*\/\/[\s\S]{0,400}?\| "external_html_view_state_report_command"/,
+  /"html_runtime_view_state_command"(?:\s*\| "[a-z_]+")*?\s*\/\/[\s\S]{0,400}?\| "external_html_view_state_report_command"/,
   "外部 view-state 回报必须在内容面命令白名单内（否则脚本回报被 ACL 拦掉）"
 );
 assert.match(
