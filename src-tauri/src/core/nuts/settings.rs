@@ -45,8 +45,18 @@ pub struct SceneWorkflow {
     pub references: std::collections::BTreeMap<String, String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all="lowercase")]
+pub enum OutputFormat {
+    #[default]
+    Markdown,
+    Html,
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Task {
+    #[serde(default)]
+    pub output_format: OutputFormat,
     pub template: Option<String>,
     pub goal: String,
 }
@@ -391,10 +401,11 @@ pub(super) fn save_task(
 
 pub(super) fn load_task(db: &Connection, id: &str) -> Result<Task> {
     db.query_row(
-        "SELECT template, goal FROM nuts_issue_tasks WHERE issue_id = ?1",
+        "SELECT template, goal, EXISTS(SELECT 1 FROM nuts_html_issues WHERE issue_id=?1) FROM nuts_issue_tasks WHERE issue_id = ?1",
         [id],
         |row| {
             Ok(Task {
+                output_format: if row.get::<_,bool>(2)? { OutputFormat::Html } else { OutputFormat::Markdown },
                 template: row.get(0)?,
                 goal: row.get(1)?,
             })

@@ -323,6 +323,7 @@ pub fn close_html_runtime_window(
 ) -> Result<bool, AppError> {
     let mut closed = false;
 
+    if item_id < 0 { crate::core::nuts::html::close(item_id); }
     // PR C Phase 1（D1 合同撤销时机 + R11）：关闭标签即撤销该 item 的全部
     // scoped 内容能力（host / player / presentation / preview 资源）并注销
     // 会话登记。普通切 tab 只隐藏/销毁 surface，不走本路径，不撤销活 tab。
@@ -1721,6 +1722,10 @@ fn recover_main_webview_focus<R: tauri::Runtime>(
         std::thread::sleep(Duration::from_millis(180));
         if let Some(main_webview) = app_handle.get_webview("main") {
             let main_window = main_webview.window();
+            #[cfg(target_os = "macos")]
+            if main_window.is_minimized().unwrap_or(true) {
+                return;
+            }
             let _ = main_window.set_focus();
             let _ = main_webview.set_focus();
             #[cfg(target_os = "macos")]
@@ -1741,6 +1746,12 @@ fn recover_webview_focus_native<R: tauri::Runtime>(
             let window: &NSWindow = &*platform_webview.ns_window().cast();
             let view: &WKWebView = &*platform_webview.inner().cast();
             let responder: &NSResponder = view;
+            // A queued focus repair can run after the user minimized the window.
+            // Ordering it front here synchronously sends a restore notification
+            // while with_webview holds the dispatcher lock, re-entering eval.
+            if window.isMiniaturized() {
+                return;
+            }
             window.makeKeyAndOrderFront(None);
             // After fullscreen exits, WebKit can leave the former controls
             // child/IME responder installed. Explicitly clear it before

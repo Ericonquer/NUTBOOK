@@ -49,8 +49,9 @@
 .document-revision-pane textarea { box-sizing: border-box; width: 100%; min-height: 80px; resize: vertical;
   margin: 9px 0; padding: 9px; background: var(--paper); color: var(--ink); border: 1px solid var(--line-strong);
   border-radius: 7px; font: inherit; font-size: 14px; }
-.document-revision-pane :is(button, textarea):focus-visible, .revision-pin:focus-visible {
-  outline: 2px solid var(--ink-soft); outline-offset: 1px;
+/* Preserve keyboard focus despite the host button reset. */
+.document-revision-pane button:focus-visible, .revision-pin:focus-visible {
+  outline: 2px solid var(--ink-soft) !important; outline-offset: 1px;
 }
 .document-revision-pane textarea:focus-visible {
   outline: none;

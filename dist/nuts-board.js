@@ -49,6 +49,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   const rulesError = document.getElementById("nutsRulesError");
   const issueFields = document.getElementById("nutsIssueTemplateFields");
   const issueTemplate = window.NutbookNutsPicker("nutsIssueTemplate", "nutsIssueTemplateLabel", applyIssueTemplate);
+  const issueFormat = window.NutbookNutsPicker("nutsIssueFormat", "nutsIssueFormatLabel");
   const issueGoal = document.getElementById("nutsIssueGoal");
   const captureBoard = window.NutbookNutsPicker("nutsCaptureBoard", "nutsCaptureDestinationLabel");
   const captureDestination = document.getElementById("nutsCaptureDestination");
@@ -702,6 +703,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     }
     issueTemplate.setOptions([]);
     issueGoal.value = "";
+    issueFormat.setOptions([{ value: "markdown", label: "Markdown" }, { value: "html", label: "HTML" }], "markdown", copy("交付格式", "Output format"));
     document.getElementById("nutsIssueRuleHint").textContent = "";
     if (kind === "issue") prepareIssueFields(editor);
 
@@ -900,7 +902,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         return;
       } else {
         const candidate = editor.candidate;
-        const args = { boardId: editor.boardId, title: input, template: issueTemplate.value || null, goal: issueGoal.value };
+        const args = { boardId: editor.boardId, title: input, template: issueTemplate.value || null, goal: issueGoal.value, outputFormat: issueFormat.value };
         const id = candidate
           ? await invoke("nuts_candidate_create_issue", { ...args, id: candidate.id, expectedCardId: candidate.card_id, expectedVersion: candidate.version ?? 1 })
           : await invoke("nuts_board_issue", { ...args, cardIds: editor.ids, positions: arrangeIssueCards(editor.ids) });
@@ -1853,6 +1855,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         nutsImportRules: copy("导入 Markdown", "Import Markdown"),
         nutsExportRules: copy("导出 AGENTS.md", "Export AGENTS.md"),
         nutsIssueTemplateLabel: copy("议题模板", "Issue template"),
+        nutsIssueFormatLabel: copy("交付格式", "Output format"),
         nutsIssueGoalLabel: copy("这次想做成什么？", "What should this produce?"),
       })) button(id, label);
       updateRulePreviewLabels();

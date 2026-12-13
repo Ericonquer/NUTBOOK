@@ -5,6 +5,7 @@ pub mod agent;
 pub mod board_files;
 pub mod export;
 pub mod draft_assets;
+pub mod html;
 pub mod handoff;
 pub mod materials;
 pub mod references;
@@ -31,6 +32,7 @@ type Result<T> = std::result::Result<T, String>;
 
 #[derive(Serialize)]
 pub struct Issue {
+    output_format: settings::OutputFormat,
     id: String,
     title: String,
     source_name: String,
@@ -45,6 +47,8 @@ pub struct Issue {
 
 #[derive(Serialize)]
 pub struct Draft {
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(super) runtime_id: Option<i64>,
     version: i64,
     markdown: String,
 }
@@ -115,6 +119,8 @@ fn open(data_dir: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS nuts_board_scenes (board_id TEXT PRIMARY KEY, scene TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_board_file_initialized (board_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS nuts_board_rules (board_id TEXT PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, version INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS nuts_html_issues (issue_id TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS nuts_html_versions (runtime_id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id TEXT NOT NULL, version INTEGER NOT NULL, UNIQUE(issue_id,version));
         CREATE TABLE IF NOT EXISTS nuts_issue_tasks (issue_id TEXT PRIMARY KEY, template TEXT, goal TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_board_issue_templates (board_id TEXT PRIMARY KEY, version INTEGER NOT NULL, items TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_issue_template_labels (issue_id TEXT PRIMARY KEY, label TEXT NOT NULL);
@@ -173,6 +179,7 @@ fn open(data_dir: &Path) -> Result<Connection> {
 
 fn read_issue(row: &rusqlite::Row<'_>) -> rusqlite::Result<Issue> {
     Ok(Issue {
+        output_format: if row.get::<_,bool>(9)? { settings::OutputFormat::Html } else { settings::OutputFormat::Markdown },
         id: row.get(0)?,
         title: row.get(1)?,
         source_name: row.get(2)?,
@@ -246,7 +253,7 @@ pub fn list(data_dir: &Path) -> Result<Vec<Issue>> {
             (SELECT version FROM results WHERE issue_id = issues.id),
             COALESCE((SELECT board_id FROM nuts_issue_boards WHERE issue_id = issues.id), 'default'), (SELECT MAX(version) FROM drafts WHERE issue_id = issues.id),
             (SELECT archived_at FROM nuts_archived_issues WHERE issue_id = issues.id),
-            (SELECT provider FROM nuts_agent_preferred_provider WHERE issue_id=issues.id) FROM issues WHERE NOT EXISTS (SELECT 1 FROM nuts_document_revisions r WHERE r.issue_id=issues.id) ORDER BY rowid DESC")
+            (SELECT provider FROM nuts_agent_preferred_provider WHERE issue_id=issues.id), EXISTS(SELECT 1 FROM nuts_html_issues WHERE issue_id=issues.id) FROM issues WHERE NOT EXISTS (SELECT 1 FROM nuts_document_revisions r WHERE r.issue_id=issues.id) ORDER BY rowid DESC")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([], read_issue)
@@ -275,7 +282,7 @@ pub fn delete_issue(data_dir: &Path, id: &str, delete_cards: bool) -> Result<()>
         .map_err(|error| error.to_string())?;
     for table in [
         "nuts_archived_issues", "nuts_review_rounds", "nuts_open_order", "nuts_draft_images",
-        "nuts_issue_tasks", "nuts_issue_template_labels", "nuts_claim_rules", "nuts_issue_boards", "nuts_library_refs",
+        "nuts_html_versions", "nuts_html_issues", "nuts_issue_tasks", "nuts_issue_template_labels", "nuts_claim_rules", "nuts_issue_boards", "nuts_library_refs",
         "nuts_agent_sessions", "nuts_agent_runs", "nuts_agent_workspaces", "nuts_agent_bindings", "nuts_agent_preferences", "nuts_codex_https_sessions",
         "issue_refs", "nuts_result_reference_options", "nuts_result_paths", "nuts_retros",
         "drafts", "results",
@@ -359,11 +366,12 @@ pub(crate) fn review_notification_is_current(data_dir: &Path, id: &str, version:
 pub fn drafts(data_dir: &Path, id: &str) -> Result<Vec<Draft>> {
     let db = open(data_dir)?;
     let mut statement = db
-        .prepare("SELECT version, markdown FROM drafts WHERE issue_id = ?1 ORDER BY version DESC")
+        .prepare("SELECT version, markdown, -runtime_id FROM drafts LEFT JOIN nuts_html_versions USING(issue_id,version) WHERE issue_id = ?1 ORDER BY version DESC")
         .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map([id], |row| {
             Ok(Draft {
+                runtime_id: row.get(2)?,
                 version: row.get(0)?,
                 markdown: row.get(1)?,
             })
@@ -426,9 +434,9 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
             (SELECT version FROM results WHERE issue_id = issues.id),
             COALESCE((SELECT board_id FROM nuts_issue_boards WHERE issue_id = issues.id), 'default'), (SELECT MAX(version) FROM drafts WHERE issue_id = issues.id),
             (SELECT archived_at FROM nuts_archived_issues WHERE issue_id = issues.id),
-            (SELECT provider FROM nuts_agent_preferred_provider WHERE issue_id=issues.id), source, supplemental FROM issues WHERE id = ?1",
+            (SELECT provider FROM nuts_agent_preferred_provider WHERE issue_id=issues.id), EXISTS(SELECT 1 FROM nuts_html_issues WHERE issue_id=issues.id), source, supplemental FROM issues WHERE id = ?1",
             [id],
-            |row| Ok((read_issue(row)?, row.get(9)?, row.get(10)?)),
+            |row| Ok((read_issue(row)?, row.get(10)?, row.get(11)?)),
         )
         .optional()
         .map_err(|error| error.to_string())?
@@ -446,7 +454,7 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
     }
     let mut previous = tx.query_row(
         "SELECT version, markdown FROM drafts WHERE issue_id = ?1 ORDER BY version DESC LIMIT 1", [id],
-        |row| Ok(Draft { version: row.get(0)?, markdown: row.get(1)? }),
+        |row| Ok(Draft { runtime_id: None, version: row.get(0)?, markdown: row.get(1)? }),
     ).optional().map_err(|error| error.to_string())?;
     let extra = match (existing, supplement) {
         (Some(old), Some(new)) => Some(format!("{old}\n\n{new}")),
@@ -500,18 +508,19 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
 
 pub fn submit_file(data_dir: &Path, id: &str, token: &str, path: &Path) -> Result<i64> {
     let markdown = read_markdown(path)?;
-    let assets = draft_assets::collect(path, &markdown)?;
+    let assets = html::collect(&open(data_dir)?,id,path,&markdown)?;
     submit_with_assets(data_dir, id, token, &markdown, &assets, None)
 }
 
 pub fn submit(data_dir: &Path, id: &str, token: &str, markdown: &str) -> Result<i64> {
+    if html::enabled(&open(data_dir)?,id)? { return Err("Submit a complete .html file".into()); }
     submit_with_assets(data_dir, id, token, markdown, &[], None)
 }
 
 pub(super) fn submit_file_from_agent(data_dir: &Path, id: &str, token: &str, path: &Path, provider: &str) -> Result<i64> {
     if !matches!(provider,"codex"|"workbuddy") { return Err("Unsupported execution Agent".into()); }
     let markdown=read_markdown(path)?;
-    let assets=if revisions::is_revision(data_dir,id)? { Vec::new() } else { draft_assets::collect(path,&markdown)? };
+    let assets=if revisions::is_revision(data_dir,id)? { Vec::new() } else { html::collect(&open(data_dir)?,id,path,&markdown)? };
     submit_with_assets(data_dir,id,token,&markdown,&assets,Some(provider))
 }
 
@@ -551,6 +560,9 @@ fn submit_with_assets(data_dir: &Path, id: &str, token: &str, markdown: &str, as
             |row| row.get(0),
         )
         .map_err(|error| error.to_string())?;
+    if html::enabled(&tx,id)? {
+        tx.execute("INSERT INTO nuts_html_versions(issue_id,version) VALUES(?1,?2)",params![id,version]).map_err(|e|e.to_string())?;
+    }
     tx.execute(
         "INSERT INTO drafts VALUES (?1, ?2, ?3, ?4)",
         params![id, version, token, markdown],
@@ -580,8 +592,9 @@ fn safe_file_title(title: &str) -> String {
         .collect()
 }
 
-fn result_file_name(title: &str, version: i64) -> String {
-    format!("NUTS - {} - v{version}.md", safe_file_title(title))
+fn result_file_name(title: &str, version: i64, html: bool) -> String {
+    let extension = if html { "html" } else { "md" };
+    format!("NUTS - {} - v{version}.{extension}", safe_file_title(title))
 }
 
 fn result_path(
@@ -638,7 +651,8 @@ pub fn save_result<T>(
     if status != "review" && published != Some(version) {
         return Err("This version is no longer available to save as the result".into());
     }
-    let filename = result_file_name(&title, version);
+    let html = html::enabled(&tx,issue_id)?;
+    let filename = result_file_name(&title, version, html);
     let existing = (published == Some(version))
         .then(|| result_path(&tx, data_dir, issue_id, version, &filename))
         .transpose()?;
@@ -664,7 +678,7 @@ pub fn save_result<T>(
     } else {
         keep_references.unwrap_or(false)
     };
-    let markdown = result_references::for_result(&markdown, keep_references);
+    let markdown = if html { std::borrow::Cow::Owned(markdown) } else { result_references::for_result(&markdown, keep_references) };
     validate_markdown(&markdown)?;
     let issue_id = Uuid::parse_str(issue_id).map_err(|_| "Invalid issue ID")?;
     let path = if let Some(path) = existing {

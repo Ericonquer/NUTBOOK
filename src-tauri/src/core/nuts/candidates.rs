@@ -359,6 +359,7 @@ pub fn create_issue(
     title: &str,
     template: Option<&str>,
     goal: &str,
+    format: super::settings::OutputFormat,
 ) -> Result<String> {
     let mut db = open(data_dir)?;
     let tx = db
@@ -399,6 +400,7 @@ pub fn create_issue(
         )
         .map_err(|e| e.to_string())?;
     let issue = board::create_issue_in(&tx, board_id, title, &[placed], template, goal)?;
+    super::html::set_format(&tx,&issue,format)?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(issue)
 }
@@ -853,13 +855,13 @@ mod tests {
         let data = dir.path();
         let rows = intake(data, "default", batch()).unwrap();
         let id = &rows[0].id;
-        assert!(create_issue(data, "default", id, None, 1, "", None, "整理提纲").is_err());
+        assert!(create_issue(data, "default", id, None, 1, "", None, "整理提纲", Default::default()).is_err());
         assert!(board::list(data, "default").unwrap().is_empty());
         assert_eq!(list(data, "default").unwrap()[0].state, "pending");
         let issue =
-            create_issue(data, "default", id, None, 1, "研究计划", None, "整理提纲").unwrap();
+            create_issue(data, "default", id, None, 1, "研究计划", None, "整理提纲", Default::default()).unwrap();
         assert_eq!(
-            create_issue(data, "default", id, None, 1, "研究计划", None, "整理提纲").unwrap(),
+            create_issue(data, "default", id, None, 1, "研究计划", None, "整理提纲", Default::default()).unwrap(),
             issue
         );
         assert_eq!(board::list(data, "default").unwrap().len(), 1);
@@ -884,7 +886,7 @@ mod tests {
             1,
             "已有卡片成题",
             None,
-            "",
+            "", Default::default(),
         )
         .unwrap();
         assert_eq!(

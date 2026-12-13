@@ -151,7 +151,7 @@ fn feedback_round_trip_through_agent_cli_preserves_delivery_and_creates_from_lat
     assert!(latest["revisions"][1].get("token").is_none());
     assert!(latest["card_id"].is_null());
     assert_eq!(run(data, &["claim-next"], true), Value::Null);
-    assert!(candidates::create_issue(data, "default", id, None, 1, "旧标题", None, "").is_err());
+    assert!(candidates::create_issue(data, "default", id, None, 1, "旧标题", None, "", Default::default()).is_err());
     let issue = candidates::create_issue(
         data,
         "default",
@@ -161,6 +161,7 @@ fn feedback_round_trip_through_agent_cli_preserves_delivery_and_creates_from_lat
         latest["item"]["title"].as_str().unwrap(),
         None,
         "写成观察提纲",
+        Default::default(),
     )
     .unwrap();
     assert_eq!(run(data, &["claim-next"], true), Value::Null);

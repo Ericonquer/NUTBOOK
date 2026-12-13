@@ -28,6 +28,10 @@ assert.equal(packageJson.scripts?.["check:release-preflight:windows"], "node scr
 assert.equal(packageJson.scripts?.["check:push"], "node scripts/check-ci.mjs push");
 assert.equal(packageJson.scripts?.["setup-hooks"], "git config core.hooksPath .githooks");
 assert.match(packageJson.scripts?.["check:regressions"] ?? "", /^node scripts\/test-ci-preflight\.mjs && /, "regressions must enforce the CI gate contract first");
+assert.ok(packageJson.scripts["check:regressions"].split(" && ").includes("npm run check:review-regressions"));
+for (const name of ["nuts-html-review", "nuts-image-review", "html-annotation-hover", "html-settings-menu", "html-runtime-window-lifecycle", "notification-review-leave"]) {
+  assert.ok(packageJson.scripts["check:review-regressions"].split(" && ").includes(`node scripts/test-${name}.mjs`), `Missing review regression: ${name}`);
+}
 
 assert.match(preflight, /const EXPECTED_NODE_MAJOR = 22;/, "the local gate must reject a mismatched Node major");
 assert.match(preflight, /const RELEASE_WINDOWS_COMMANDS/, "the release-only Windows package-input gate must be explicit");

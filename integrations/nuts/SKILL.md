@@ -16,8 +16,8 @@ Use the CLI for the same NUTBOOK installation and data directory as the GUI. If 
 
 - For a new draft, run `nutbook nuts claim <issue-id> --json`.
 - For a board-queued review, claim the open issue normally. Read the selected base version in `previous` and the submitted comments in `extra`. For a conversational revision with new material, place the new material in a UTF-8 Markdown file and run `nutbook nuts revise <issue-id> <supplement.md> --json`.
-- The claim response contains the original material in `source`, any supplemental material in `extra`, and the last draft in `previous` when available. Use the material and the user's requested outcome to prepare a UTF-8 Markdown draft in a separate file.
-- Submit with `nutbook nuts submit <issue-id> <token> <draft.md> --json` using the token from this claim. Report the returned version number to the user.
+- The claim response contains the original material in `source`, any supplemental material in `extra`, and the last draft in `previous` when available. Use the material and the user's requested outcome to prepare a separate UTF-8 draft according to `task.output_format` (default `markdown`). For `html`, submit `draft.html` containing a complete offline document from `<!doctype html>` through `</html>` without Markdown fences. Inline CSS, JS and SVG. Use `<img src="assets/name.png">` for sibling PNG, JPEG, GIF or WebP images. Preserve unchanged asset references on revision. Read the prior body in `previous.markdown` for either format. Do not use external dependencies.
+- Submit with `nutbook nuts submit <issue-id> <token> <draft-file> --json` using the token from this claim. Report the returned version number to the user.
 - If a claim is rejected, report the current state. If submission fails, preserve the draft. For a transient error retry the same submission with the same token and file. If the claim expired, ask the user to reopen the issue before trying a new claim.
 
 ## Supplementing issue material

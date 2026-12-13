@@ -399,10 +399,13 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
         let session: Option<String> = db.query_row("SELECT session_id FROM nuts_agent_sessions WHERE issue_id=?1",[id],|r|r.get(0)).optional().map_err(|e| e.to_string())?;
         let workspace = session_workspace(dir,&db,id,session.as_deref())?;
         let round = workspace.join("rounds").join(uuid::Uuid::new_v4().to_string()); private_dir(&round)?;
-        let context = round.join("context.json"); let output = round.join("draft.md");
+        let context = round.join("context.json");
+        let html = claim.task.output_format == super::settings::OutputFormat::Html;
+        let output = round.join(if html { "draft.html" } else { "draft.md" });
         let mut snapshot = serde_json::to_value(&claim).map_err(|e|e.to_string())?;
         snapshot.as_object_mut().ok_or("Invalid claim")?.remove("token");
         snapshot["document_attachments"] = serde_json::to_value(&attachments).map_err(|error| error.to_string())?;
+        if html { codex_images::html_inputs(&output, &mut snapshot)?; }
         fs::write(&context,serde_json::to_vec_pretty(&snapshot).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
         let mut readable: Vec<_> = snapshot["library_references"].as_array().into_iter().flatten()
             .chain(snapshot["images"].as_array().into_iter().flatten())
@@ -420,14 +423,14 @@ fn dispatch_inner(dir: &Path, id: &str, provider: &str, schedule: Option<&schedu
             }
         }
         let model = model(dir, provider)?;
-        bridge(dir,id,json!({"mode":"dispatch","workspace":workspace,"context":context,"output":output,"readable":readable,"revisionInstructions":if super::revisions::is_revision(dir,id)? { Some(super::revisions::INSTRUCTIONS) } else { None },"session_id":session,"model":model}), |value| {
+        bridge(dir,id,json!({"mode":"dispatch","workspace":workspace,"context":context,"output":output,"readable":readable,"html":html,"revisionInstructions":if super::revisions::is_revision(dir,id)? { Some(super::revisions::INSTRUCTIONS) } else { None },"session_id":session,"model":model}), |value| {
             if let Some(sid) = value["session_id"].as_str() {
                 db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,?2) ON CONFLICT(issue_id) DO UPDATE SET session_id=excluded.session_id",params![id,sid]).map_err(|e|e.to_string())?;
             }
             progress(value.clone()); Ok(())
         })?;
         let metadata = fs::symlink_metadata(&output).map_err(|_|"WorkBuddy did not create a draft. Retry this issue")?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() { return Err("WorkBuddy output is not a regular Markdown file".into()); }
+        if !metadata.is_file() || metadata.file_type().is_symlink() { return Err("WorkBuddy output is not a regular draft file".into()); }
         let version = submit_agent_file(dir,id,&token,&output,"workbuddy")?;
         db.execute("UPDATE nuts_agent_runs SET state='complete' WHERE issue_id=?1 AND token=?2",params![id,token]).map_err(|e|e.to_string())?;
         Ok(version)
@@ -465,7 +468,7 @@ fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
         let id=super::super::create(dir,"Legacy","source.md","Source").unwrap();
         let first=super::super::claim(dir,&id,None).unwrap();
         super::super::submit(dir,&id,&first.token,"# Legacy result").unwrap();
-        super::super::review::queue(dir,&id,1,&[super::super::review::Comment{start:None,end:None,quote:None,color:None,text:"Revise".into()}]).unwrap();
+        super::super::review::queue(dir,&id,1,&[super::super::review::Comment {target:None,start:None,end:None,quote:None,color:None,text:"Revise".into()}]).unwrap();
         let db=open(dir).unwrap();
         db.execute("INSERT INTO nuts_agent_sessions VALUES(?1,?2)",params![id,uuid::Uuid::new_v4().to_string()]).unwrap();
         db.execute("INSERT INTO nuts_agent_runs VALUES(?1,?2,'complete','')",params![id,first.token]).unwrap();
@@ -713,7 +716,7 @@ fn serialize_agent_test() -> std::sync::MutexGuard<'static, ()> {
         let cwd: String = open(dir).unwrap().query_row("SELECT path FROM nuts_agent_workspaces WHERE issue_id=?1",[&id],|r|r.get(0)).unwrap();
         assert!(!super::super::drafts(dir,&id).unwrap()[0].markdown.is_empty());
         assert!(dispatch(dir,&id, |_|{}).is_err()); // A review draft cannot be claimed again.
-        super::super::review::queue(dir,&id,1,&[super::super::review::Comment {start:None,end:None,quote:None,color:None,text:"稿件第一行改为 # 验收修订版，仍明确资料是虚构样本。".into()}]).unwrap();
+        super::super::review::queue(dir,&id,1,&[super::super::review::Comment {target:None,start:None,end:None,quote:None,color:None,text:"稿件第一行改为 # 验收修订版，仍明确资料是虚构样本。".into()}]).unwrap();
         if configured_model.is_some() {
             save_model(dir, "workbuddy", "").unwrap();
         }

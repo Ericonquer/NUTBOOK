@@ -76,6 +76,16 @@ try {
   await page.locator("#nutsIssueTemplate").getByRole("button").first().click();
   await page.getByRole("option", { name: "比较两种教法" }).click();
   assert.equal(await page.locator("#nutsIssueGoal").inputValue(), "比较适用条件与评估方式");
+  const format = page.locator("#nutsIssueFormat button").first();
+  assert.match(await format.innerText(), /Markdown/);
+  await format.focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  assert.ok(await format.evaluate(node => node === document.activeElement));
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  assert.match(await format.innerText(), /HTML/);
   await page.evaluate(() => { window.rejectLayout = true; });
   await submit.click();
   await page.locator("#nutsCaptureError").getByText("测试保存失败").waitFor();
@@ -86,6 +96,7 @@ try {
   await page.locator(".tab-chip.active").getByText("课堂观察议题").waitFor();
   const [first, second] = await page.evaluate(() => window.layoutCalls);
   assert.deepEqual(second, first);
+  assert.equal(second.outputFormat, "html");
   assert.equal(second.template, "custom:compare-teaching");
   const [a, b, c] = second.positions;
   assert.equal(a.y, b.y);

@@ -7,6 +7,8 @@ use super::{enqueue_open, open, validate_markdown, Draft, Result};
 
 #[derive(Deserialize, Serialize)]
 pub struct Comment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<serde_json::Value>,
     pub start: Option<usize>,
     pub end: Option<usize>,
     pub quote: Option<String>,
@@ -40,6 +42,19 @@ pub fn queue(dir: &Path, id: &str, version: i64, comments: &[Comment]) -> Result
         if text.is_empty() || text.chars().count() > 4000 {
             return Err("Each comment must contain 1 to 4000 characters".into());
         }
+        if let Some(target) = &comment.target {
+            if target["kind"] != "point"
+                || target.to_string().len() > 4096
+                || !target["x"].is_number()
+                || !target["y"].is_number()
+            {
+                return Err("Invalid HTML annotation".into());
+            }
+            feedback.push_str(&format!(
+                "\n\n## HTML element\n\n{target}\n\n## Requested change\n\n{text}"
+            ));
+            continue;
+        }
         match (&comment.quote, comment.start, comment.end) {
             (Some(quote), Some(start), Some(end))
                 if !quote.trim().is_empty() && end > start && quote.chars().count() <= 2000 =>
@@ -57,6 +72,9 @@ pub fn queue(dir: &Path, id: &str, version: i64, comments: &[Comment]) -> Result
     let tx = db
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
+    if comments.iter().any(|c| c.target.is_some()) && !super::html::enabled(&tx, id)? {
+        return Err("Expected HTML draft".into());
+    }
     let changed = tx
         .execute(
             "UPDATE issues SET status='open', token=NULL WHERE id=?1 AND status='review'
@@ -89,7 +107,7 @@ pub(super) fn pending(db: &Connection, id: &str) -> Result<Option<(Draft, String
         "SELECT draft.version, draft.markdown, review.feedback FROM nuts_review_rounds review
          JOIN drafts draft ON draft.issue_id=review.issue_id AND draft.version=review.base_version
          WHERE review.issue_id=?1 AND review.next_version=(SELECT MAX(version)+1 FROM drafts WHERE issue_id=?1)",
-        [id], |row| Ok((Draft { version: row.get(0)?, markdown: row.get(1)? }, row.get(2)?)),
+        [id], |row| Ok((Draft { runtime_id: None, version: row.get(0)?, markdown: row.get(1)? }, row.get(2)?)),
     ).optional().map_err(|e| e.to_string())
 }
 
@@ -107,6 +125,7 @@ mod tests {
         let second = super::super::claim(dir, &id, Some("More context".into())).unwrap();
         super::super::submit(dir, &id, &second.token, "Draft two").unwrap();
         let comments = [Comment {
+            target: None,
             start: Some(0),
             end: Some(5),
             quote: Some("Draft".into()),

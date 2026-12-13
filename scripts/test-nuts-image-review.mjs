@@ -80,19 +80,20 @@ try {
     ["nuts_copy_material_image", "default", "attached", "agent-test"],
   ]);
   await page.locator('[data-version="2"] summary').click();
-  const dialog = page.locator('#nutsReviewDialog');
-  const picture = dialog.locator('img');
+  const picture = page.locator('.markdown-review-card .nuts-review-document img');
   await picture.waitFor();
-  await page.waitForFunction(() => document.querySelector('#nutsReviewDialog img')?.naturalWidth > 0);
+  await page.waitForFunction(() => document.querySelector('.markdown-review-card .nuts-review-document img')?.naturalWidth > 0);
   assert.equal(await picture.getAttribute('alt'), '真实配图');
   for (const width of [1100, 720]) {
     await page.setViewportSize({width,height:800});
     assert.equal(await picture.evaluate(node => node.getBoundingClientRect().width <= node.parentElement.getBoundingClientRect().width + 1), true);
   }
-  await page.getByRole('button',{name:'返回议题',exact:true}).click();
+  await page.locator('[data-close-tab="nuts:review:agent-test:2"]').click();
+  await picture.waitFor({ state: "detached" });
+  await page.locator('[data-tab-id="nuts:issue:agent-test"]').click();
   await page.locator('[data-version="2"] summary').click();
   await picture.waitFor();
-  await page.waitForFunction(() => document.querySelector('#nutsReviewDialog img')?.naturalWidth > 0);
+  await page.waitForFunction(() => document.querySelector('.markdown-review-card .nuts-review-document img')?.naturalWidth > 0);
   assert.deepEqual(await page.evaluate(() => window.imageCalls), [
     {issueId:'agent-test',version:2,url:'assets/returned.png',language:'zh-CN'},
     {issueId:'agent-test',version:2,url:'assets/returned.png',language:'zh-CN'}

@@ -852,24 +852,35 @@ fn open(app: AppHandle, id: String) {
         }
 
         if let Action::Review { issue_id, version } = &entry.action {
-            let valid = crate::core::nuts::review_notification_is_current(
+            match crate::core::nuts::review_notification_is_current(
                 &app.state::<AppState>().app_data_dir,
                 issue_id,
                 *version,
-            )
-            .unwrap_or(false);
-            if !valid {
-                show_detail(
-                    english,
-                    &title,
-                    if english {
-                        "This draft is no longer awaiting review."
+            ) {
+                Ok(true) => {}
+                Ok(false) => {
+                    show_detail(
+                        english,
+                        &title,
+                        if english {
+                            "This draft is no longer awaiting review."
+                        } else {
+                            "这版稿件已不在待审状态。"
+                        },
+                    )
+                    .await;
+                    mark_read(&app, &id);
+                    return;
+                }
+                Err(error) => {
+                    eprintln!("NUTBOOK checking review notification: {error}");
+                    show_detail(english, &title, if english {
+                        "Could not check the draft. Please try again."
                     } else {
-                        "这版稿件已不在待审状态。"
-                    },
-                )
-                .await;
-                return;
+                        "暂时无法查看稿件状态，请重试。"
+                    }).await;
+                    return;
+                }
             }
             if let Ok(mut inbox) = app.state::<ReviewInbox>().intents.lock() {
                 if !inbox.iter().any(|intent| intent.id == id) {
@@ -1047,16 +1058,9 @@ pub fn desktop_review_opened(webview: tauri::Webview, id: String, issue_id: Stri
     if webview.label() != "main" || id != format!("nuts:{issue_id}:{version}") {
         return;
     }
-    let app = webview.app_handle();
-    if crate::core::nuts::review_notification_is_current(
-        &app.state::<AppState>().app_data_dir,
-        &issue_id,
-        version,
-    )
-    .unwrap_or(false)
-    {
-        mark_read(app, &id);
-    }
+    // The main view has opened this version or reported it obsolete while
+    // draining the queue. A newer draft must not invalidate this receipt.
+    mark_read(webview.app_handle(), &id);
 }
 
 pub fn start_review_watcher(app: &AppHandle) {

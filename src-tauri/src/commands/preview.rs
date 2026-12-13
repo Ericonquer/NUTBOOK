@@ -375,6 +375,26 @@ pub async fn open_html_detached_window(
     session.to_payload(true)
 }
 
+fn html_host_session(state: &AppState, id: i64) -> Result<(HtmlRuntimeSession, String), AppError> {
+    if id < 0 {
+        let path = crate::core::nuts::html::preview(&state.app_data_dir, id)
+            .map_err(|_| AppError::InvalidSession)?;
+        return Ok((HtmlRuntimeSession {
+            key: crate::core::content_session::RuntimeKey::Item(id),
+            label: crate::core::html_runtime::html_runtime_window_label(id),
+            title: "NUTS HTML".into(),
+            runtime_url: state.scoped_file_url_for_external(&format!("html-runtime:{id}:host"), &path)?,
+            generation: 0,
+        }, "NUTS HTML".into()));
+    }
+    let item = state.get_item_detail(id)?;
+    if item.summary.file_type != "html" {
+        return Err(AppError::UnsupportedFileType);
+    }
+    let runtime_url = scoped_runtime_url(state, &item)?;
+    Ok((HtmlRuntimeSession::from_item(&item, runtime_url)?, item.summary.file_name.clone()))
+}
+
 #[tauri::command]
 pub async fn attach_html_runtime_host_command(
     app: tauri::AppHandle,
@@ -382,13 +402,7 @@ pub async fn attach_html_runtime_host_command(
     state: tauri::State<'_, AppState>,
     payload: AttachHtmlRuntimeHostRequest,
 ) -> Result<HtmlRuntimeSessionPayload, AppError> {
-    let item = state.get_item_detail(payload.item_id)?;
-    if item.summary.file_type != "html" {
-        return Err(AppError::UnsupportedFileType);
-    }
-
-    let runtime_url = scoped_runtime_url(&state, &item)?;
-    let session = HtmlRuntimeSession::from_item(&item, runtime_url)?;
+    let (session, _) = html_host_session(&state, payload.item_id)?;
     attach_html_runtime_host(
         &app,
         &window,
@@ -763,13 +777,7 @@ pub async fn attach_html_runtime_controls_overlay_command(
     state: tauri::State<'_, AppState>,
     payload: AttachHtmlRuntimeControlsOverlayRequest,
 ) -> Result<HtmlRuntimeSessionPayload, AppError> {
-    let item = state.get_item_detail(payload.item_id)?;
-    if item.summary.file_type != "html" {
-        return Err(AppError::UnsupportedFileType);
-    }
-
-    let runtime_url = scoped_runtime_url(&state, &item)?;
-    let session = HtmlRuntimeSession::from_item(&item, runtime_url)?;
+    let (session, file_name) = html_host_session(&state, payload.item_id)?;
     attach_html_runtime_controls_overlay(
         &app,
         &window,
@@ -785,7 +793,7 @@ pub async fn attach_html_runtime_controls_overlay_command(
         payload.type_tag,
         payload.custom_tags,
         payload.source_badges,
-        item.summary.file_name.clone(),
+        file_name,
         payload.language,
         payload.toolbar,
     )?;
@@ -806,10 +814,15 @@ pub fn update_html_runtime_controls_overlay_command(
     state: tauri::State<'_, AppState>,
     payload: UpdateHtmlRuntimeControlsOverlayRequest,
 ) -> Result<bool, AppError> {
-    let item = state.get_item_detail(payload.item_id)?;
-    if item.summary.file_type != "html" {
-        return Err(AppError::UnsupportedFileType);
-    }
+    let file_name = if payload.item_id < 0 {
+        "NUTS HTML".to_owned()
+    } else {
+        let item = state.get_item_detail(payload.item_id)?;
+        if item.summary.file_type != "html" {
+            return Err(AppError::UnsupportedFileType);
+        }
+        item.summary.file_name.clone()
+    };
     update_html_runtime_controls_overlay(
         &app,
         payload.item_id,
@@ -823,7 +836,7 @@ pub fn update_html_runtime_controls_overlay_command(
         payload.type_tag,
         payload.custom_tags,
         payload.source_badges,
-        item.summary.file_name.clone(),
+        file_name,
         payload.language,
         payload.toolbar,
     )

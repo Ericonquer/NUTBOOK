@@ -533,7 +533,7 @@ pub fn create_issue(
     template: Option<&str>,
     goal: &str,
 ) -> Result<String> {
-    create_issue_on_board(data_dir, board_id, title, card_ids, template, goal, &[])
+    create_issue_on_board(data_dir, board_id, title, card_ids, template, goal, &[], Default::default())
 }
 
 #[derive(Deserialize)]
@@ -554,6 +554,7 @@ pub fn create_issue_on_board(
     template: Option<&str>,
     goal: &str,
     positions: &[IssueCardPosition],
+    format: super::settings::OutputFormat,
 ) -> Result<String> {
     if !positions.is_empty()
         && (positions.len() != card_ids.len()
@@ -564,6 +565,7 @@ pub fn create_issue_on_board(
     let mut db = open(data_dir)?;
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
     let id = create_issue_in(&tx, board_id, title, card_ids, template, goal)?;
+    super::html::set_format(&tx,&id,format)?;
     for position in positions {
         let changed = tx.execute(
             "UPDATE board_cards SET x=?1, y=?2 WHERE id=?3 AND issue_id=?4 AND x=?5 AND y=?6",
@@ -765,14 +767,14 @@ mod tests {
             IssueCardPosition { id: first, from_x: 24, from_y: 52, x: 24, y: 52 },
             IssueCardPosition { id: second, from_x: 45, from_y: 74, x: 268, y: 52 },
         ];
-        assert!(create_issue_on_board(data, DEFAULT, "Lesson", &members, None, "", &positions).is_err());
+        assert!(create_issue_on_board(data, DEFAULT, "Lesson", &members, None, "", &positions, Default::default()).is_err());
         let cards = list(data, DEFAULT).unwrap();
         assert_eq!((cards[1].x, cards[1].y), (46, 74));
         assert!(cards.iter().all(|card| card.issue_id.is_none()));
         assert!(crate::core::nuts::list(data).unwrap().is_empty());
 
         positions[1].from_x = 46;
-        let issue = create_issue_on_board(data, DEFAULT, "Lesson", &members, None, "", &positions).unwrap();
+        let issue = create_issue_on_board(data, DEFAULT, "Lesson", &members, None, "", &positions, Default::default()).unwrap();
         let cards = list(data, DEFAULT).unwrap();
         for position in positions {
             let saved = cards.iter().find(|card| card.id == position.id).unwrap();
