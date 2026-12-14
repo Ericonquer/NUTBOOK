@@ -44,6 +44,34 @@ function installRevisionPins(itemId, nonce, points, marking, english) {
   const outline = document.createElement("span");
   outline.style.cssText = "display:none;position:absolute;box-sizing:border-box;border:2px solid;pointer-events:none";
   shadow.append(outline);
+  // Keep hover separate from the selected pin and out of the document layout.
+  const hover = outline.cloneNode(false);
+  hover.style.borderColor = "#3276dc";
+  hover.style.boxShadow = "0 0 0 1px #ffffffb3";
+  hover.setAttribute("aria-hidden", "true");
+  shadow.prepend(hover);
+  let pointer;
+  let hoverFrame = 0;
+  function clearHover() {
+    pointer = null;
+    cancelAnimationFrame(hoverFrame);
+    hoverFrame = 0;
+    hover.style.display = "none";
+  }
+  function drawHover() {
+    hoverFrame = 0;
+    const el = document.elementFromPoint(pointer.x, pointer.y);
+    if (!el || el === surface) { clearHover(); return; }
+    const rect = el.getBoundingClientRect();
+    Object.assign(hover.style, {
+      display: rect.width && rect.height ? "block" : "none",
+      left: rect.left + "px", top: rect.top + "px",
+      width: rect.width + "px", height: rect.height + "px"
+    });
+  }
+  function scheduleHover() {
+    if (pointer && !hoverFrame) hoverFrame = requestAnimationFrame(drawHover);
+  }
   let selected;
   let frame = 0;
   function layout() {
@@ -65,7 +93,7 @@ function installRevisionPins(itemId, nonce, points, marking, english) {
       }
     }
   }
-  const schedule = () => { hideTip(); if (!frame) frame = requestAnimationFrame(layout); };
+  const schedule = () => { hideTip(); scheduleHover(); if (!frame) frame = requestAnimationFrame(layout); };
   const resize = new ResizeObserver(schedule);
   resize.observe(document.documentElement);
   for (const { target, number, fill } of points) {
@@ -107,6 +135,7 @@ function installRevisionPins(itemId, nonce, points, marking, english) {
   };
   window.__nutbookRevisionMarkerOff = () => {
     controller.abort();
+    clearHover();
     cancelAnimationFrame(frame);
     resize.disconnect();
     cursor.remove();
@@ -115,8 +144,21 @@ function installRevisionPins(itemId, nonce, points, marking, english) {
     delete window.__nutbookRevisionMarkerOff;
   };
   if (!marking) return;
+  addEventListener("pointermove", event => {
+    if (event.pointerType === "touch" || event.composedPath().includes(surface)) {
+      clearHover();
+      return;
+    }
+    pointer = { x: event.clientX, y: event.clientY };
+    scheduleHover();
+  }, options);
+  addEventListener("pointerout", event => {
+    if (!event.relatedTarget || event.relatedTarget === surface) clearHover();
+  }, options);
+  addEventListener("pointercancel", clearHover, options);
+  addEventListener("blur", clearHover, { signal: controller.signal });
   addEventListener("keydown", event => {
-    if (event.key === "Escape") { cursor.remove(); tell({ action: "pause" }); }
+    if (event.key === "Escape") { clearHover(); cursor.remove(); tell({ action: "pause" }); }
   }, options);
   addEventListener("click", event => {
     if (event.composedPath().includes(surface) || !(event.target instanceof Element)) return;
@@ -142,8 +184,10 @@ window.NutbookRevisions = {
   create(host) {
     const running = new Map();
     let current;
-    const key = tab => "nutbook.document-revision." + (tab.item?.filePath || tab.id);
+    const key = tab => tab.nutsReview ? `nuts.html.review.${tab.nutsReview.issue.id}.${tab.nutsReview.draft.version}` : "nutbook.document-revision." + (tab.item?.filePath || tab.id);
     const text = (zh, en) => host.english() ? en : zh;
+    const editableReview = ({ issue, draft }) =>
+      issue.status === "review" && !issue.archived_at && issue.latest_version === draft.version;
     const load = tab => JSON.parse(localStorage.getItem(key(tab)) || '{"notes":[]}');
     const save = (tab, state) => {
       delete state.returned;
@@ -196,8 +240,8 @@ window.NutbookRevisions = {
     }
     function markers(session) {
       if (!session.html) { syncEditor(session.tab); return; }
-      const points = notes(session.tab).filter(note => note.target.kind === "point").map(({ target, number, color }) => ({ target, number, fill: colors.fill(color) }));
-      const args = [session.tab.id, session.nonce, points, session.marking && !session.modeButton?.disabled, host.english()];
+      const points = [...(session.history || []), ...notes(session.tab)].filter(note => note.target.kind === "point").map(({ target, number, color }) => ({ target, number, fill: colors.fill(color) }));
+      const args = [session.tab.id, session.nonce, points, session.marking && !session.locked && !session.modeButton?.disabled, host.english()];
       return script(session.tab, "(" + installRevisionPins.toString() + ")(..." + JSON.stringify(args) + ")")
         .catch(error => host.feedback(session.tab, host.error(error)));
     }
@@ -272,8 +316,9 @@ window.NutbookRevisions = {
       footer.replaceChildren();
       const state = load(tab);
       const entries = notes(tab);
+      const previous = session.history || [];
       const round = running.get(tab.id);
-      const locked = Boolean(round || state.candidate);
+      const locked = Boolean(round || state.candidate || session.sending || (tab.nutsReview && (session.historyError || !editableReview(tab.nutsReview))));
       const providerName = round?.provider === "codex" ? "Codex" : "WorkBuddy";
       notice.hidden = !round && !state.failed && !state.interrupted;
       notice.replaceChildren();
@@ -327,7 +372,7 @@ window.NutbookRevisions = {
         if (note) fn(note, latest);
         save(tab, latest);
       };
-      for (const note of entries) {
+      for (const note of [...previous, ...entries]) {
         const id = note.target.id;
         const row = el("li", "", "review-comment-card");
         row.dataset.note = id;
@@ -338,7 +383,7 @@ window.NutbookRevisions = {
         if (session.selected === id) row.setAttribute("aria-current", "true");
         row.append(link);
         const actions = el("div", "", "revision-row-actions");
-        if (locked) {
+        if (locked || previous.includes(note)) {
           row.append(el("p", note.text));
           list.append(row);
           continue;
@@ -416,6 +461,33 @@ window.NutbookRevisions = {
           await host.invoke("dismiss_document_revision", { itemId: tab.id, revisionId: state.candidate });
           const latest = load(tab); delete latest.candidate; save(tab, latest);
         })));
+      } else if (tab.nutsReview) {
+        const { issue, draft } = tab.nutsReview;
+        if (locked) {
+          status.textContent = session.sending ? text("正在提交…", "Submitting…") : text("当前版本仅供查看", "Read only");
+        } else {
+          const label = text("提交并开放修订", "Submit and open revision");
+          const submit = button(label, async () => {
+            if (session.sending) return;
+            session.sending = true;
+            const comments = notes(tab).map(({ text, target, color }) => ({
+              text, color, target: target.kind === "point" ? target : null
+            }));
+            paint(session);
+            try {
+              await host.invoke("nuts_queue_review", { issueId: issue.id, version: draft.version, comments });
+              localStorage.removeItem(key(tab));
+              await host.reviewQueued(tab);
+            } catch (error) {
+              session.sending = false;
+              if (current === session) { paint(session); status.textContent = host.error(error); }
+            }
+          }, true);
+          submit.style.marginInlineStart = "auto";
+          submit.disabled = !entries.length || entries.some(note => note.editing);
+          footer.append(submit);
+          if (!entries.length) status.textContent = text("点击页面添加标注，暂停标注后可操作页面。", "Click to annotate. Pause to interact with the page.");
+        }
       } else if (!locked) {
         const field = el("div", "", "document-revision-provider");
         const label = el("span", text("派给", "Assign to"));
@@ -432,6 +504,7 @@ window.NutbookRevisions = {
         send.disabled = !ready || !session.provider;
         if (!entries.length) status.textContent = session.html ? text("点击页面添加标注", "Click the page to annotate") : text("划选正文，再点浮动工具栏的批注图标", "Select text, then click the comment icon in the floating toolbar");
       }
+      if (session.historyError) status.textContent = session.historyError;
       void markers(session);
       footer.hidden = !footer.childElementCount;
       if (focusId && session.html) void host.invoke("focus_main_webview_command").catch(console.error);
@@ -439,8 +512,8 @@ window.NutbookRevisions = {
     }
     function add(session, target) {
       const state = load(session.tab);
-      if (running.has(session.tab.id) || state.candidate) { paint(session); return; }
-      const number = Math.max(0, ...state.notes.map(note => note.number)) + 1;
+      if (session.locked || running.has(session.tab.id) || state.candidate) { paint(session); return; }
+      const number = Math.max(session.history?.length || 0, ...state.notes.map(note => note.number)) + 1;
       const id = crypto.randomUUID();
       state.notes.push({ number, target: { ...target, id }, color: state.defaultColor, text: "", editing: true });
       session.selected = id;
@@ -457,7 +530,10 @@ window.NutbookRevisions = {
         pane.setAttribute("aria-label", title);
         const html = tab.preview.fileType === "html-runtime";
         const head = el("header", "", "review-toolbar");
-        const exit = colors.iconControl(button("", close), "close", text("关闭标注栏", "Close annotations"));
+        const exit = colors.iconControl(button("", () => {
+          close();
+          if (tab.nutsReview) host.setReviewCollapsed(tab, true);
+        }), "close", text("关闭标注栏", "Close annotations"));
         head.append(exit);
         const list = el("ol");
         const status = el("p"); status.setAttribute("role", "status");
@@ -467,7 +543,7 @@ window.NutbookRevisions = {
         notice.hidden = true;
         pane.append(head, notice, list, status, footer);
         document.querySelector(".viewer-pane").append(pane);
-        const session = current = { pane, tab, list, status, notice, footer, html, nonce: crypto.randomUUID(), marking: true };
+        const session = current = { pane, tab, list, status, notice, footer, html, nonce: crypto.randomUUID(), marking: true, locked: Boolean(tab.nutsReview) };
         removeEmpty(tab);
         const whole = session.whole = colors.iconControl(button("", () => add(session, { kind: "whole" })), "whole", text("整篇意见", "Whole document"));
         const tools = el("div", "", "review-sidebar-tools");
@@ -500,10 +576,36 @@ window.NutbookRevisions = {
           };
           session.modeButton = toggle;
           session.mode(); tools.insertBefore(toggle, session.palette.element);
-          await host.syncHtml();
+          // NUTS uses the viewer’s serialized attach and ready callback.
+          if (tab.nutsReview) {
+            if (tab.reviewCollapsed) host.setReviewCollapsed(tab, false);
+          } else await host.syncHtml();
           if (current !== session) return;
         }
-        if (!running.has(tab.id)) {
+        if (tab.nutsReview) {
+          const { issue, draft } = tab.nutsReview;
+          // A background tab can outlive a revision, archive or saved result.
+          whole.disabled = session.modeButton.disabled = true;
+          const [issues, history] = await Promise.all([
+            host.invoke("nuts_list"),
+            host.invoke("nuts_review_history", { issueId: issue.id, version: draft.version })
+          ]).catch(error => {
+            session.historyError = host.error(error);
+            return [[], []];
+          });
+          if (current !== session) return;
+          const latest = issues.find(entry => entry.id === issue.id);
+          if (latest) tab.nutsReview.issue = latest;
+          else session.historyError ||= text("议题不可用", "Issue unavailable");
+          if (history.length && !notes(tab).length) {
+            const restored = history.map(({target, text, color}, i) => ({
+              number: i+1, text, color, target: target || { kind: "whole", id: crypto.randomUUID() }
+            }));
+            if (!session.historyError && editableReview(tab.nutsReview)) {
+              save(tab, { ...load(tab), notes: restored });
+            } else session.history = restored;
+          }
+        } else if (!running.has(tab.id)) {
           const pending = await host.invoke("pending_document_revision", { itemId: tab.id }).catch(() => undefined);
           if (current !== session) return;
           const latest = load(tab);
@@ -536,6 +638,7 @@ window.NutbookRevisions = {
     }).catch(console.error);
     return {
       panel, syncEditor,
+      isOpen: tab => current?.tab === tab,
       syncHtmlMarkers(itemId) {
         if (current?.html && current.tab.id === itemId && host.active() === current.tab) void markers(current);
       },

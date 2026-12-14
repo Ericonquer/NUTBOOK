@@ -58,6 +58,18 @@ release base config and can register the release identity with LaunchServices.
 Use `npm run dev` whenever running the debug app.
 
 
+### Cross-feature regression checks
+
+For shared components, native windows, IPC or persistent state, trace callers and downstream consumers. Compare the target branch to identify behavior to preserve. Before committing, use the same sample through the primary entry point, another caller and an interruption. Check the visible result, persisted state and behavior on reopen.
+
+| Area | Check across features | Interruption or edge case |
+| --- | --- | --- |
+| HTML and review | Open from the library and NUTS. Compare controls, shortcuts and feedback with Markdown. | Pause, cancel, switch home, minimize and restore. Check the Settings and More menus for clipping. |
+| Delivery and assets | Revise a draft, save the result and reopen an exported copy offline. | Cancel export, omit an image or reuse an image name across versions. |
+| Notifications and async tasks | Compare issue versions, unread records and tray counts. | Cancel navigation, repeat a click, supersede a version or switch tabs before a callback arrives. |
+
+Run `npm run check:review-regressions` for review changes. The full `npm run check:regressions` suite includes this group. For other changes, select tests covering the affected callers. Reproduce defects and add tests that catch the old behavior. Exercise native windows, focus and menu composition in the desktop app. Distinguish automated checks, desktop observations, user confirmation and untested paths in the PR.
+
 ### Refresh Feature Demos
 
 Install local `ffmpeg` and Playwright Chromium, then run the recording scripts below. Choose `cn` or `en`; each locale uses its own interface and sample content.

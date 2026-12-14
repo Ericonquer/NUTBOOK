@@ -119,3 +119,53 @@ for (const childInvoke of [undefined, () => Promise.reject(Error('IPC unavailabl
   assert.equal(titleReports, 1);
 }
 console.log('Editable document readiness survives absent and rejecting child IPC.');
+
+// A review opened from NUTS must join the same ownership and navigation
+// lifecycle as other native HTML hosts. Markdown reviews stay in ordinary tabs.
+{
+  const state = {
+    isTauri: true, tabs: [], runtimeSessions: [], activeTabId: null,
+    runtimeResourceHolders: new Map(), runtimeResourceClosing: new Map(),
+    runtimeResourceLeaseSeq: 0
+  };
+  const hidden = [];
+  const noop = () => {};
+  const review = vm.createContext({
+    appState: state, nutsCopy: zh => zh, cancelExternalOpenPromptForNavigation: noop,
+    settleExternalOpenPromptNavigation: noop, confirmHtmlEditLeaveIfNeeded: () => true,
+    captureActiveMarkdownScroll: noop, captureActiveMarkdownDraft: noop,
+    renderViewer: noop, renderTabs: noop, setSidebarCollapsed: noop,
+    getOpenTab: id => [...state.tabs, ...state.runtimeSessions].find(tab => tab.id === id),
+    isRuntimeHostTab: tab => tab?.preview.fileType === "html-runtime",
+    isExternalRuntimeTab: () => false, isRuntimeNavigationCurrent: () => true,
+    nextRuntimeSurfaceToken: () => 1, syncRuntimeSurfaceHideToken: noop,
+    hideRuntimeSessionSurfaces: id => hidden.push(id),
+    scheduleRuntimeCleanupAfterTabSwitch: (_, id) => review.convergeInactiveRuntimeSurfaces(id, 1)
+  });
+  const leases = source.slice(source.indexOf("async function waitRuntimeCloseSettled("),
+    source.indexOf("function isRuntimeSurfaceActive("));
+  vm.runInContext([leases, extract("convergeInactiveRuntimeSurfaces"), extract("activateNutsTab")].join("\n"), review);
+  const open = draft => review.activateNutsTab({ id: "sample", title: "Report" }, false, null, null, draft);
+  await open({ runtime_id: -1, version: 1 });
+  assert.equal(state.runtimeSessions.length, 1);
+  assert.equal(state.tabs.length, 0);
+  const tab = state.runtimeSessions[0];
+  assert.equal(state.runtimeResourceHolders.get(-1).get(tab.resourceLeaseId).state, "holding");
+  state.activeTabId = null;
+  await review.convergeInactiveRuntimeSurfaces(null, 1);
+  assert.deepEqual(hidden, [-1], "home must tear down the review child");
+  await open({ runtime_id: -1, version: 1 });
+  assert.equal(state.runtimeResourceHolders.get(-1).size, 1);
+  await open({ version: 2 });
+  assert.equal(state.tabs[0].preview.fileType, "nuts-review");
+  assert.deepEqual(hidden, [-1, -1]);
+}
+
+// macOS can deliver a delayed focus repair after minimize. Ordering the
+// minimized NSWindow front re-enters the restore observer under Wry's lock.
+const nativeRuntime = readFileSync("src-tauri/src/core/html_runtime.rs", "utf8");
+const focusRepair = nativeRuntime.slice(nativeRuntime.indexOf("fn recover_webview_focus_native"));
+const orderFront = focusRepair.indexOf("window.makeKeyAndOrderFront");
+if (orderFront >= 0) {
+  assert.match(focusRepair.slice(0, orderFront), /if window\.isMiniaturized\(\)\s*\{\s*return;/);
+}

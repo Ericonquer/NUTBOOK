@@ -10,7 +10,7 @@ const review = html.slice(start, end);
 const issueId = 'f142b536-ee37-40aa-bff9-7c65ec130459';
 const request = {id:`nuts:${issueId}:2`, issueId, version: 2};
 
-async function run({choice, saved = false, sourceMode = 'markdown', allowSwitch = true, actualVersion = 2, queued = request, alreadyReviewing = false, retryExplicitly = false, changedWhileSaving = false}) {
+async function run({runtimeId, ready = true, choice, saved = false, sourceMode = 'markdown', allowSwitch = true, actualVersion = 2, queued = request, alreadyReviewing = false, retryExplicitly = false, changedWhileSaving = false}) {
   const calls = [];
   const previous = {
     id: 'source', item: {fileName: 'editing.md'}, preview: {fileType: sourceMode, raw: 'baseline'},
@@ -30,6 +30,7 @@ async function run({choice, saved = false, sourceMode = 'markdown', allowSwitch 
   let clearedIntents = 0;
   const context = vm.createContext({
     window: {},
+    htmlRuntimeViewStateSurfaceToken: () => 42,
     document: {getElementById: () => reviewDialog},
     nutsCopy: text => text,
     showToast: text => calls.push(['toast', text]),
@@ -50,7 +51,8 @@ async function run({choice, saved = false, sourceMode = 'markdown', allowSwitch 
     destroyMarkdownEditorSession: id => calls.push(['discard', id]),
     activateNutsTab: async (issue, _management, _candidate, _note, draft) => {
       if (!allowSwitch) return;
-      active = { id: `nuts:review:${issue.id}:${draft.version}`, nutsIssueId: issue.id };
+      active = { id: draft.runtime_id ?? `nuts:review:${issue.id}:${draft.version}`, nutsIssueId: issue.id,
+        nutsReview: { issue, draft }, viewState: { surfaceToken: ready ? 42 : 41 } };
       calls.push(['review', issue.id, draft.version]);
       reviewDialog.open = true;
     },
@@ -65,7 +67,7 @@ async function run({choice, saved = false, sourceMode = 'markdown', allowSwitch 
         return true;
       }
       if (command === 'nuts_list') return [{id: issueId, status: 'review', latest_version: actualVersion}];
-      if (command === 'nuts_drafts') return [{version: actualVersion, markdown: '# Draft'}];
+      if (command === 'nuts_drafts') return [{version: actualVersion, runtime_id: runtimeId, markdown: '# Draft'}];
       if (command === 'desktop_review_opened') calls.push(['read', args.id]);
       else assert.fail(command);
     }
@@ -104,7 +106,13 @@ assert.equal(keptHtml.remainedEditing, true);
 const outdated = await run({actualVersion:3});
 assert.equal(outdated.dialogOpened,false);
 assert.equal(outdated.calls[0][0],'toast');
-assert.equal(outdated.calls.some(([action])=>action==='read'), false);
+assert.deepEqual(outdated.calls.slice(1), [['read', request.id]]);
+const htmlOpened = await run({sourceMode:'html-runtime', runtimeId:-7});
+assert.deepEqual(htmlOpened.calls, [['review',issueId,2],['read',request.id]]);
+const htmlPending = await run({sourceMode:'html-runtime', runtimeId:-7, ready:false});
+assert.deepEqual(htmlPending.calls, [['review',issueId,2]]);
+const htmlCancelled = await run({sourceMode:'html-runtime', runtimeId:-7, allowSwitch:false});
+assert.deepEqual(htmlCancelled.calls, []);
 const malformed = await run({queued: []});
 assert.equal(malformed.dequeuesWithDialogOpen, 1);
 assert.deepEqual(malformed.calls, []);

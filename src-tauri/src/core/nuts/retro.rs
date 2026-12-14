@@ -95,7 +95,7 @@ fn snapshot(db: &Connection, issue_id: &str, version: i64) -> Result<(Draft, set
         )
         .map_err(db_error)?;
     Ok((
-        Draft { version, markdown },
+        Draft { runtime_id: None, version, markdown },
         serde_json::from_str(&rules).map_err(|e| e.to_string())?,
     ))
 }
@@ -164,10 +164,12 @@ pub fn claim_scheduled(data: &Path, board_id: Option<&str>) -> Result<Option<Sch
             .query_map(params![issue_id, version], |r| {
                 Ok(ReviewRound {
                     before: Draft {
+                        runtime_id: None,
                         version: r.get(0)?,
                         markdown: r.get(1)?,
                     },
                     after: Draft {
+                        runtime_id: None,
                         version: r.get(2)?,
                         markdown: r.get(3)?,
                     },
@@ -456,6 +458,7 @@ mod tests {
             id,
             version,
             &[review::Comment {
+                target: None,
                 start: None,
                 end: None,
                 quote: None,

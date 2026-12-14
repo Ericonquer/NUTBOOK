@@ -1660,7 +1660,7 @@
       }
 
       .document-action-button:focus-visible {
-        outline: 2px solid #111;
+        outline: 2px solid var(--ink-soft) !important;
         outline-offset: 2px;
       }
 
@@ -6119,8 +6119,20 @@
         z-index: 540;
       }
 
+      .host-settings-menu.measuring {
+        display: flex;
+        visibility: hidden;
+        width: max-content;
+      }
+
       body.settings-overlay-mode.settings-overlay-menu .host-settings-menu {
         display: flex;
+        max-height: 100vh;
+        overflow-y: auto;
+      }
+
+      .host-settings-menu > button {
+        flex-shrink: 0;
       }
 
       .settings-modal {
@@ -9172,6 +9184,7 @@
           <div id="nutsIssueTemplateFields" hidden>
             <div class="nuts-picker-field"><span id="nutsIssueTemplateLabel">议题模板</span><div class="nuts-picker" id="nutsIssueTemplate"></div></div>
             <label><span id="nutsIssueGoalLabel">这次想做成什么？</span><textarea id="nutsIssueGoal" rows="3"></textarea></label>
+            <div class="nuts-picker-field"><span id="nutsIssueFormatLabel">交付格式</span><div class="nuts-picker" id="nutsIssueFormat"></div></div>
             <p id="nutsIssueRuleHint"></p>
           </div>
           <p id="nutsCaptureError" class="nuts-note-capture-status" role="status"></p>
@@ -17985,20 +17998,32 @@
         renderSettingsPanel();
       }
 
+      // The native child clips anything outside its bounds. Measure the same
+      // localized menu that it renders and keep the existing bottom anchor.
+      function settingsMenuOverlayBounds() {
+        const menu = els.hostSettingsMenu;
+        menu.classList.add("measuring");
+        try {
+          const rect = menu.getBoundingClientRect();
+          const bottom = Math.max(1, window.innerHeight - 18);
+          const height = Math.min(bottom, Math.ceil(rect.height) + 16);
+          return {
+            x: 76, y: bottom - height,
+            width: Math.max(220, Math.ceil(rect.width) + 32), height
+          };
+        } finally {
+          menu.classList.remove("measuring");
+        }
+      }
+
       async function openSettingsOverlay(tab = "skills", mode = "menu", historyItemId = null) {
         if (!appState.isTauri) {
           openSettingsTab(tab);
           return;
         }
-        const isMenuMode = mode === "menu";
         await invoke("attach_settings_overlay_command", {
-          bounds: isMenuMode
-            ? {
-                x: 76,
-                y: Math.max(0, window.innerHeight - 238),
-                width: 220,
-                height: 220
-              }
+          bounds: mode === "menu"
+            ? settingsMenuOverlayBounds()
             : {
                 x: 0,
                 y: 0,
@@ -18438,6 +18463,17 @@
           invoke, listen: listenRaw, error: normalizeError,
           editor(tab) { return appState.markdownEditorSessions.get(tab.id)?.editor; },
           syncHtml: () => syncActiveRuntimeHost(),
+          setReviewCollapsed(tab, collapsed) {
+            tab.reviewCollapsed = collapsed;
+            scheduleRuntimeHostSync();
+          },
+          async reviewQueued(tab) {
+            const issue = { ...tab.nutsReview.issue, status: "open" };
+            for (const other of getOpenTabs()) {
+              if (other.nutsReview?.issue.id === issue.id) other.nutsReview.issue = issue;
+            }
+            if (getActiveTab() === tab) await activateNutsTab(issue);
+          },
           feedback(tab, message) {
             if (tab.preview?.fileType === "markdown") showToast(message);
             else void invoke("notify_document_revision_problem", { itemId: tab.id, problem: message }).catch(console.error);
@@ -18540,6 +18576,7 @@
           const tab = getActiveTab();
           const { issue, draft } = tab.nutsReview;
           tab.savingReviewCopy = true;
+          if (isRuntimeHostTab(tab)) scheduleRuntimeHostSync();
           try {
             const folder = await invoke("nuts_export_markdown", { issueId: issue.id, version: draft.version, result: false });
             if (folder) showToast(nutsCopy(`已另存到 ${folder}`, `Saved a copy to ${folder}`));
@@ -18547,7 +18584,10 @@
             showToast(normalizeError(error));
           } finally {
             tab.savingReviewCopy = false;
-            if (getActiveTab() === tab) renderDocumentMoreMenu();
+            if (getActiveTab() === tab) {
+              renderDocumentMoreMenu();
+              if (isRuntimeHostTab(tab)) scheduleRuntimeHostSync();
+            }
           }
           return;
         }
@@ -21174,6 +21214,14 @@
       async function closeOpenTab(tabId) {
         if (appState.htmlExport?.tab.id === tabId) await closeHtmlExportCenter();
         if (globalThis.NutbookFormatting && !(await globalThis.NutbookFormatting.leave(tabId))) return false;
+        // Save/discard clears the edit session before the native child finishes closing.
+        // Do not switch tabs or start a second teardown during that interval.
+        const exiting = appState.htmlEditExitTransition;
+        if (exiting?.itemId === tabId) {
+          const target = getOpenTab(tabId);
+          await exiting.promise;
+          if (getOpenTab(tabId) !== target) return false;
+        }
         if (appState.htmlEditSession?.itemId === tabId) {
           const canLeaveHtmlEdit = await confirmHtmlEditLeaveIfNeeded(tabId);
           if (!canLeaveHtmlEdit) return false;
@@ -23191,6 +23239,12 @@
         const itemId = Number(payload?.itemId);
         const action = payload?.action;
         if (!itemId || !action) return;
+        if (itemId < 0) {
+          const tab = getActiveTab();
+          if (tab?.id !== itemId || !tab.nutsReview) return;
+          if (action === "save-nuts-review-copy") return executeDocumentToolbarAction(action);
+          if (action !== "revision-annotations" && action !== "overlay-layout") return;
+        }
         if (action === "toggle-toolbar-pin") {
           if (getActiveTab()?.id !== itemId || getActiveTab()?.preview?.fileType !== 'html-runtime') return;
           toggleDocumentToolbarPin('html', payload.name);
@@ -23547,7 +23601,7 @@
         els.breadcrumbItem.title = documentPath;
         els.breadcrumbItem.dir = "rtl";
         els.breadcrumbItem.setAttribute("aria-label", documentPath);
-        if (els.breadcrumbTags && tab.nutsReview) {
+        if (els.breadcrumbTags && tab.nutsReview && !isRuntimeHostTab(tab)) {
           els.breadcrumbTags.classList.remove("host-overlay-mode");
           els.breadcrumbTags.innerHTML = '<span class="tag-chip"><span class="tag-chip-label">Markdown</span></span>';
           appState.isDocumentTagMenuOpen = false;
@@ -23610,7 +23664,7 @@
           return;
         }
 
-        if (tab.preview.fileType === "markdown" || tab.nutsReview) {
+        if (tab.preview.fileType === "markdown" || tab.preview.fileType === "nuts-review") {
           const review = tab.nutsReview;
           const markdownRenderStartedAt = performance.now();
           const detail = tab.detail || {};
@@ -23751,6 +23805,10 @@
           runtimeHostShell?.addEventListener("click", () => {
             refocusActiveRuntimeHost(tab.id);
           });
+          // Mount the shared sidebar before measuring the native child.
+          if (tab.nutsReview && !tab.reviewCollapsed && !revisionsController?.isOpen(tab)) {
+            void openRevisionPanel(tab);
+          }
           renderDocumentMoreMenu();
           scheduleRuntimeHostSync();
           return;
@@ -23911,6 +23969,9 @@
           && Number(previousState.sequence || 0) > nextState.sequence
         ) return;
         session.viewState = nextState;
+        if (session.reviewReceipt && session === getActiveTab()) {
+          acknowledgeHtmlReview(session).catch(error => showDesktopToast(normalizeError(error)));
+        }
         const requestId = typeof data.requestId === "string" ? data.requestId : "";
         if (!requestId) return;
         const resolveSnapshot = appState.runtimeViewStateWaiters.get(
@@ -24442,7 +24503,7 @@
           x: Math.round(Math.max(0, right - width)),
           y: Math.round(toolbarRect?.top ?? (fallbackBounds.y + 6)),
           width: Math.max(width, 176),
-          height: runtimeControlsOverlayHeight()
+          height: tab.nutsReview && appState.runtimeControlsOverlayMode === "more" ? 112 : runtimeControlsOverlayHeight()
         };
       }
 
@@ -24458,7 +24519,10 @@
       function runtimeControlsOverlayState(tab, isFullscreen) {
         return {
           itemId: tab.id,
-          toolbar: { pinned: documentToolbarPreferences.html, canExport: tab.sourceMode !== "external", capacity: documentToolbarCapacity(), preparing: nativePresentationPreparingItemId === tab.id, tagEditor: { saveResult: appState.tagSaveResult || null, session: `${appState.itemOpenTokens.get(tab.id) || 0}:${currentRuntimeSurfaceToken(tab.id)}` } },
+          toolbar: tab.nutsReview ? {
+            nutsReview: true, saving: Boolean(tab.savingReviewCopy),
+            pinned: tab.reviewCollapsed ? ["revision-annotations"] : [], capacity: 1
+          } : { pinned: documentToolbarPreferences.html, canExport: tab.sourceMode !== "external", capacity: documentToolbarCapacity(), preparing: nativePresentationPreparingItemId === tab.id, tagEditor: { saveResult: appState.tagSaveResult || null, session: `${appState.itemOpenTokens.get(tab.id) || 0}:${currentRuntimeSurfaceToken(tab.id)}` } },
           isFavorite: Boolean(tab.item?.isFavorite),
           isFullscreen: Boolean(isFullscreen),
           isEditing: appState.htmlEditSession?.itemId === tab.id,
@@ -24639,6 +24703,13 @@
           appState.runtimeHostLastBoundsKey = boundsKey;
         }
         appState.activeRuntimeHostId = tab.id;
+        if (tab.nutsReview) {
+          if (!await syncRuntimeControlsOverlay(tab, controlsBounds, false, runId)) return;
+          if (await hideStaleRuntimeHostSync(runId, tab.id)) return;
+          ensureRuntimeHostResizeObserver(mount);
+          await syncActiveHtmlFindLayoutBounds(tab, runId);
+          return;
+        }
         applyHtmlEditPatchToRuntime(tab.id).catch(() => {});
         const editSession = appState.htmlEditSession;
         if (editSession?.itemId === tab.id && editSession.presentation?.pages?.length) {
@@ -27411,8 +27482,8 @@
           const boardId = nutsManagementBoard;
           const settings = JSON.stringify({ cli, NUTBOOK_APP_DATA_DIR: directory, boardId });
           await writeClipboardText(nutsCopy(
-            `请创建本地定时任务，按我指定的频率检查这块 NUTS 白板。每次用下方 CLI 与数据目录执行 nuts claim-task --board <boardId> --json，返回 null 即结束。kind 为 issue 时，按素材和批注完成 Markdown，用 nuts submit <issueId> <token> <稿件路径> --json 交稿。kind 为 retrospective 时，有 prepared_proposal 就原样重试；否则只依据已采纳稿件与实际批注，提炼一条可复用改进。提案 JSON 用 {"reason":"依据","change":{"target":"skill","skill_id":"实际 Skill ID","instruction":"一条规则"}}，白板偏好用 target "rules" 且省略 skill_id，缺少依据或改动已覆盖时用 "change":null。用 nuts finish-retro <id> <token> <提案路径> --json 完成。每次最多处理一条，只有已更新、写回冲突或真实失败需要汇报。设置：${settings}`,
-            `Create a local automation to check this NUTS board at my specified frequency. Run nuts claim-task --board <boardId> --json using the CLI and data directory below. Stop on null. For kind issue, use the supplied materials and feedback and run nuts submit <issueId> <token> <Markdown path> --json. For kind retrospective, retry prepared_proposal unchanged if present. Otherwise derive one reusable improvement from the accepted draft and explicit feedback. Write JSON {"reason":"evidence","change":{"target":"skill","skill_id":"captured Skill ID","instruction":"one rule"}}. For a board preference use target "rules" and omit skill_id. Use "change":null when evidence is missing or the rule already exists. Run nuts finish-retro <id> <token> <proposal path> --json. Process at most one task per run and report applied changes, conflicts, or failures. Settings: ${settings}`));
+            `请创建本地定时任务，按我指定的频率检查这块 NUTS 白板。每次用下方 CLI 与数据目录执行 nuts claim-task --board <boardId> --json，返回 null 即结束。kind 为 issue 时，按 task.output_format 交付 Markdown（默认）或完整离线 HTML（内联 CSS 和 JS，图片放在同目录 assets/），保留素材和批注要求，用 nuts submit <issueId> <token> <稿件路径> --json 交稿。kind 为 retrospective 时，有 prepared_proposal 就原样重试；否则只依据已采纳稿件与实际批注，提炼一条可复用改进。提案 JSON 用 {"reason":"依据","change":{"target":"skill","skill_id":"实际 Skill ID","instruction":"一条规则"}}，白板偏好用 target "rules" 且省略 skill_id，缺少依据或改动已覆盖时用 "change":null。用 nuts finish-retro <id> <token> <提案路径> --json 完成。每次最多处理一条，只有已更新、写回冲突或真实失败需要汇报。设置：${settings}`,
+            `Create a local automation to check this NUTS board at my specified frequency. Run nuts claim-task --board <boardId> --json using the CLI and data directory below. Stop on null. For kind issue, follow task.output_format (default markdown, or html for complete offline HTML with inline CSS and JS and images under assets/), use the supplied materials and feedback and run nuts submit <issueId> <token> <draft path> --json. For kind retrospective, retry prepared_proposal unchanged if present. Otherwise derive one reusable improvement from the accepted draft and explicit feedback. Write JSON {"reason":"evidence","change":{"target":"skill","skill_id":"captured Skill ID","instruction":"one rule"}}. For a board preference use target "rules" and omit skill_id. Use "change":null when evidence is missing or the rule already exists. Run nuts finish-retro <id> <token> <proposal path> --json. Process at most one task per run and report applied changes, conflicts, or failures. Settings: ${settings}`));
           nutsManagementMessage.textContent = nutsCopy("已复制。粘贴到 Codex 并指定检查频率。", "Copied. Paste into Codex and specify the frequency.");
         } catch (error) { nutsManagementMessage.textContent = normalizeError(error); }
         finally { nutsScheduleCopy.disabled = false; }
@@ -27834,8 +27905,8 @@
         return appState.language === "en-US" ? english : chinese;
       }
 
-      function wireNutsMarkdownExport(button, feedback, issueId, version, result) {
-        const label = nutsCopy("导出 Markdown 和配图", "Export Markdown and images");
+      function wireNutsMarkdownExport(button, feedback, issueId, version, result, format) {
+        const label = format === "html" ? nutsCopy("导出 HTML 和配图", "Export HTML and images") : nutsCopy("导出 Markdown 和配图", "Export Markdown and images");
         setNutsIssueIcon(button, "download", label);
         button.classList.add("nuts-markdown-export");
         if (!result) button.classList.add("nuts-review-icon");
@@ -28365,7 +28436,7 @@
 
       async function activateNutsTab(issue, management = false, candidate = null, note = null, review = null) {
         if (!appState.isTauri) return;
-        const id = review ? `nuts:review:${issue.id}:${review.version}` : note ? `nuts:note:${note.id}` : candidate ? `nuts:candidate:${candidate.id}` : management ? nutsManagementId : issue ? `nuts:issue:${issue.id}` : nutsBoardId;
+        const id = review?.runtime_id ?? (review ? `nuts:review:${issue.id}:${review.version}` : note ? `nuts:note:${note.id}` : candidate ? `nuts:candidate:${candidate.id}` : management ? nutsManagementId : issue ? `nuts:issue:${issue.id}` : nutsBoardId);
         const previous = appState.activeTabId;
         if (id === previous) return;
         cancelExternalOpenPromptForNavigation();
@@ -28374,20 +28445,41 @@
           if (appState.activeTabId !== previous) return;
           captureActiveMarkdownScroll();
           captureActiveMarkdownDraft();
-          const existingTab = getOpenTab(id);
-          if (existingTab && note) existingTab.nutsNote = note;
-          if (!existingTab) {
-            appState.tabs.push({
-              id, item: { fileName: review ? nutsCopy(`${issue.title} · 第 ${review.version} 版`, `${issue.title} · v${review.version}`) : note ? note.title : candidate ? candidate.title : management ? nutsCopy("全部议题", "Issues") : issue?.title || "NUTS" },
-              preview: { fileType: review ? "nuts-review" : note ? "nuts-note" : candidate ? "nuts-candidate" : management ? "nuts-management" : issue ? "nuts-issue" : "nuts-board" },
-              nutsNote: note,
-              nutsReview: review ? { issue, draft: review } : undefined,
-              nutsIssueId: issue?.id,
-              nutsCandidateId: candidate?.id,
-              nutsCandidateBoard: candidate ? nutsBoard.current() : undefined,
-            });
-          }
-          appState.activeTabId = id;
+          // HTML reviews own a native host, including its view state and scoped
+          // resource lease. Navigation, suspension and close enumerate runtimeSessions.
+          const activate = (leaseId = null) => {
+            if (appState.activeTabId !== previous) return false;
+            const existingTab = getOpenTab(id);
+            if (existingTab && note) existingTab.nutsNote = note;
+            if (existingTab && review) existingTab.nutsReview = { issue, draft: review };
+            if (existingTab && leaseId != null) transferLeaseToExistingTab(id, leaseId, existingTab);
+            if (!existingTab) {
+              const tab = {
+                id, item: { fileName: review ? nutsCopy(`${issue.title} · 第 ${review.version} 版`, `${issue.title} · v${review.version}`) : note ? note.title : candidate ? candidate.title : management ? nutsCopy("全部议题", "Issues") : issue?.title || "NUTS" },
+                preview: { fileType: review?.runtime_id ? "html-runtime" : review ? "nuts-review" : note ? "nuts-note" : candidate ? "nuts-candidate" : management ? "nuts-management" : issue ? "nuts-issue" : "nuts-board" },
+                nutsNote: note,
+                nutsReview: review ? { issue, draft: review } : undefined,
+                nutsIssueId: issue?.id,
+                nutsCandidateId: candidate?.id,
+                nutsCandidateBoard: candidate ? nutsBoard.current() : undefined,
+              };
+              if (leaseId != null) {
+                confirmRuntimeResourceHolder(id, leaseId);
+                tab.resourceLeaseId = leaseId;
+                appState.runtimeSessions.push(tab);
+              } else appState.tabs.push(tab);
+            }
+            appState.activeTabId = id;
+            return true;
+          };
+          if (review?.runtime_id != null) {
+            const leaseId = await acquireRuntimeResourceHolder(id);
+            const committed = await runWhenRuntimeCloseSettled(id, () => activate(leaseId));
+            if (!committed) {
+              await releaseRuntimeResourceHolder(id, leaseId);
+              return;
+            }
+          } else activate();
           appState.isEditing = false;
           setSidebarCollapsed(true);
           await scheduleRuntimeCleanupAfterTabSwitch(previous, id);
@@ -28400,6 +28492,16 @@
 
       let desktopReviewsReady = false;
       let loadingDesktopReviews = false;
+
+      // A new HTML tab may exist before its native page loads. An already
+      // visible page has reported the current surface token and needs no wait.
+      async function acknowledgeHtmlReview(tab) {
+        const token = htmlRuntimeViewStateSurfaceToken(tab.id);
+        if (!token || tab.viewState?.surfaceToken !== token) return;
+        const receipt = tab.reviewReceipt;
+        delete tab.reviewReceipt;
+        await invoke("desktop_review_opened", receipt);
+      }
 
       let startupReviewSummaryInFlight = false;
       let startupReviewSummaryShown = false;
@@ -28438,6 +28540,7 @@
             const draft = issue && (await invoke("nuts_drafts", { issueId })).find(entry => entry.version === version);
             if (!draft || issue.archived_at || issue.status !== "review" || issue.latest_version !== version) {
               showToast(nutsCopy("这版稿件已不在待审状态。", "This draft is no longer awaiting review."));
+              await invoke("desktop_review_opened", { id, issueId, version });
               continue;
             }
             const previous = getActiveTab();
@@ -28460,8 +28563,16 @@
             }
             if (getActiveTab() !== previous) return await invoke("desktop_review_clear_intents");
             await activateNutsTab(issue, false, null, null, draft);
-            if (getActiveTab()?.id !== `nuts:review:${issueId}:${version}`) return await invoke("desktop_review_clear_intents");
-            await invoke("desktop_review_opened", { id, issueId, version });
+            const active = getActiveTab();
+            if (active?.nutsReview?.issue.id !== issueId || active.nutsReview.draft.version !== version) {
+              return await invoke("desktop_review_clear_intents");
+            }
+            if (draft.runtime_id != null) {
+              active.reviewReceipt = { id, issueId, version };
+              await acknowledgeHtmlReview(active);
+            } else {
+              await invoke("desktop_review_opened", { id, issueId, version });
+            }
             return;
           }
         } catch (error) {
@@ -28910,13 +29021,14 @@
             if (!resultPane.hidden) {
               const resultVersion = issue.result_version;
               const resultTitle = nutsCopy("成果文件", "Result file");
-              const subtitle = nutsCopy(`Markdown · 第 ${resultVersion} 版`, `Markdown · Version ${resultVersion}`);
+              const format = issue.output_format === "html" ? "HTML" : "Markdown";
+              const subtitle = nutsCopy(`${format} · 第 ${resultVersion} 版`, `${format} · Version ${resultVersion}`);
               const signature = JSON.stringify([resultVersion, resultTitle, issue.title]);
               if (resultPane.dataset.signature !== signature) {
                 resultPane.dataset.signature = signature;
                 const feedback = document.createElement("small");
                 feedback.setAttribute("role", "status");
-                const file = nutsIssueFile(issue.title, subtitle, "markdown", async () => {
+                const file = nutsIssueFile(issue.title, subtitle, issue.output_format || "markdown", async () => {
                   file.disabled = true;
                   try { await openNutsResult(issue.id, resultVersion, feedback); }
                   finally { file.disabled = false; }
@@ -28930,7 +29042,7 @@
                 exportButton.type = "button";
                 const exportFeedback = document.createElement("small");
                 exportFeedback.setAttribute("role", "status");
-                wireNutsMarkdownExport(exportButton, exportFeedback, issue.id, resultVersion, true);
+                wireNutsMarkdownExport(exportButton, exportFeedback, issue.id, resultVersion, true, issue.output_format);
                 const header = document.createElement("div");
                 header.className = "nuts-reference-header";
                 header.append(nutsIssueHeading(resultTitle), exportButton);
@@ -28952,7 +29064,8 @@
             if (contextPane.dataset.signature !== contextSignature) {
               contextPane.dataset.signature = contextSignature;
               contextPane.replaceChildren();
-              contextPane.hidden = !(context.task.goal || context.task.template);
+              contextPane.hidden = !(context.task.goal || context.task.template || issue.output_format === "html");
+              if (issue.output_format === "html") contextPane.append(nutsIssueHeading(nutsCopy("交付格式 · HTML", "Output format · HTML")));
               if (context.task.goal || context.task.template) {
                 const goalTitle = document.createElement("h2");
                 goalTitle.textContent = nutsCopy("本次目标", "Goal");
@@ -28993,14 +29106,15 @@
                   action.disabled = true;
                   const epoch = nutsEpoch;
                   try {
-                    const section = await invoke("nuts_result_references", { issueId: issue.id, version: draft.version });
+                    const format = draft.runtime_id ? "HTML" : "Markdown";
+                    const section = draft.runtime_id ? null : await invoke("nuts_result_references", { issueId: issue.id, version: draft.version });
                     if (epoch !== nutsEpoch || row.dataset.stage !== "review") return;
                     const sectionTitle = section?.heading || nutsCopy("审阅参考资料", "Review references");
                     const confirmed = await appConfirm({
                       title: nutsCopy("存为成果？", "Save as result?"),
                       message: nutsCopy(
-                        `第 ${draft.version} 版将作为 Markdown 加入资料库。`,
-                        `Version ${draft.version} will be added to the library as Markdown.`
+                        `第 ${draft.version} 版将作为 ${format} 加入资料库。`,
+                        `Version ${draft.version} will be added to the library as ${format}.`
                       ),
                       note: section ? nutsCopy(
                         `默认排除文末「${sectionTitle}」。`,
@@ -29033,6 +29147,7 @@
               const versionLabel = document.createElement("span");
               versionLabel.textContent = latest ? nutsCopy(`最新稿 · 第 ${draft.version} 版`, `Latest draft · Version ${draft.version}`)
                 : nutsCopy(`第 ${draft.version} 版`, `Version ${draft.version}`);
+              if (draft.runtime_id) versionLabel.textContent += " · HTML";
               const reviewLabel = document.createElement("span");
               reviewLabel.className = "nuts-issue-row-action";
               reviewLabel.textContent = nutsCopy("打开审阅", "Open review");

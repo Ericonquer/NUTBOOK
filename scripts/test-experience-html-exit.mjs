@@ -17,7 +17,17 @@ function harness(replaceSession=false,blockHide=false){
  vm.runInContext(source.slice(start,end)+';globalThis.exit=exitHtmlEditMode;',context);
  const requestStart=source.indexOf('      async function requestHtmlEdit('),requestEnd=source.indexOf('      function usesInlineHtmlEditToolbarForSession',requestStart);
  vm.runInContext(source.slice(requestStart,requestEnd)+';globalThis.request=requestHtmlEdit;',context);
- return {state,calls,exit:context.exit,request:context.request,hideReady,releaseHide};
+ Object.assign(tab,{preview:{fileType:'html-runtime'}});
+ Object.assign(state,{runtimeSessions:[tab],runtimeResourceClosing:new Map(),runtimeHiddenSurfaceIds:new Set(),runtimeViewStateSurfaceTokens:new Map(),markdownScrollByTab:new Map(),markdownOutlineCollapsedByTab:new Map()});
+ Object.assign(context,{
+  getOpenTabs:()=>state.runtimeSessions,getOpenTab:id=>state.runtimeSessions.find(entry=>entry.id===id),
+  captureActiveMarkdownScroll:noop,invalidateItemOpenToken:noop,nextRuntimeSurfaceToken:()=>1,
+  syncHtmlEditReadonlyPatchSurfaceToken:async()=>{},releaseRuntimeShellState:noop,
+  releaseRuntimeResourceHolder:()=>calls.push(['release']),hideInactiveRuntimeHosts:async()=>{}
+ });
+ const closeStart=source.indexOf('      async function closeOpenTab(');
+ vm.runInContext(source.slice(closeStart,source.indexOf('      function setSidebarCollapsed',closeStart)),context);
+ return {close:context.closeOpenTab,state,calls,exit:context.exit,request:context.request,hideReady,releaseHide};
 }
 for(const discard of [false,true]){
  const h=harness();await h.exit({discard});
@@ -43,3 +53,20 @@ for (const navigateAway of [false,true]) {
  assert.equal(h.state.htmlEditExitTransition,null);
 }
 console.log('Re-entry waits for blocked native teardown and new-host readiness; navigation cancels stale edit intent.');
+
+for(const discard of [false,true]) for(const reopened of [false,true]){
+ const h=harness(false,true);
+ const exiting=h.exit({discard});
+ await h.hideReady;
+ assert.equal(h.state.htmlEditSession,null);
+ const closing=h.close(7);
+ await new Promise(resolve=>setImmediate(resolve));
+ assert.equal(h.state.activeTabId,7,'close must wait for the native edit exit before switching tabs');
+ assert.equal(h.calls.filter(([name])=>name==='hide-surfaces').length,1);
+ if(reopened)h.state.runtimeSessions=[{id:7}]; // Reopened under the same ID.
+ h.releaseHide();
+ await exiting;
+ assert.equal(await closing,!reopened);
+ assert.equal(h.state.runtimeSessions.length,reopened?1:0);
+ assert.equal(h.calls.filter(([name])=>name==='release').length,reopened?0:1);
+}

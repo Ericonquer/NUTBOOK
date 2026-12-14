@@ -17,11 +17,11 @@ pub(super) const MAX_IMAGE: u64 = 10 * 1024 * 1024;
 pub(super) const MAX_TOTAL: usize = 24 * 1024 * 1024;
 
 pub(super) struct Asset {
-    name: String,
-    bytes: Option<Vec<u8>>,
+    pub(super) name: String,
+    pub(super) bytes: Option<Vec<u8>>,
 }
 
-fn asset_path(url: &str) -> Option<(&str, &str)> {
+pub(super) fn asset_path(url: &str) -> Option<(&str, &str)> {
     let (directory, name) = url.strip_prefix("./").unwrap_or(url).split_once('/')?;
     if !matches!(directory, ASSETS_DIR | LEGACY_ASSET_DIR) {
         return None;
@@ -75,6 +75,10 @@ pub(super) fn collect(draft_path: &Path, markdown: &str) -> Result<Vec<Asset>> {
             _ => None,
         })
         .collect::<BTreeSet<_>>();
+    collect_names(draft_path,names)
+}
+
+pub(super) fn collect_names(draft_path:&Path,names:BTreeSet<(String,String)>) -> Result<Vec<Asset>> {
     if names.is_empty() {
         return Ok(Vec::new());
     }

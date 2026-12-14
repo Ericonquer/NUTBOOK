@@ -7,6 +7,15 @@
 3. 对实际会被 Agent 调用的绝对路径运行 `nutbook --help`，确认列出 `nuts intake`、`nuts candidates`、`nuts claim-candidate` 和 `nuts submit-candidate`。设置目标安装的 `NUTBOOK_APP_DATA_DIR` 后，运行 `nuts boards --json` 和 `nuts board-config <board-id> --json`，确认白板名称、ID 和规则与桌面一致。版本号相同的 CLI 也可能来自旧构建，以命令列表为准。
 4. 若旧 CLI 仍缺少命令，先检查新应用是否完整退出重开，以及当前 Agent 指向的是正式、开发还是自定义数据目录。若应用启动日志明确显示拒绝替换已有 CLI，先核对该文件的所有权和来源。已确认可移走时，退出应用并将旧 CLI 改名备份，再让应用重新部署。保留资料库及 Skill 自定义内容。
 
+## 从议题交付 HTML
+
+1. 在白板选中素材创建议题，或从候选创建议题。在「交付格式」选择 HTML。已有议题和新建默认值均为 Markdown。一个议题的各版沿用同一格式。
+2. 开放议题后派给 Agent。使用外部 CLI 时，领取结果中的 `task.output_format` 为 `html`。使用配套的 [nuts Skill](../../integrations/nuts/SKILL.md) 提交完整 UTF-8 HTML 文档，大小上限为 2 MiB。内联 CSS、JavaScript 和 SVG，普通图片用 `<img src="assets/mark.png">`。支持 PNG、JPEG、GIF 和 WebP，单张上限 10 MiB，每版合计上限 24 MiB。无需在页面中嵌入外部脚本或样式表。
+3. 如需离线验收，可以用 [课堂报告样本](../../tests/fixtures/nuts/html-report/draft.html) 和同目录的 `assets/` 作为首稿。用领取该议题的 CLI、数据目录和令牌执行 `nutbook nuts submit <issue-id> <token> <draft.html> --json`。
+4. 在议题中打开稿件，右侧自动展开 HTML 标注栏。标注时，鼠标移到元素上会显示边框。点条形图，输入意见并点「保存标注」。点暂停图标后可操作页面，检查图片、切换占比、翻到下一页再返回。点右栏底部的「提交并开放修订」，回到原议题派发或等待领取。
+5. 点击右上角「更多 → 另存文件」，选择目标文件夹，可另存当前版本的 HTML 和引用的本地图片（同目录 `assets/`），不改变议题状态。
+6. 修订领取结果在 `previous.markdown` 提供所选版本的完整 HTML，`extra` 包含意见和元素定位。交回完整新版，同名且未重新提供的图片从底稿继承。回到议题可打开各版或选择「存为成果」。重启后从资料库打开成果，核对图片和交互。
+
 ## 让 Agent 定时检索并投递
 
 在可访问这台电脑及对应资料库的 Agent 环境里设定日程。指明频率、时区、检索范围、时段和白板，例如「北京时间每个工作日 9:00 检索过去 24 小时内的教育内容创作选题，按这张白板的规则筛选，核对出处后投递。没有合格候选时跳过投递。」将明确的 CLI 路径、数据目录、白板 ID 一并交给 Agent。每次投递生成一条收件箱回执。超时或结果不明确时，从同一运行目录用原 JSON 重试。

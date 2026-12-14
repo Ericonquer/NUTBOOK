@@ -111,6 +111,19 @@ fn bytes(path: &Path) -> Result<Vec<u8>> {
     }
     Ok(data)
 }
+// Both built-in providers write a single final file. Materialize only the
+// pictures designated as illustrations, with stable owned relative names.
+pub(super) fn html_inputs(output: &Path, snapshot: &mut Value) -> Result<()> {
+    let mut total = 0;
+    for image in snapshot["images"].as_array_mut().into_iter().flatten() {
+        if image["roles"].as_array().is_some_and(|roles| roles.iter().any(|r| r == "illustration")) {
+            let source = image["path"].as_str().ok_or("Missing illustration path")?;
+            image["html_src"] = Value::String(local_asset(output, Path::new(source), &mut total)?);
+        }
+    }
+    Ok(())
+}
+
 fn local_asset(draft: &Path, source: &Path, total: &mut usize) -> Result<String> {
     let data = bytes(source)?;
     *total += data.len();
@@ -248,6 +261,18 @@ mod tests {
             .save(path)
             .unwrap();
     }
+    #[test]
+    fn html_inputs_only_stage_illustrations() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("sample.png");
+        png(&path);
+        let mut claim = json!({"images":[{"path":path,"roles":["illustration"]},{"path":path,"roles":["extract_info"]}]});
+        html_inputs(&root.path().join("draft.html"), &mut claim).unwrap();
+        let src = claim["images"][0]["html_src"].as_str().unwrap();
+        assert!(src.starts_with("assets/") && root.path().join(src).is_file());
+        assert!(claim["images"][1]["html_src"].is_null());
+    }
+
     #[test]
     fn session_collection_excludes_old_files_and_rejects_symlinks() {
         let root = tempfile::tempdir().unwrap();

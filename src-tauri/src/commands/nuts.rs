@@ -383,6 +383,7 @@ pub fn nuts_board_issue(
     card_ids: Vec<String>,
     template: Option<String>,
     goal: String,
+    output_format: Option<nuts::settings::OutputFormat>,
     positions: Option<Vec<nuts::board::IssueCardPosition>>,
 ) -> Result<String, String> {
     nuts::board::create_issue_on_board(
@@ -392,7 +393,7 @@ pub fn nuts_board_issue(
         &card_ids,
         template.as_deref(),
         &goal,
-        positions.as_deref().unwrap_or_default(),
+        positions.as_deref().unwrap_or_default(), output_format.unwrap_or_default(),
     )
 }
 
@@ -858,8 +859,8 @@ pub fn nuts_candidate_restore(state: tauri::State<'_, AppState>, board_id: Strin
 }
 
 #[tauri::command]
-pub fn nuts_candidate_create_issue(state: tauri::State<'_, AppState>, board_id: String, id: String, expected_card_id: Option<String>, expected_version: i64, title: String, template: Option<String>, goal: String) -> Result<String, String> {
-    nuts::candidates::create_issue(&state.app_data_dir, &board_id, &id, expected_card_id.as_deref(), expected_version, &title, template.as_deref(), &goal)
+pub fn nuts_candidate_create_issue(state: tauri::State<'_, AppState>, board_id: String, id: String, expected_card_id: Option<String>, expected_version: i64, title: String, template: Option<String>, goal: String, output_format: Option<nuts::settings::OutputFormat>) -> Result<String, String> {
+    nuts::candidates::create_issue(&state.app_data_dir, &board_id, &id, expected_card_id.as_deref(), expected_version, &title, template.as_deref(), &goal, output_format.unwrap_or_default())
 }
 
 #[tauri::command]

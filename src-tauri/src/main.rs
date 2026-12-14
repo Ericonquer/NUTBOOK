@@ -911,6 +911,7 @@ fn main() {
                         staged.take();
                     }
                 }
+                nutbook_backend::core::nuts::html::close_all();
                 nutbook_backend::core::nuts::agent::shutdown();
                 quick_capture::release_shortcut();
                 commands::wechat_delivery::shutdown();

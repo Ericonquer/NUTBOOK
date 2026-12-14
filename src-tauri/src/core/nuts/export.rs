@@ -25,7 +25,8 @@ pub fn export(
             |row| row.get(0),
         )
         .map_err(|error| error.to_string())?;
-    let filename = result_file_name(&title, version);
+    let html = super::html::enabled(&tx, issue_id)?;
+    let filename = result_file_name(&title, version, html);
 
     let staging_source = tempfile::tempdir().map_err(|error| error.to_string())?;
     let (source, markdown) = if result {
@@ -56,44 +57,65 @@ pub fn export(
         let path = draft_assets::prepare_result(&tx, issue_id, version, root.join(&filename))?;
         (path, markdown)
     };
-    let root = source.parent().ok_or("Source directory is missing")?;
-    let snapshot = capture_markdown(&source, root, markdown.as_bytes(), 128 * 1024 * 1024)
-        .map_err(|error| error.to_string())?;
-    if result && fs::read(&source).map_err(|error| error.to_string())? != markdown.as_bytes() {
-        return Err("The saved result changed while it was being read. Try again.".into());
-    }
     let staged = tempfile::Builder::new()
         .prefix(".nuts-export-")
         .tempdir_in(destination)
         .map_err(|error| error.to_string())?;
-    let mut replacements = BTreeMap::new();
-    let assets = staged.path().join(draft_assets::ASSETS_DIR);
-    for (reference, dependency) in &snapshot.snapshot.dependencies {
-        match dependency {
-            Dependency::Captured { object, .. } => {
-                let suffix = reference
-                    .split(['?', '#'])
-                    .next()
-                    .and_then(|path| Path::new(path).extension())
-                    .and_then(|value| value.to_str())
-                    .filter(|value| {
-                        value.len() <= 8 && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
-                    })
-                    .unwrap_or("bin");
-                let name = format!("{object}.{suffix}");
-                fs::create_dir_all(&assets).map_err(|error| error.to_string())?;
-                fs::write(assets.join(&name), &snapshot.objects[object])
-                    .map_err(|error| error.to_string())?;
-                replacements.insert(reference.clone(), format!("{}/{name}", draft_assets::ASSETS_DIR));
-            }
-            _ if reference.starts_with("https://")
-                || reference.starts_with("http://")
-                || reference.starts_with("//") => {}
-            _ => return Err(format!("Cannot export local image: {reference}")),
+    let markdown = if html {
+        if !result {
+            fs::write(&source, &markdown).map_err(|e| e.to_string())?;
         }
-    }
-    let markdown =
-        relocate_markdown(&markdown, &replacements).map_err(|error| error.to_string())?;
+        for asset in super::html::collect(&tx, issue_id, &source, &markdown)? {
+            let bytes = asset.bytes.ok_or("Missing local HTML image")?;
+            fs::create_dir_all(staged.path().join(draft_assets::ASSETS_DIR))
+                .map_err(|e| e.to_string())?;
+            fs::write(staged.path().join(asset.name), bytes).map_err(|e| e.to_string())?;
+        }
+        if result && fs::read(&source).map_err(|e| e.to_string())? != markdown.as_bytes() {
+            return Err("The saved result changed during export".into());
+        }
+        markdown
+    } else {
+        let root = source.parent().ok_or("Source directory is missing")?;
+        let snapshot = capture_markdown(&source, root, markdown.as_bytes(), 128 * 1024 * 1024)
+            .map_err(|error| error.to_string())?;
+        if result && fs::read(&source).map_err(|error| error.to_string())? != markdown.as_bytes() {
+            return Err("The saved result changed while it was being read. Try again.".into());
+        }
+        let mut replacements = BTreeMap::new();
+        let assets = staged.path().join(draft_assets::ASSETS_DIR);
+        for (reference, dependency) in &snapshot.snapshot.dependencies {
+            match dependency {
+                Dependency::Captured { object, .. } => {
+                    let suffix = reference
+                        .split(['?', '#'])
+                        .next()
+                        .and_then(|path| Path::new(path).extension())
+                        .and_then(|value| value.to_str())
+                        .filter(|value| {
+                            value.len() <= 8
+                                && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+                        })
+                        .unwrap_or("bin");
+                    let name = format!("{object}.{suffix}");
+                    fs::create_dir_all(&assets).map_err(|error| error.to_string())?;
+                    fs::write(assets.join(&name), &snapshot.objects[object])
+                        .map_err(|error| error.to_string())?;
+                    replacements.insert(
+                        reference.clone(),
+                        format!("{}/{name}", draft_assets::ASSETS_DIR),
+                    );
+                }
+                _ if reference.starts_with("https://")
+                    || reference.starts_with("http://")
+                    || reference.starts_with("//") => {}
+                _ => return Err(format!("Cannot export local image: {reference}")),
+            }
+        }
+        let markdown =
+            relocate_markdown(&markdown, &replacements).map_err(|error| error.to_string())?;
+        markdown
+    };
     fs::write(staged.path().join(&filename), markdown).map_err(|error| error.to_string())?;
     let kind = if result { "Result" } else { "Draft" };
     let safe_title = safe_file_title(&title);
@@ -212,7 +234,7 @@ mod tests {
             let moved = root.join(format!("moved-{version}"));
             fs::rename(exported, &moved).unwrap();
             let markdown =
-                fs::read_to_string(moved.join(result_file_name("Export", version))).unwrap();
+                fs::read_to_string(moved.join(result_file_name("Export", version, false))).unwrap();
             assert!(markdown.starts_with(heading));
             let references = image_references(&markdown);
             assert_eq!(references.len(), 1);
@@ -230,7 +252,9 @@ mod tests {
         let third = export(&data, &id, 1, false, &destination).unwrap();
         assert_eq!(third, destination.join("Export - Draft v1 (3)"));
         assert_eq!(fs::read_dir(&occupied).unwrap().count(), 0);
-        assert!(repeated.join(result_file_name("Export", 1)).is_file());
+        assert!(repeated
+            .join(result_file_name("Export", 1, false))
+            .is_file());
         for output in [occupied, repeated, third] {
             fs::remove_dir_all(output).unwrap();
         }
