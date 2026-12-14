@@ -18,7 +18,7 @@ use nutbook_backend::{
     db::Database,
     errors::AppError,
     models::AgentScopeDiscoveryPayload,
-    state::AppState,
+    state::{AppState, NutsDropTarget},
 };
 #[cfg(target_os = "windows")]
 use nutbook_backend::core::cli::RELEASE_APP_IDENTIFIER;
@@ -949,9 +949,12 @@ fn main() {
                 ..
             } => {
                 if let tauri::DragDropEvent::Drop { paths, .. } = &drag {
-                    let board_drop = label == "main"
-                        && app.state::<AppState>().nuts_board_drop_target.load(std::sync::atomic::Ordering::Relaxed);
-                    if board_drop {
+                    let target = if label == "main" {
+                        app.state::<AppState>().nuts_board_drop_target.lock().ok().map(|v| v.clone())
+                    } else { None };
+                    if let Some(NutsDropTarget::Issue(issue_id)) = target {
+                        let _ = app.emit_to("main", "nuts-issue-file-drop", (&issue_id, paths));
+                    } else if matches!(target, Some(NutsDropTarget::Board)) {
                         let _ = app.emit_to("main", "nuts-board-file-drop", paths);
                     } else {
                         enqueue_native_drag_drop(app, &label, paths);

@@ -9240,6 +9240,7 @@
         <form id="nutsRulesForm">
           <h2 id="nutsRulesTitle">白板工作规则</h2>
           <label><span id="nutsRuleNameLabel">规则名称</span><input id="nutsRuleName" required maxlength="100"></label>
+          <div class="nuts-picker-field"><span id="nutsDefaultFormatLabel">新议题默认交付格式</span><div class="nuts-picker" id="nutsDefaultFormat"></div></div>
           <label id="nutsCurrentRules" hidden><span id="nutsCurrentRulesLabel">当前已保存规则</span><textarea id="nutsCurrentRuleText" rows="4" readonly></textarea></label>
           <label><span id="nutsRuleTextLabel">AGENTS.md</span><textarea id="nutsRuleText" rows="10" required></textarea></label>
           <div class="nuts-new-board-actions">
@@ -28224,7 +28225,6 @@
             .catch(error => { nutsMessage.textContent = normalizeError(error); })
             : card.kind === "markdown" || systemFile || image ? () => openNutsMaterial(card, boardId, issueId) : undefined;
           const file = nutsIssueFile(card.title, link ? nutsCopy("链接", "Link") : card.kind.toUpperCase(), card.kind, action, card.body);
-          if (link) file.classList.add("nuts-external-material");
           const usage = image ? nutsImageUsageButton(card, boardId, issueId) : null;
           const openLabel = image ? nutsCopy("打开图片", "Open image")
             : systemFile ? nutsCopy("用系统默认应用打开", "Open in the default app")
@@ -28256,6 +28256,12 @@
         const count = materials.length + libraryRefs.length + entries.filter(ref => ref.adopted).length;
         header.append(nutsIssueHeading(nutsCopy(`议题素材 · ${count}`, `Materials · ${count}`)), add);
         related.append(header);
+        if (canEditNotes) {
+          const hint = document.createElement("small");
+          hint.className = "nuts-issue-muted";
+          hint.textContent = nutsCopy("可直接粘贴截图或链接，拖入文件，或点 ＋ 引用资料库", "Paste screenshots or links, drop files, or use + to reference your library");
+          related.append(hint);
+        }
         pending.append(nutsIssueHeading(nutsCopy("待采纳", "Suggested references"), "nuts-reference-heading"));
 
         const search = document.createElement("div");
@@ -28284,27 +28290,16 @@
 
         related.append(sources, search);
         fileSource.onclick = async () => {
+          const session = issueInputSession;
           fileSource.disabled = true;
           try {
             const paths = await invoke("nuts_choose_materials", { language: nutsCopy("zh-CN", "en-US") });
-            if (!paths?.length || !fileSource.isConnected) return;
-            const failures = [];
-            const oversized = [];
-            for (const path of paths) {
-              try { await invoke("nuts_add_issue_file", { issueId, boardId, path }); }
-              catch (error) {
-                const notice = nutsMaterialSizeLimitNotice(path, error);
-                if (notice) oversized.push(notice);
-                else failures.push(`${path.split(/[\\/]/).pop()} · ${normalizeError(error)}`);
-              }
-            }
-            if (fileSource.isConnected && oversized.length) showToast(oversized.join(" · "), { duration: 4500 });
+            if (session !== issueInputSession || !paths?.length || !fileSource.isConnected || getActiveTab()?.nutsIssueId !== issueId) return;
             sources.hidden = search.hidden = true;
             add.setAttribute("aria-expanded", "false");
-            await loadNutsIssues();
-            if (failures.length) nutsMessage.textContent = failures.join(" · ");
+            await addIssueInputs({ boardId, issueId }, paths.map(path => ({ path })));
           } catch (error) {
-            nutsMessage.textContent = normalizeError(error);
+            if (session === issueInputSession) nutsMessage.textContent = normalizeError(error);
           } finally {
             fileSource.disabled = false;
           }
@@ -28329,7 +28324,7 @@
                   sources.hidden = search.hidden = true;
                   add.setAttribute("aria-expanded", "false");
                   await loadNutsIssues();
-                } catch (error) { nutsMessage.textContent = normalizeError(error); }
+                } catch (error) { if (getActiveTab()?.nutsIssueId === issueId) nutsMessage.textContent = normalizeError(error); }
                 finally { pick.disabled = false; }
               });
               pick.disabled = libraryRefs.some(ref => ref.path === item.filePath);
@@ -28342,7 +28337,7 @@
               matches.append(empty);
             }
           } catch (error) {
-            if (request === lookup && search.isConnected) nutsMessage.textContent = normalizeError(error);
+            if (request === lookup && search.isConnected && getActiveTab()?.nutsIssueId === issueId) nutsMessage.textContent = normalizeError(error);
           }
         }
         add.setAttribute("aria-expanded", String(!sources.hidden));
@@ -28691,12 +28686,88 @@
         },
       });
 
+      let issueDropSubscription;
+      let issueInputSession = 0;
+      function issueDestination() {
+        const issueId = getActiveTab()?.nutsIssueId;
+        const row = nutsById.get(issueId);
+        if (nutsIssuePage.hidden || !row?.isConnected || row.hidden || !row.dataset.materialBoard
+            || document.querySelector("dialog[open]")) return null;
+        return { issueId, boardId: row.dataset.materialBoard };
+      }
+
+      async function addIssueInputs(destination, inputs) {
+        const session = issueInputSession;
+        const active = () => session === issueInputSession && getActiveTab()?.nutsIssueId === destination.issueId;
+        const errors = [];
+        const oversized = [];
+        nutsMessage.textContent = nutsCopy("正在添加素材…", "Adding materials…");
+        for (const { image, text, path } of inputs) {
+          if (!active()) break;
+          try {
+            if (image) {
+              if (image.size > 10 * 1024 * 1024) throw new Error(nutsCopy("图片超过 10 MB", "Image exceeds 10 MB"));
+              const data = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = reader.onabort = () => reject(reader.error || new Error("Read cancelled"));
+                reader.readAsDataURL(image);
+              });
+              if (active()) await invoke("nuts_paste_image", { ...destination, data, x: 0, y: 0 });
+            } else if (text) {
+              await invoke("nuts_board_link", { ...destination, text, x: 0, y: 0 });
+            } else {
+              await invoke("nuts_add_issue_file", { ...destination, path });
+            }
+          } catch (error) {
+            const notice = path && nutsMaterialSizeLimitNotice(path, error);
+            if (notice) oversized.push(notice);
+            else errors.push(path ? `${path.split(/[\\/]/).pop()} · ${normalizeError(error)}` : normalizeError(error));
+          }
+        }
+        if (!active()) return;
+        nutsEpoch += 1;
+        await loadNutsIssues();
+        if (!active()) return;
+        if (oversized.length) showToast(oversized.join(" · "), { duration: 4500 });
+        if (errors.length || nutsMessage.textContent === nutsCopy("正在添加素材…", "Adding materials…")) {
+          nutsMessage.textContent = errors.join(" · ");
+        }
+      }
+
+      document.addEventListener("paste", event => {
+        const destination = issueDestination();
+        if (!destination || event.defaultPrevented || event.target.isContentEditable
+            || event.target.closest?.("input, textarea, [role=textbox]")) return;
+        const clipboard = event.clipboardData;
+        const supported = item => /^image\/(png|jpeg|gif|webp)$/i.test(item.type);
+        const images = Array.from(clipboard?.files || []).filter(supported);
+        if (!images.length) {
+          for (const item of clipboard?.items || []) {
+            const file = item.kind === "file" && supported(item) && item.getAsFile();
+            if (file) images.push(file);
+          }
+        }
+        const text = clipboard?.getData("text/plain").trim();
+        if (!images.length && !/^https?:\/\/[^\s]+$/i.test(text || "")) return;
+        event.preventDefault();
+        void addIssueInputs(destination, images.length ? images.map(image => ({ image })) : [{ text }]);
+      });
+
+      function subscribeIssueDrops() {
+        return issueDropSubscription ??= listenRaw("nuts-issue-file-drop", ({ payload: [issueId, paths] }) => {
+          const destination = issueDestination();
+          if (destination?.issueId === issueId) void addIssueInputs(destination, paths.map(path => ({ path })));
+        }).catch(error => { issueDropSubscription = undefined; throw error; });
+      }
+
       function syncNutsWorkspace(tab) {
         const id = isNutsTab(tab) && !tab.nutsReview ? tab.id : null;
         if (id === nutsSurfaceId) return;
         nutsSkills.close();
         nutsCandidateReader.close();
         const boardWasVisible = !nutsBoardPage.hidden && !nutsWorkspace.hidden;
+        issueInputSession += 1;
         nutsSurfaceId = id;
         nutsEpoch += 1;
         const boardVisible = id === nutsBoardId;
@@ -28711,6 +28782,10 @@
         if (boardWasVisible && !boardVisible) {
           nutsDrawers.close(false);
           nutsBoard.close().catch(error => setStatus(normalizeError(error), "error"));
+        }
+        if (!nutsIssuePage.hidden || (!boardWasVisible && !boardVisible)) {
+          nutsBoard.issueDropTarget(nutsIssuePage.hidden ? null : tab.nutsIssueId, subscribeIssueDrops)
+            .catch(error => setStatus(normalizeError(error), "error"));
         }
         closeNutsSearch();
         if (!id) return;
@@ -29087,6 +29162,7 @@
               rulesPane.replaceChildren(rules);
               if (skills) rulesPane.append(skills);
             }
+            row.dataset.materialBoard = issue.archived_at ? "" : issue.board_id || "default";
             renderNutsReferences(references, issue.id, issue.board_id || "default", suggestions, context.library_refs || [], context.materials || [], !issue.archived_at);
             for (const draft of drafts.slice().sort((a, b) => a.version - b.version)) {
               let version = versions.querySelector(`[data-version="${Number(draft.version)}"]`);
@@ -33426,5 +33502,5 @@
 
     </script>
     <script src="assets/context-menu.js"></script>
-  </body>
+</body>
 </html>

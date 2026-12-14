@@ -29,12 +29,14 @@ try {
         case "nuts_list": return [window.testIssue];
         case "nuts_issue_context": return { task: { goal: "整理虚构课堂资料" }, rules: { name: "随手记", text: "", version: 1 }, materials: [
           {id: "note", kind: "note", title: "写一条微博", body: "根据这张图写一条虚构微博"},
+          {id: "link", kind: "link", title: "example.invalid", body: "https://example.invalid/"},
           {id: "attached", kind: "png", title: "配图.png", body: "Local attachment (png)"},
         ] };
         case "nuts_board_cards": return [
           {id: "standalone", kind: "png", title: "白板原图", x: 70, y: 100},
           {id: "attached", kind: "png", title: "议题原图", x: 360, y: 100, issue_id: "agent-test", issue_title: "虚构课堂验收"},
         ];
+        case "open_external_url_command": (window.openedLinks ??= []).push(args.payload.url); return;
         case "nuts_image_thumbnail": return imageData;
         case "show_context_menu": window.contextRequests.push(args); return;
         case "nuts_copy_material_image":
@@ -60,6 +62,24 @@ try {
   }
   await page.locator("#nutsManageIssues").click();
   await page.locator('[data-nuts-issue="agent-test"]').click();
+  const link = page.locator(".nuts-material-link-row").filter({ hasText: "example.invalid" });
+  const label = link.locator(".nuts-issue-file");
+  const arrow = link.locator('[data-nuts-material-action="open"]');
+  await label.hover();
+  assert.equal(await label.evaluate(node => getComputedStyle(node, "::after").content), "none");
+  assert.equal(await arrow.count(), 1);
+  const background = node => node.evaluate(el => getComputedStyle(el).backgroundColor);
+  const hoverColor = await background(link);
+  assert.notEqual(hoverColor, "rgba(0, 0, 0, 0)");
+  assert.equal(await background(label), "rgba(0, 0, 0, 0)");
+  for (const action of [arrow, link.locator('[data-nuts-material-action="remove"]')]) {
+    await action.hover();
+    assert.equal(await background(link), hoverColor);
+  }
+  await arrow.click();
+  await label.dblclick();
+  await label.press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.openedLinks), Array(3).fill("https://example.invalid/"));
   const open = page.getByRole("button", {name: "打开图片", exact: true});
   const copy = page.getByRole("button", {name: "复制图片", exact: true});
   await open.click();

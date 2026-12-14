@@ -771,18 +771,17 @@
   border: 1px solid var(--line);
   border-radius: 10px;
 }
-#nutsIssuePage .nuts-material-list :is(.nuts-issue-note, .nuts-issue-file) {
+#nutsIssuePage .nuts-material-list :is(.nuts-issue-note, .nuts-material-link-row > .nuts-issue-file) {
   max-width: none;
   margin: 0;
   background: transparent;
 }
-#nutsIssuePage .nuts-material-list :is(.nuts-issue-note, button.nuts-issue-file):hover {
+#nutsIssuePage .nuts-material-list :is(.nuts-issue-note, .nuts-material-link-row):hover {
   background: var(--surface-muted);
 }
-.nuts-material-link-row { display: flex; align-items: center; gap: 6px; padding-inline-end: 8px; }
+.nuts-material-link-row { display: flex; align-items: center; gap: 6px; padding-inline-end: 8px; border-radius: 8px; }
 .nuts-material-link-row .nuts-issue-file { flex: 1; min-width: 0; }
 .nuts-material-link-row .nuts-issue-icon-button { flex: none; }
-.nuts-external-material::after { content: "↗"; margin-inline-start: auto; color: var(--ink-soft); }
 .nuts-issue-footer { display: grid; gap: 10px; margin-top: 24px; }
 .nuts-issue-footer .nuts-issue-rules { margin: 0; }
 #nutsIssues .nuts-draft:not(.nuts-draft-latest) { background: transparent; border: 1px solid var(--line); }

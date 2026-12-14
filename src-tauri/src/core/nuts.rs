@@ -62,6 +62,8 @@ pub struct Claim {
     previous: Option<Draft>,
     references: Vec<references::Reference>,
     library_references: Vec<references::LibraryReference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    html_creation_skill: Option<&'static str>,
     images: Vec<materials::IssueImage>,
     rules: settings::Rules,
     task: settings::Task,
@@ -119,6 +121,7 @@ fn open(data_dir: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS nuts_board_scenes (board_id TEXT PRIMARY KEY, scene TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_board_file_initialized (board_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS nuts_board_rules (board_id TEXT PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, version INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS nuts_html_defaults (board_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS nuts_html_issues (issue_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS nuts_html_versions (runtime_id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id TEXT NOT NULL, version INTEGER NOT NULL, UNIQUE(issue_id,version));
         CREATE TABLE IF NOT EXISTS nuts_issue_tasks (issue_id TEXT PRIMARY KEY, template TEXT, goal TEXT NOT NULL);
@@ -493,6 +496,8 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
     }
     issue.status = "claimed".into();
     Ok(Claim {
+        html_creation_skill: (task.output_format == settings::OutputFormat::Html)
+            .then_some(include_str!("../../../integrations/nuts-html/SKILL.md")),
         issue,
         token,
         source,

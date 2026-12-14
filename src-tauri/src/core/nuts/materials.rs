@@ -229,7 +229,7 @@ fn attachment_path<'a>(kind: &str, attachment: &'a str) -> Option<&'a str> {
     attachment.strip_prefix(&format!("Local attachment ({kind}): `"))?.strip_suffix('`')
 }
 
-pub fn paste_image(data_dir: &Path, board_id: &str, data: &str, x: i64, y: i64) -> Result<String> {
+pub fn paste_image(data_dir: &Path, board_id: &str, data: &str, x: i64, y: i64, issue_id: Option<&str>) -> Result<String> {
     let data = if data.starts_with("data:") { data.to_owned() }
         else { crate::core::image_import::fetch_raster(data)? };
     let bytes = crate::core::image_import::decode_raster_data(&data)?;
@@ -243,7 +243,7 @@ pub fn paste_image(data_dir: &Path, board_id: &str, data: &str, x: i64, y: i64) 
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
     let path = temp.path().join(format!("Image.{ext}"));
     fs::write(&path, bytes).map_err(|e| e.to_string())?;
-    import(data_dir, board_id, &path, x, y)
+    import_material(data_dir, board_id, &path, (x, y), issue_id)
 }
 
 pub fn image_thumbnail(data_dir: &Path, card_id: &str) -> Result<String> {
@@ -374,7 +374,7 @@ mod tests {
         image::DynamicImage::new_rgb8(10, 10)
             .write_to(&mut original, image::ImageFormat::Png).unwrap();
         let data = crate::core::image_import::raster_data(original.get_ref()).unwrap();
-        let card = paste_image(dir, "default", &data, 0, 0).unwrap();
+        let card = paste_image(dir, "default", &data, 0, 0, None).unwrap();
         assert_eq!(image_usage(dir, &card, "default", None, None, None).unwrap(), (0, String::new(), 100));
         image_usage(dir, &card, "default", None, Some((5, "保留构图".into())), Some(60)).unwrap();
         let issue = board::create_issue(dir, "default", "Issue", &[card.clone()], None, "").unwrap();
@@ -389,6 +389,7 @@ mod tests {
         let claim = super::super::claim(dir, &issue, None).unwrap();
         let json = serde_json::to_value(claim).unwrap();
         let image = &json["images"][0];
+        assert!(json.get("html_creation_skill").is_none());
         assert_eq!(image["roles"], serde_json::json!(ROLES));
         assert_eq!(image["note"], "保留构图");
         assert_eq!(fs::read(image["path"].as_str().unwrap()).unwrap(), original.into_inner());

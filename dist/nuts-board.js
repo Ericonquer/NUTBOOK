@@ -49,6 +49,8 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   const rulesError = document.getElementById("nutsRulesError");
   const issueFields = document.getElementById("nutsIssueTemplateFields");
   const issueTemplate = window.NutbookNutsPicker("nutsIssueTemplate", "nutsIssueTemplateLabel", applyIssueTemplate);
+  const formats = [{ value: "markdown", label: "Markdown" }, { value: "html", label: "HTML" }];
+  const defaultFormat = window.NutbookNutsPicker("nutsDefaultFormat", "nutsDefaultFormatLabel");
   const issueFormat = window.NutbookNutsPicker("nutsIssueFormat", "nutsIssueFormatLabel");
   const issueGoal = document.getElementById("nutsIssueGoal");
   const captureBoard = window.NutbookNutsPicker("nutsCaptureBoard", "nutsCaptureDestinationLabel");
@@ -703,7 +705,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     }
     issueTemplate.setOptions([]);
     issueGoal.value = "";
-    issueFormat.setOptions([{ value: "markdown", label: "Markdown" }, { value: "html", label: "HTML" }], "markdown", copy("交付格式", "Output format"));
+    issueFormat.setOptions([]);
     document.getElementById("nutsIssueRuleHint").textContent = "";
     if (kind === "issue") prepareIssueFields(editor);
 
@@ -760,6 +762,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     try {
       const [catalog, config] = await Promise.all([getCatalog(), invoke("nuts_board_config", { boardId: session.boardId })]);
       if (editor !== session) return;
+      issueFormat.setOptions(formats, config.default_format === "html" ? "html" : "markdown", copy("交付格式", "Output format"));
       const scenario = catalog.scenes.find(scene => scene.id === config.scene);
       issueTemplate.setOptions([
         { value: "", label: copy("自定义议题", "Custom issue") },
@@ -1384,6 +1387,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       const [catalog, config] = await Promise.all([getCatalog(), invoke("nuts_board_config", { boardId: current })]);
       if (!visible() || boardId !== current || rulesDialog.open) return;
       rulesSession = { boardId: current, version: config.rules.version, savedText: config.rules.text, templates: catalog.scenes };
+      defaultFormat.setOptions(formats, config.default_format === "html" ? "html" : "markdown", copy("新议题默认交付格式", "Default format for new issues"));
       ruleName.value = config.rules.name;
       ruleText.value = config.rules.text;
       setRuleImportPreview(false);
@@ -1469,7 +1473,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     saveRules.disabled = true;
     rulesError.textContent = "";
     try {
-      await invoke("nuts_save_rules", { boardId: rulesSession.boardId, expected: rulesSession.version, name: ruleName.value, text: ruleText.value });
+      await invoke("nuts_save_rules", { boardId: rulesSession.boardId, expected: rulesSession.version, defaultFormat: defaultFormat.value, name: ruleName.value, text: ruleText.value });
       rulesDialog.close();
     } catch (error) { rulesError.textContent = String(error); }
     finally { saveRules.disabled = false; }
@@ -1800,6 +1804,13 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       return visible() && destination === boardId && focusCard(id);
     },
     localize,
+    issueDropTarget(issueId, subscribe) {
+      dropTarget = dropTarget.catch(() => {}).then(async () => {
+        if (issueId) await subscribe();
+        await invoke("nuts_board_drop_target", { active: !!issueId, issueId });
+      });
+      return dropTarget;
+    },
     async open(listen) {
       localize();
       const next = await invoke("nuts_boards", { language: copy("zh-CN", "en-US") });
@@ -1855,6 +1866,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
         nutsImportRules: copy("导入 Markdown", "Import Markdown"),
         nutsExportRules: copy("导出 AGENTS.md", "Export AGENTS.md"),
         nutsIssueTemplateLabel: copy("议题模板", "Issue template"),
+        nutsDefaultFormatLabel: copy("新议题默认交付格式", "Default format for new issues"),
         nutsIssueFormatLabel: copy("交付格式", "Output format"),
         nutsIssueGoalLabel: copy("这次想做成什么？", "What should this produce?"),
       })) button(id, label);

@@ -147,6 +147,22 @@ mod tests {
     fn html_issue_round_trip() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
+        let design = board_files::BoardSkill {
+            id: "cover-design".into(),
+            files: std::collections::BTreeMap::from([(
+                "SKILL.md".into(),
+                "# Cover design\nUse a title-only opening.".into(),
+            )]),
+        };
+        settings::import_skill(dir, "default", &design).unwrap();
+        let check_priorities = |claim: &Claim| {
+            let snapshot = serde_json::to_value(claim).unwrap();
+            let policy = snapshot["html_creation_skill"].as_str().unwrap();
+            assert!(policy.contains("take precedence over the defaults"));
+            assert!(policy.contains("previous.markdown"));
+            let skills = snapshot["rules"]["file_skills"].as_array().unwrap();
+            assert!(skills.contains(&serde_json::to_value(&design).unwrap()));
+        };
         let card = board::add(dir, "default", "Lesson", "Observation", "note", 0, 0).unwrap();
         let id = board::create_issue_on_board(
             dir,
@@ -162,6 +178,7 @@ mod tests {
         board::open_issue(dir, &id).unwrap();
         let first = claim_next(dir, None).unwrap().unwrap();
         assert_eq!(first.task.output_format, OutputFormat::Html);
+        check_priorities(&first);
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../tests/fixtures/nuts/html-report/draft.html");
         let body = std::fs::read_to_string(&path).unwrap();
@@ -197,6 +214,7 @@ mod tests {
         )
         .unwrap();
         let second = claim(dir, &id, None).unwrap();
+        check_priorities(&second);
         assert!(second.extra.as_deref().unwrap().contains("#bar"));
         assert_eq!(second.previous.unwrap().markdown, body);
         let changed = body.replace("课堂观察", "课堂报告");

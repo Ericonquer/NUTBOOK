@@ -153,6 +153,7 @@ pub fn remove_empty_board(data_dir: &Path, board_id: &str, check_only: bool) -> 
         return Ok(false);
     }
     if !check_only {
+        tx.execute("DELETE FROM nuts_html_defaults WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_issue_templates WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_rules WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_locales WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
