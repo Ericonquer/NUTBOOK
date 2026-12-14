@@ -373,12 +373,12 @@
 #nutsViewTools svg { width: 15px; height: 15px; }
 #nutsViewTools output { min-width: 3em; }
 #nutsSceneAbout, #nutsIssueRuleHint { margin: 5px 0 12px; color: var(--ink-soft); font-size: 13px; }
-#nutsRulesDialog { width: min(520px, calc(100% - 32px)); max-height: 85vh; padding: 20px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
-#nutsRulesDialog::backdrop { background: #33333d40; backdrop-filter: blur(3px); }
-#nutsRulesDialog h2 { margin: 0 0 14px; }
-#nutsRulesForm label:not([hidden]), #nutsIssueTemplateFields label { display: grid; gap: 5px; margin-bottom: 10px; }
-#nutsWorkspace :is(#nutsRulesForm, #nutsIssueTemplateFields, #nutsNewBoardForm, #nutsReviewDialog) :is(select, input, textarea) { font: inherit; box-sizing: border-box; width: 100%; padding: 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; }
-#nutsWorkspace :is(#nutsRulesForm, #nutsIssueTemplateFields, #nutsNewBoardForm, #nutsReviewDialog) :is(select, input, textarea):focus { outline: none; box-shadow: none; border-color: var(--ink-soft); }
+#nutsDesign, #nutsRulesDialog { width: min(520px, calc(100% - 32px)); max-height: 85vh; padding: 20px; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; }
+#nutsDesign::backdrop, #nutsRulesDialog::backdrop { background: #33333d40; backdrop-filter: blur(3px); }
+#nutsDesign h2, #nutsRulesDialog h2 { margin: 0 0 14px; }
+#nutsDesign label, #nutsRulesForm label:not([hidden]), #nutsIssueTemplateFields label { display: grid; gap: 5px; margin-bottom: 10px; }
+#nutsDesign :is(input, textarea), #nutsWorkspace :is(#nutsRulesForm, #nutsIssueTemplateFields, #nutsNewBoardForm, #nutsReviewDialog) :is(select, input, textarea) { font: inherit; box-sizing: border-box; width: 100%; padding: 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; }
+#nutsDesign :is(input, textarea):focus, #nutsWorkspace :is(#nutsRulesForm, #nutsIssueTemplateFields, #nutsNewBoardForm, #nutsReviewDialog) :is(select, input, textarea):focus { outline: none; box-shadow: none; border-color: var(--ink-soft); }
 #nutsIssueTemplateFields { padding: 0 24px 10px; }
 #nutsRuleText, #nutsIssueGoal { resize: vertical; }
 #nutsRulesError:empty { display: none; }
@@ -412,7 +412,7 @@
 #nutsCaptureBoard { max-width: 60%; }
 .nuts-picker-field { display: grid; gap: 5px; margin-bottom: 10px; }
 .nuts-picker { min-width: 0; }
-#nutsWorkspace .nuts-picker-trigger {
+:is(#nutsWorkspace, #nutsDesign) .nuts-picker-trigger {
   appearance: none;
   width: 100%;
   display: flex;
@@ -437,8 +437,8 @@
   border-width: 0 1.4px 1.4px 0;
   transform: translateY(-2px) rotate(45deg);
 }
-#nutsWorkspace .nuts-picker-trigger:is(:hover, [aria-expanded="true"]) { border-color: var(--ink-soft); }
-#nutsWorkspace .nuts-picker :is(.nuts-picker-trigger, [role="option"]):focus-visible {
+:is(#nutsWorkspace, #nutsDesign) .nuts-picker-trigger:is(:hover, [aria-expanded="true"]) { border-color: var(--ink-soft); }
+:is(#nutsWorkspace, #nutsDesign) .nuts-picker :is(.nuts-picker-trigger, [role="option"]):focus-visible {
   outline: 1px solid var(--ink-soft) !important;
   outline-offset: -2px;
 }
@@ -455,7 +455,7 @@
   border-radius: 8px;
   box-shadow: 0 8px 24px #0002;
 }
-#nutsWorkspace .nuts-picker-menu [role="option"] {
+:is(#nutsWorkspace, #nutsDesign) .nuts-picker-menu [role="option"] {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);
   gap: 6px;
@@ -469,7 +469,7 @@
   text-align: left;
   cursor: pointer;
 }
-#nutsWorkspace .nuts-picker-menu [role="option"]:is(:hover, :focus-visible, [aria-selected="true"]) { background: var(--surface-muted); }
+:is(#nutsWorkspace, #nutsDesign) .nuts-picker-menu [role="option"]:is(:hover, :focus-visible, [aria-selected="true"]) { background: var(--surface-muted); }
 .nuts-picker-menu [role="option"]::before { content: ""; }
 .nuts-picker-menu [role="option"][aria-selected="true"]::before { content: "✓"; }
 
@@ -1625,3 +1625,12 @@
 ::highlight(nuts-review-green) { background: #bbf7d080; }
 ::highlight(nuts-review-pink) { background: #fbcfe880; }
 ::highlight(nuts-review-purple) { background: #ddd6fe80; }
+
+#nutsDesign form { display: grid; gap: 6px; font-size: 13px; }
+#nutsDesign textarea { resize: vertical; min-height: 80px; }
+#nutsDesign p { margin: 0; line-height: 1.6; }
+#nutsDesign footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#nutsDesign .nuts-picker button { color: inherit; font: inherit; cursor: pointer; }
+#nutsDesign button:disabled { cursor: default; opacity: .5; }
+#nutsDesign button:focus-visible, #nutsIssues [data-derive-html]:focus-visible, .export-subtab[data-ai-design]:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 2px; }
+#nutsIssues [data-derive-html] { margin-top: 8px; }

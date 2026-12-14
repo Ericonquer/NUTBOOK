@@ -6,6 +6,7 @@ pub mod board_files;
 pub mod export;
 pub mod draft_assets;
 pub mod html;
+pub mod design;
 pub mod handoff;
 pub mod materials;
 pub mod references;

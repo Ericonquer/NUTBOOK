@@ -879,3 +879,30 @@ pub fn nuts_candidate_request_revision(state: tauri::State<'_, AppState>, board_
 pub fn nuts_candidate_withdraw_revision(state: tauri::State<'_, AppState>, board_id: String, id: String, version: i64) -> Result<(), String> {
     nuts::candidates::withdraw_revision(&state.app_data_dir, &board_id, &id, version)
 }
+
+#[tauri::command]
+pub async fn nuts_create_design(
+    app: tauri::AppHandle, webview: tauri::Webview,
+    board_id: String, title: String, goal: String,
+    item_id: Option<i64>, expected_file_hash: Option<String>,
+    issue_id: Option<String>, version: Option<i64>,
+) -> Result<String, String> {
+    use crate::db::repositories::ItemRepository;
+    use nuts::design::{create, Source};
+    use tauri::Manager;
+    if webview.label() != "main" { return Err("Invalid caller".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let dir = &state.app_data_dir;
+        match (item_id, expected_file_hash, issue_id, version) {
+            (Some(id), Some(hash), None, None) => {
+                let item = state.database.get_item_detail(id).map_err(|e| e.to_string())?.summary;
+                if item.file_type != "markdown" { return Err("Choose a Markdown file".into()); }
+                create(dir,&board_id,&title,&goal,Source::Document(std::path::Path::new(&item.file_path),&hash))
+            }
+            (None,None,Some(id),None) => create(dir,&board_id,&title,&goal,Source::Materials(&id)),
+            (None,None,Some(id),Some(v)) => create(dir,&board_id,&title,&goal,Source::Draft(&id,v)),
+            _ => Err("Invalid design source".into()),
+        }
+    }).await.map_err(|e|e.to_string())?
+}

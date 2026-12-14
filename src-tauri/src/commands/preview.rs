@@ -21,7 +21,7 @@ use crate::{
         markdown_export::{
             default_markdown_html_file_name, fallback_presentation_dark_template, fallback_presentation_light_template,
             fallback_reading_dark_template, fallback_reading_light_template,
-            render_presentation_html, render_reading_html, MarkdownHtmlExportInput, MarkdownHtmlExportOutput,
+            render_paginated_presentation, render_reading_html, MarkdownHtmlExportInput, MarkdownHtmlExportOutput,
             MarkdownHtmlExportPreferences, PresentationDensity, PresentationHtmlExportPreferences, ReadingWidth,
             PRESENTATION_DARK_TEMPLATE, PRESENTATION_LIGHT_TEMPLATE, PRESENTATION_OUTPUT_DYNAMIC,
             PRESENTATION_OUTPUT_STATIC, READING_DARK_TEMPLATE, READING_LIGHT_TEMPLATE, READING_TEMPLATE,
@@ -1439,49 +1439,154 @@ fn markdown_export_default_file_name(title: &str, fallback_file_name: &str) -> S
     format!("{stem}.{extension}")
 }
 
-fn export_markdown_html_to_path(
+// The Agent selects a bounded preset. It cannot supply CSS or alter the document.
+fn apply_export_spacing(output: &mut MarkdownHtmlExportOutput, spacing: crate::models::ExportSpacing, pdf: bool) {
+    use crate::models::ExportSpacing::*;
+    let (leading, gap) = match (spacing, pdf) {
+        (Original, _) => return,
+        (Compact, true) => ("1.45", "0.55em"),
+        (Relaxed, true) => ("1.85", "1.15em"),
+        (Compact, false) => ("1.32", "0.45em"),
+        (Relaxed, false) => ("1.62", "1.05em"),
+    };
+    let scope = if pdf { "main.page article" } else { ".deck .slide .slide-content" };
+    let style = format!("<style data-export-spacing>{scope} :is(p,li) {{ line-height: {leading}; }} {scope} > :is(p,ul,ol,blockquote):not(:last-child) {{ margin-bottom: {gap}; }}</style>");
+    output.html = inject_before_head_end(&output.html, &style);
+}
+
+fn render_export_deck(input: MarkdownHtmlExportInput, req: &ExportMarkdownHtmlRequest) -> Result<MarkdownHtmlExportOutput, AppError> {
+    let mut output = render_paginated_presentation(input, presentation_preferences(req.preferences.as_ref())?, &req.page_breaks)?;
+    apply_export_spacing(&mut output, req.spacing, false);
+    Ok(output)
+}
+
+fn render_markdown_html(
     state: &AppState,
-    payload: ExportMarkdownHtmlRequest,
-    target: &Path,
+    payload: &ExportMarkdownHtmlRequest,
     template_html: String,
-) -> Result<ExportMarkdownHtmlResponse, AppError> {
-    let item = state.get_item_detail(payload.item_id)?;
-    if item.summary.file_type != "markdown" {
-        return Err(AppError::UnsupportedFileType);
-    }
+) -> Result<MarkdownHtmlExportOutput, AppError> {
     if !matches!(
         payload.template.as_str(),
         READING_TEMPLATE | READING_LIGHT_TEMPLATE | READING_DARK_TEMPLATE | PRESENTATION_LIGHT_TEMPLATE | PRESENTATION_DARK_TEMPLATE
     ) {
         return Err(AppError::InvalidParams);
     }
-    let raw = std::fs::read_to_string(&item.summary.file_path).map_err(|_| AppError::IoError)?;
-    if content_hash(&raw) != payload.expected_file_hash {
-        return Err(AppError::EditConflict);
-    }
-    if let Some(expected_modified_at) = payload.expected_modified_at.as_deref() {
-        if expected_modified_at != item.summary.modified_at {
-            return Err(AppError::EditConflict);
-        }
-    }
-    let input = MarkdownHtmlExportInput {
-        title: item
-            .summary
-            .title
-            .clone()
-            .unwrap_or_else(|| item.summary.file_name.clone()),
-        source_file: item.summary.file_name.clone(),
-        source_path: std::path::PathBuf::from(&item.summary.file_path),
-        markdown: raw,
-        generated_at: format_export_modified_at(&item.summary.modified_at),
-        template_html,
-        preferences: export_preferences(payload.preferences.as_ref()),
-    };
-    let rendered = if matches!(payload.template.as_str(), PRESENTATION_LIGHT_TEMPLATE | PRESENTATION_DARK_TEMPLATE) {
-        render_presentation_html(input, presentation_preferences(payload.preferences.as_ref())?)?
+    let input = markdown_export_input(state, payload.item_id, &payload.expected_file_hash,
+        payload.expected_modified_at.as_deref(), template_html, export_preferences(payload.preferences.as_ref()))?;
+    if matches!(payload.template.as_str(), PRESENTATION_LIGHT_TEMPLATE | PRESENTATION_DARK_TEMPLATE) {
+        render_export_deck(input, payload)
     } else {
-        render_reading_html(input)?
-    };
+        render_reading_html(input)
+    }
+}
+
+fn render_markdown_pdf(
+    state: &AppState,
+    payload: &ExportMarkdownPdfRequest,
+    template_html: String,
+) -> Result<MarkdownHtmlExportOutput, AppError> {
+    if !matches!(payload.template.as_str(), PDF_DOCUMENT_TEMPLATE | PDF_REPORT_TEMPLATE) {
+        return Err(AppError::InvalidParams);
+    }
+
+    let input = markdown_export_input(
+        state,
+        payload.item_id,
+        &payload.expected_file_hash,
+        payload.expected_modified_at.as_deref(),
+        template_html,
+        pdf_markdown_preferences(payload),
+    )?;
+    let pdf_markdown = input.markdown.clone();
+    let pdf_title = pdf_cover_title(&pdf_markdown, &input.title);
+    let is_report = payload.template == PDF_REPORT_TEMPLATE;
+    let rendered = render_reading_html(input)?;
+
+    let mut html = decorate_pdf_html(&rendered.html, payload, is_report, &pdf_title, &pdf_markdown);
+    if !payload.page_breaks.is_empty() {
+        if payload.page_breaks.len() > 128 || payload.page_breaks.iter().any(|n| !(2..=2000).contains(n)) {
+            return Err(AppError::InvalidParams);
+        }
+        let selectors = payload.page_breaks.iter().map(|id| format!("main.page article > :nth-child({id})")).collect::<Vec<_>>().join(",");
+        html = inject_before_head_end(&html, &format!("<style>@media print {{ {selectors} {{ break-before: page; }} }}</style>"));
+    }
+    let mut output = MarkdownHtmlExportOutput { html, ..rendered };
+    apply_export_spacing(&mut output, payload.spacing, true);
+    Ok(output)
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "format", content = "request", rename_all = "lowercase")]
+pub enum MarkdownExportPreview {
+    Html(ExportMarkdownHtmlRequest),
+    Pdf(ExportMarkdownPdfRequest),
+    Image(ExportMarkdownLongImageRequest),
+}
+
+#[tauri::command]
+pub async fn paginate_markdown_export(
+    state: tauri::State<'_, AppState>, provider: String, key: String, packet: Value,
+) -> Result<crate::core::nuts::agent::layout::Advice, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move ||
+        crate::core::nuts::agent::layout::paginate(&dir, &provider, &key, packet)
+    ).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn preview_markdown_export(
+    app: tauri::AppHandle, payload: MarkdownExportPreview,
+) -> Result<Value, AppError> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let mut blocks = vec![];
+        let template = |name: &str| markdown_export_template(&app, name);
+        let html = match payload {
+            MarkdownExportPreview::Html(req) => {
+                if matches!(req.template.as_str(), PRESENTATION_LIGHT_TEMPLATE | PRESENTATION_DARK_TEMPLATE) {
+                    let input = markdown_export_input(state.inner(), req.item_id, &req.expected_file_hash,
+                        req.expected_modified_at.as_deref(), template(&req.template), export_preferences(req.preferences.as_ref()))?;
+                    blocks = crate::core::markdown_export::slide_layout_blocks(&input.markdown, &input.title);
+                    render_export_deck(input, &req)?.html
+                } else {
+                    render_markdown_html(&state, &req, template(&req.template))?.html
+                }
+            }
+            MarkdownExportPreview::Pdf(req) =>
+                render_markdown_pdf(&state, &req, template(READING_LIGHT_TEMPLATE))?.html,
+            MarkdownExportPreview::Image(req) => {
+                let theme = match req.template.as_str() {
+                    LONG_IMAGE_LIGHT_TEMPLATE => READING_LIGHT_TEMPLATE,
+                    LONG_IMAGE_DARK_TEMPLATE => READING_DARK_TEMPLATE,
+                    _ => return Err(AppError::InvalidParams),
+                };
+                let input = markdown_export_input(state.inner(), req.item_id, &req.expected_file_hash,
+                    req.expected_modified_at.as_deref(), template(theme), MarkdownHtmlExportPreferences {
+                        embed_images: true, code_copy: false, outline: false, width: ReadingWidth::Wide,
+                    })?;
+                render_long_image_html(input, normalize_long_image_width(req.preferences.width))?.html
+            }
+        };
+        Ok(serde_json::json!({"html":html,"blocks":blocks}))
+    }).await.map_err(|_| AppError::IoError)?
+}
+
+fn render_long_image_html(mut input: MarkdownHtmlExportInput, width: i32) -> Result<MarkdownHtmlExportOutput, AppError> {
+    input.title = pdf_cover_title(&input.markdown, &input.title);
+    input.markdown = remove_first_markdown_h1(&input.markdown);
+    let rendered = render_reading_html(input)?;
+    let html = decorate_long_image_html(&rendered.html, width);
+    Ok(MarkdownHtmlExportOutput { html, ..rendered })
+}
+
+fn export_markdown_html_to_path(
+    state: &AppState,
+    payload: ExportMarkdownHtmlRequest,
+    target: &Path,
+    template_html: String,
+) -> Result<ExportMarkdownHtmlResponse, AppError> {
+    let rendered = render_markdown_html(state, &payload, template_html)?;
     let MarkdownHtmlExportOutput { html, warnings, diagnostics, .. } = rendered;
     std::fs::write(target, html).map_err(|_| AppError::IoError)?;
     Ok(ExportMarkdownHtmlResponse {
@@ -1503,24 +1608,8 @@ fn export_markdown_pdf_to_path(
     let Some(chromium_path) = chromium_path else {
         return Err(AppError::ExportEngineUnavailable);
     };
-    if !matches!(payload.template.as_str(), PDF_DOCUMENT_TEMPLATE | PDF_REPORT_TEMPLATE) {
-        return Err(AppError::InvalidParams);
-    }
-
-    let input = markdown_export_input(
-        state,
-        payload.item_id,
-        &payload.expected_file_hash,
-        payload.expected_modified_at.as_deref(),
-        template_html,
-        pdf_markdown_preferences(&payload),
-    )?;
-    let pdf_markdown = input.markdown.clone();
-    let pdf_title = pdf_cover_title(&pdf_markdown, &input.title);
-    let is_report = payload.template == PDF_REPORT_TEMPLATE;
-    let rendered = render_reading_html(input)?;
-
-    let html = decorate_pdf_html(&rendered.html, &payload, is_report, &pdf_title, &pdf_markdown);
+    let rendered = render_markdown_pdf(state, &payload, template_html)?;
+    let html = rendered.html;
     // Chromium may return before producing its output. Render into a new path
     // on the destination volume so an existing PDF cannot count as this result.
     let parent = target.parent().ok_or(AppError::InvalidParams)?;
@@ -1535,7 +1624,7 @@ fn export_markdown_pdf_to_path(
             chromium_path,
             url,
             output_path: staged_pdf.clone(),
-            landscape: is_report,
+            landscape: payload.template == PDF_REPORT_TEMPLATE,
         }).map_err(|_| AppError::ThumbnailGenerationFailed)
     });
     let _ = fs::remove_file(temp_html);
@@ -1582,12 +1671,8 @@ fn export_markdown_long_image_to_path(
         return Err(AppError::ExportEngineUnavailable);
     };
 
-    let mut input = input;
-    let long_image_title = pdf_cover_title(&input.markdown, &input.title);
-    input.title = long_image_title;
-    input.markdown = remove_first_markdown_h1(&input.markdown);
-    let rendered = render_reading_html(input)?;
-    let html = decorate_long_image_html(&rendered.html, width);
+    let rendered = render_long_image_html(input, width)?;
+    let html = rendered.html;
     let temp_html = write_temp_export_html(&html)?;
     let temp_png = temp_export_path("png");
     let result = export_long_image_with_chromium(ChromiumLongImageInput {
@@ -3560,7 +3645,7 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+    use std::fs;
 
     use crate::{
         core::document::{content_hash, load_document_payload, MarkdownResourceContext},
@@ -3583,11 +3668,7 @@ mod tests {
     };
 
     fn temp_path(name: &str) -> std::path::PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("system time should be after unix epoch")
-            .as_nanos();
-        std::env::temp_dir().join(format!("nutbook-preview-{name}-{nanos}"))
+        std::env::temp_dir().join(format!("nutbook-preview-{name}-{}", uuid::Uuid::new_v4()))
     }
 
     fn external_session_record(
@@ -4079,6 +4160,8 @@ mod tests {
         let response = export_markdown_html_to_path(
             &state,
             crate::models::ExportMarkdownHtmlRequest {
+                page_breaks: vec![],
+                spacing: Default::default(),
                 item_id: 1,
                 template: "reading".to_string(),
                 preferences: None,
@@ -4100,6 +4183,8 @@ mod tests {
         let error = export_markdown_html_to_path(
             &state,
             crate::models::ExportMarkdownHtmlRequest {
+                page_breaks: vec![],
+                spacing: Default::default(),
                 item_id: 1,
                 template: "reading".to_string(),
                 preferences: None,
@@ -4165,6 +4250,8 @@ mod tests {
         let response = export_markdown_html_to_path(
             &state,
             crate::models::ExportMarkdownHtmlRequest {
+                page_breaks: vec![],
+                spacing: Default::default(),
                 item_id: 1,
                 template: "presentation-light".to_string(),
                 preferences: Some(crate::models::ExportMarkdownHtmlPreferences {
@@ -4190,6 +4277,37 @@ mod tests {
         assert!(html.contains("data-presentation-controls"));
         assert!(html.contains("Deck"));
 
+        let sample = "# Export\n\nFirst paragraph.\n\nSecond paragraph.\n\nThird paragraph.";
+        fs::write(&markdown_path, sample).unwrap();
+        let mut req = crate::models::ExportMarkdownHtmlRequest {
+            item_id: 1, template: "presentation-light".into(), preferences: None,
+            expected_file_hash: content_hash(sample), expected_modified_at: None,
+            page_breaks: vec![2],
+            spacing: crate::models::ExportSpacing::Compact,
+        };
+        let deck = || crate::core::markdown_export::fallback_presentation_light_template().to_string();
+        let planned = super::render_markdown_html(&state, &req, deck()).unwrap();
+        assert!(planned.html.contains("line-height: 1.32; } .deck .slide .slide-content"));
+        assert_eq!(planned.coverage.len(), 3);
+        assert_ne!(planned.coverage[0].pages, planned.coverage[1].pages);
+        for invalid in [vec![1], vec![2,2], vec![3,2], vec![4]] {
+            req.page_breaks = invalid;
+            assert!(super::render_markdown_html(&state, &req, deck()).is_err());
+        }
+        let pdf = crate::models::ExportMarkdownPdfRequest {
+            item_id: 1, template: "document".into(), page_breaks: vec![2],
+            spacing: crate::models::ExportSpacing::Relaxed,
+            preferences: crate::models::ExportMarkdownPdfPreferences {
+                margin: "standard".into(), cover_and_toc: false, page_numbers: false,
+            },
+            expected_file_hash: content_hash(sample), expected_modified_at: None,
+        };
+        let light = crate::core::markdown_export::fallback_reading_light_template().to_string();
+        let document = super::render_markdown_pdf(&state, &pdf, light).unwrap();
+        assert!(document.html.contains("line-height: 1.85; } main.page article"));
+        assert!(document.html.contains("article > :nth-child(2) { break-before: page; }"));
+        assert_eq!(fs::read_to_string(&markdown_path).unwrap(), sample);
+
         let _ = fs::remove_file(db_path);
         let _ = fs::remove_dir_all(root);
     }
@@ -4211,6 +4329,8 @@ mod tests {
         let error = export_markdown_html_to_path(
             &state,
             crate::models::ExportMarkdownHtmlRequest {
+                page_breaks: vec![],
+                spacing: Default::default(),
                 item_id: 1,
                 template: "presentation-light".to_string(),
                 preferences: Some(crate::models::ExportMarkdownHtmlPreferences {
@@ -4253,6 +4373,8 @@ mod tests {
         export_markdown_html_to_path(
             &state,
             crate::models::ExportMarkdownHtmlRequest {
+                page_breaks: vec![],
+                spacing: Default::default(),
                 item_id: 1,
                 template: "presentation-light".to_string(),
                 preferences: Some(crate::models::ExportMarkdownHtmlPreferences {
@@ -4298,6 +4420,8 @@ mod tests {
         let error = export_markdown_pdf_to_path(
             &state,
             crate::models::ExportMarkdownPdfRequest {
+                page_breaks: vec![],
+                spacing: Default::default(),
                 item_id: 1,
                 template: "document".to_string(),
                 preferences: crate::models::ExportMarkdownPdfPreferences {
@@ -4324,6 +4448,8 @@ mod tests {
     #[test]
     fn decorate_pdf_html_adds_cover_toc_and_print_footer() {
         let request = crate::models::ExportMarkdownPdfRequest {
+            page_breaks: vec![],
+            spacing: Default::default(),
             item_id: 1,
             template: "document".to_string(),
             preferences: crate::models::ExportMarkdownPdfPreferences {
@@ -4375,6 +4501,8 @@ mod tests {
     #[test]
     fn decorate_pdf_html_omits_cover_toc_when_disabled() {
         let request = crate::models::ExportMarkdownPdfRequest {
+            page_breaks: vec![],
+            spacing: Default::default(),
             item_id: 1,
             template: "document".to_string(),
             preferences: crate::models::ExportMarkdownPdfPreferences {
@@ -4403,6 +4531,8 @@ mod tests {
     #[test]
     fn decorate_pdf_html_expands_report_slides_and_removes_controls() {
         let request = crate::models::ExportMarkdownPdfRequest {
+            page_breaks: vec![],
+            spacing: Default::default(),
             item_id: 1,
             template: "report".to_string(),
             preferences: crate::models::ExportMarkdownPdfPreferences {

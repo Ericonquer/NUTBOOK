@@ -28,6 +28,11 @@
       htmlExport: {
         title: "HTML 导出中心",
         preview: "幻灯片预览",
+        webPreview: "网页预览",
+        webPagination: "自动分页",
+        webImage: "导出完整网页，过长时自动分段。",
+        webPrint: "预览显示网页顶部，PDF 按打印样式分页。",
+        webTop: "仅预览网页顶部。",
         previewPage: "预览第 {page} / {total} 页",
         previewUnavailable: "预览不可用",
         loading: "正在准备预览…",
@@ -994,6 +999,11 @@
       htmlExport: {
         title: "HTML Export Center",
         preview: "Slide preview",
+        webPreview: "Web page preview",
+        webPagination: "Automatic",
+        webImage: "Exports the full page and splits very long images into parts.",
+        webPrint: "Preview shows the top of the page. PDF uses the print layout.",
+        webTop: "Preview shows the top of the page.",
         previewPage: "Preview slide {page} of {total}",
         previewUnavailable: "Preview unavailable",
         loading: "Preparing preview…",

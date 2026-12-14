@@ -48,7 +48,7 @@ pub use item::{
     DurableSaveSyncReport,
     EvalHtmlRuntimeScriptRequest,
     FocusHtmlRuntimeHostRequest,
-    ExportMarkdownHtmlPreferences, ExportMarkdownHtmlRequest, ExportMarkdownHtmlResponse,
+    ExportMarkdownHtmlPreferences, ExportMarkdownHtmlRequest, ExportSpacing, ExportMarkdownHtmlResponse,
     GenerateThumbnailResponse, GetItemDetailRequest, GetItemPreviewRequest, HtmlPreviewPayload,
     HtmlEditToolbarFormatState, HtmlRuntimeSessionPayload, IndexedItemRecord, ItemContentRevision, ItemDetail, ItemSourceBadge, ItemSummary, ListItemsQuery, ScanDelta, ScanDeltaRename, ScanDeltaReport, SearchSuggestion,
     ExportMarkdownLongImagePreflightResponse, ExportMarkdownLongImagePreferences, ExportMarkdownLongImageRequest, ExportMarkdownLongImageResponse,

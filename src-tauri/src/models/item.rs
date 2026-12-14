@@ -375,9 +375,22 @@ pub struct ExportMarkdownRequest {
     pub item_id: i64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExportSpacing {
+    #[default]
+    Original,
+    Compact,
+    Relaxed,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportMarkdownHtmlRequest {
+    #[serde(default)]
+    pub page_breaks: Vec<usize>,
+    #[serde(default)]
+    pub spacing: ExportSpacing,
     pub item_id: i64,
     pub template: String,
     pub preferences: Option<ExportMarkdownHtmlPreferences>,
@@ -410,6 +423,10 @@ pub struct ExportMarkdownHtmlResponse {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportMarkdownPdfRequest {
+    #[serde(default)]
+    pub page_breaks: Vec<usize>,
+    #[serde(default)]
+    pub spacing: ExportSpacing,
     pub item_id: i64,
     pub template: String,
     pub preferences: ExportMarkdownPdfPreferences,

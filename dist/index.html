@@ -4967,6 +4967,67 @@
         box-shadow: 0 24px 60px rgba(20, 20, 20, 0.14);
       }
 
+      .md-export-modal {
+        display: flex;
+        flex-direction: column;
+        height: min(483px, calc(100dvh - 32px));
+      }
+      .md-export-modal:has(.md-layout-details) { height: min(520px, calc(100dvh - 32px)); }
+      .md-export-modal.expanded {
+        width: min(980px, calc(100vw - 48px));
+        height: min(600px, calc(100dvh - 32px));
+      }
+      .md-export-modal > * { flex: none; }
+      .md-export-modal > .export-panel-grid {
+        flex: 1;
+        min-height: 0;
+        overflow: auto;
+        overscroll-behavior: contain;
+      }
+      .md-export-modal :is(.export-error-banner, .export-split-prompt) {
+        max-height: 20%;
+        overflow: auto;
+        overflow-wrap: anywhere;
+      }
+      @media (min-width: 761px) and (min-height: 521px) {
+        .md-export-modal > .export-panel-grid { grid-template-rows: minmax(0, 1fr); }
+        .md-export-modal .export-panel-grid > div {
+          display: flex;
+          flex-direction: column;
+          height: 100%;
+        }
+        .md-export-modal .export-template-heading { flex: none; }
+        .md-export-modal .export-template-scroll { flex: 1; min-height: 0; }
+        .md-export-modal .export-preference-panel { max-height: 100%; overflow: auto; }
+        .md-export-modal .md-preview { flex: 1; min-height: 120px; }
+      }
+      .md-export-modal .export-panel-grid > .export-preference-panel { display: block; height: auto; min-width: 0; }
+      @media (max-width: 760px), (max-height: 520px) {
+        .md-export-modal .export-template-scroll { height: auto; max-height: none; }
+      }
+      .md-export-modal .html-export-option { flex-wrap: wrap; gap: 6px; }
+      .md-export-modal .html-export-scale { margin-left: auto; flex-wrap: wrap; }
+      .md-export-modal .html-export-scale button:hover { border-color: var(--ink-soft); }
+      .md-export-modal button:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: -2px; }
+      .md-export-modal [hidden] { display: none; }
+      .md-export-modal .export-template-heading { gap: 2px; }
+      .md-export-modal .export-panel-title { margin-inline-end: auto; }
+      .md-template-hint { display: inline-block; margin-inline-start: 8px; color: var(--ink-soft); font-size: 11px; font-weight: 400; }
+      .md-export-modal .export-icon-button { appearance: none; }
+      .md-export-modal .export-icon-button:disabled { background: transparent; opacity: .45; cursor: default; }
+      .md-export-modal .export-icon-button:enabled:hover { background: var(--surface); }
+      .md-layout-details { flex: 0 0 100%; min-width: 0; padding: 4px 0; }
+      .md-layout-controls { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .md-layout-controls .document-revision-provider { flex: 0 1 150px; min-width: 0; margin: 0; }
+      .md-layout-controls[hidden] + .html-export-option-note { margin-top: 0; }
+      .md-preview {
+        display: grid; place-items: center; height: clamp(215px, 38vh, 360px);
+        overflow: hidden; border: 1px solid var(--line); border-radius: 10px;
+        font-size: 12px; color: var(--ink-soft); position: relative;
+      }
+      .md-preview iframe { border: 0; pointer-events: none; position: absolute; background: white; }
+      .md-export-modal .export-panel-grid > div { min-width: 0; }
+
       .html-export-modal {
         max-height: calc(100dvh - 32px);
         overflow: auto;
@@ -5115,10 +5176,6 @@
         .html-export-modal .export-panel-grid { grid-template-columns: minmax(0, 1fr); }
       }
 
-      .export-modal.expanded {
-        width: min(980px, calc(100vw - 48px));
-      }
-
       .export-header {
         display: flex;
         align-items: center;
@@ -5219,10 +5276,6 @@
         min-height: 233px;
       }
 
-      .export-modal.expanded .export-panel-grid {
-        min-height: 287px;
-      }
-
       .export-html-mode-section {
         margin-top: 20px;
       }
@@ -5296,10 +5349,6 @@
         border-right: 1px solid var(--line);
       }
 
-      .export-modal.expanded .export-template-scroll {
-        height: 259px;
-      }
-
       .export-template-grid-v2 {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -5307,7 +5356,7 @@
       }
 
       .export-modal.expanded .export-template-grid-v2 {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
       }
 
       .export-template-preview-card {
@@ -5990,11 +6039,6 @@
           max-height: 260px;
           border-right: 0;
           padding-right: 0;
-        }
-
-        .export-modal.expanded .export-template-scroll {
-          height: auto;
-          max-height: 320px;
         }
 
         .export-preference-panel,
@@ -9649,6 +9693,17 @@
       </div>
     </div>
     <div id="confirmScrim" class="modal-scrim" aria-hidden="true"></div>
+    <dialog id="nutsDesign" aria-labelledby="nutsDesignTitle" data-i18n-skip>
+      <form>
+        <h2 id="nutsDesignTitle"></h2>
+        <label><span></span><input name="workTitle" required maxlength="160"></label>
+        <div class="nuts-picker-field"><span id="nutsDesignSourceLabel"></span><div class="nuts-picker" id="nutsDesignSource"></div></div>
+        <label><span></span><textarea name="goal" autofocus rows="4"></textarea></label>
+        <p class="nuts-issue-muted"></p>
+        <div role="status"></div>
+        <footer><button type="button" class="button button-secondary"></button><button type="submit" class="button button-primary"></button></footer>
+      </form>
+    </dialog>
     <div id="exportScrim" class="modal-scrim" aria-hidden="true"></div>
     <div id="htmlExportScrim" class="modal-scrim" aria-hidden="true"></div>
 
@@ -17387,20 +17442,21 @@
             || (status.cliStatus !== "compatible" && status.cliStatus !== "newer_unverified")));
       }
 
-      function bindAgentSettingsTooltip() {
-        const root = els.settingsAgentsSection;
+      function bindFloatingOptionTooltip(root, container, id, visible) {
         const tip = document.createElement("span");
         tip.className = "chip-tooltip chip-tooltip--floating agent-settings-tooltip";
-        tip.id = "agentSettingsTooltip"; tip.setAttribute("role", "tooltip"); tip.hidden = true;
+        tip.id = id; tip.setAttribute("role", "tooltip"); tip.hidden = true;
         document.body.appendChild(tip);
         let anchor = null;
         const hide = () => { anchor?.removeAttribute("aria-describedby"); anchor = null; tip.hidden = true; tip.style.opacity = "0"; };
         const show = node => {
-          if (!node?.isConnected || !node.dataset.tooltip || !appState.isSettingsOpen || appState.settingsTab !== "agents") return hide();
+          if (!node?.isConnected || !node.dataset.tooltip || !visible()) return hide();
           anchor?.removeAttribute("aria-describedby"); anchor = node;
           tip.textContent = node.dataset.tooltip; tip.hidden = false; tip.style.opacity = "1"; tip.style.transform = "none";
           const rect = node.getBoundingClientRect(), size = tip.getBoundingClientRect();
-          const left = Math.max(8, Math.min(rect.left, innerWidth - size.width - 8));
+          const panel = node.closest(".md-export-modal")?.getBoundingClientRect();
+          const right = Math.min(innerWidth - 8, panel ? panel.right - 16 : innerWidth);
+          const left = Math.max(8, Math.min(rect.left, right - size.width));
           const top = rect.bottom + size.height + 14 <= innerHeight ? rect.bottom + 6 : Math.max(8, rect.top - size.height - 6);
           tip.style.left = `${left}px`; tip.style.top = `${top}px`; node.setAttribute("aria-describedby", tip.id);
         };
@@ -17411,7 +17467,7 @@
         root.addEventListener("click", hide);
         window.addEventListener("scroll", hide, {capture:true,passive:true});
         window.addEventListener("resize", hide); window.addEventListener("blur", hide);
-        new MutationObserver(() => { if (anchor && (!anchor.isConnected || !appState.isSettingsOpen || appState.settingsTab !== "agents" || els.confirmScrim.classList.contains("open"))) hide(); }).observe(els.settingsScrim, {subtree:true,childList:true,attributes:true,attributeFilter:["class","hidden","aria-hidden"]});
+        new MutationObserver(() => { if (anchor && (!anchor.isConnected || !visible() || els.confirmScrim.classList.contains("open"))) hide(); }).observe(container, {subtree:true,childList:true,attributes:true,attributeFilter:["class","hidden","aria-hidden"]});
       }
 
       function renderNbskillAgentToolbar() {
@@ -18935,11 +18991,389 @@
         return value === "4-3" ? "4-3" : "16-9";
       }
 
+      const designDialog = document.getElementById("nutsDesign");
+      const designPicker = window.NutbookNutsPicker("nutsDesignSource", "nutsDesignSourceLabel");
+      let designSession;
+      designDialog.addEventListener("cancel", event => {
+        if (designSession?.saving) event.preventDefault();
+      });
+      designDialog.addEventListener("close", () => { if (!designDialog.open) designSession = null; });
+
+      async function openDesign(issue = null, drafts = []) {
+        const tab = getActiveTab();
+        if (!tab || designDialog.open || (issue ? tab.nutsIssueId !== issue.id : tab.preview?.fileType !== "markdown")) return;
+        const session = designSession = { saving: false };
+        const form = designDialog.querySelector("form");
+        const [cancel, submit] = form.querySelectorAll("footer button");
+        const status = form.querySelector('[role="status"]');
+        const title = form.elements.workTitle;
+        const goal = form.elements.goal;
+        const source = issue?.title || tab.item.fileName.replace(/\.(md|markdown)$/i, "");
+        const headline = issue ? nutsCopy("衍生 HTML 作品", "Create another HTML work") : nutsCopy("在 NUTS 中定制", "Design in NUTS");
+        designDialog.querySelector("h2").textContent = headline;
+        form.querySelector("label span").textContent = nutsCopy("作品名称", "Title");
+        title.value = source.slice(0, 140) + (issue ? nutsCopy(" · 新作品", " · New work") : " · HTML");
+        document.getElementById("nutsDesignSourceLabel").textContent = issue ? nutsCopy("使用素材", "Source") : nutsCopy("使用白板的规则和 Skill", "Board rules and Skills");
+        form.querySelector("label:last-of-type span").textContent = nutsCopy("想做成什么样？", "How should it look and work?");
+        goal.value = "";
+        goal.placeholder = nutsCopy("例如，做成可以切换参数的模型介绍，配色参考截图。", "For example, make the model interactive and use the screenshot’s palette.");
+        form.querySelector("p").textContent = nutsCopy("默认保留原文。需要改写时，请在目标里说明。下一步可粘贴截图和链接、拖入文件或引用资料库，再派给 Agent。", "The original wording is kept unless you request a rewrite. Add screenshots, links, files or library references in the new issue before assigning an Agent.");
+        cancel.title = cancel.textContent = t("actions.cancel");
+        submit.title = submit.textContent = nutsCopy("创建 HTML 议题", "Create HTML issue");
+        cancel.onclick = () => { if (!session.saving) designDialog.close(); };
+        submit.disabled = true;
+        status.textContent = "";
+        designPicker.setOptions([]);
+        designDialog.showModal();
+        goal.focus();
+        const active = () => designSession === session && designDialog.open && tab === getActiveTab();
+        try {
+          const choices = issue ? [
+            { value: "materials", label: nutsCopy("沿用议题素材", "Reuse issue materials") },
+            ...drafts.filter(d => !d.runtime_id).map(d => ({ value: String(d.version), label: nutsCopy(`第 ${d.version} 版 Markdown 正文`, `Markdown text · v${d.version}`) })),
+          ] : (await invoke("nuts_boards", { language: nutsCopy("zh-CN", "en-US") })).map(b => ({ value: b.id, label: b.name }));
+          if (!active()) return;
+          if (!choices.length) throw new Error(nutsCopy("请先在 NUTS 创建白板。", "Create a board in NUTS first."));
+          const initial = issue ? "materials" : nutsBoard.current();
+          designPicker.setOptions(choices, choices.some(c => c.value === initial) ? initial : choices[0].value, document.getElementById("nutsDesignSourceLabel").textContent);
+          submit.disabled = false;
+        } catch (error) {
+          if (active()) status.textContent = normalizeError(error);
+        }
+        form.onsubmit = async event => {
+          event.preventDefault();
+          if (submit.disabled || session.saving) return;
+          if (!active()) { designDialog.close(); return; }
+          if (!title.value.trim()) { title.focus(); return; }
+          const choice = designPicker.value;
+          const instruction = nutsCopy("制作离线 HTML。保留原文措辞、顺序和全部段落，除非用户明确要求改写或重组。", "Create offline HTML. Keep all original wording, order and paragraphs unless the user explicitly requests rewriting or restructuring.");
+          const args = {
+            title: title.value.trim(), boardId: issue ? issue.board_id || "default" : choice,
+            goal: [instruction, goal.value.trim()].filter(Boolean).join("\n"),
+            ...(issue ? { issueId: issue.id, version: choice === "materials" ? null : Number(choice) } : { itemId: tab.id }),
+          };
+          session.saving = true;
+          form.inert = true;
+          status.textContent = nutsCopy("正在创建议题…", "Creating issue…");
+          try {
+            if (!issue) args.expectedFileHash = tab.detail?.fileHash || await sha256Hex(tab.preview.raw || "");
+            if (!active()) return;
+            const id = await invoke("nuts_create_design", args);
+            if (!active()) {
+              if (designSession === session) designDialog.close();
+              showToast(nutsCopy("已创建 HTML 议题，可在 NUTS 查看。", "HTML issue created. Open NUTS to view it."));
+              return;
+            }
+            designDialog.close();
+            if (!issue) closeMarkdownExportDialog();
+            const created = (await invoke("nuts_list")).find(entry => entry.id === id);
+            if (tab === getActiveTab() && created) await activateNutsTab(created);
+            else showToast(nutsCopy("已创建 HTML 议题，可在 NUTS 查看。", "HTML issue created. Open NUTS to view it."));
+          } catch (error) {
+            const message = normalizeError(error).includes("NUTS_SOURCE_CHANGED")
+              ? nutsCopy("原文已变化，请重新打开文档后再试。", "The source changed. Reopen the document and try again.")
+              : normalizeError(error).includes("NUTS_EMPTY_MATERIALS")
+                ? nutsCopy("请先添加议题素材，或选择一版 Markdown 正文。", "Add materials or choose a Markdown version first.")
+                : normalizeError(error);
+            if (active()) status.textContent = message;
+            else showToast(message);
+          } finally {
+            session.saving = false;
+            form.inert = false;
+          }
+        };
+      }
+
+      function markdownHtmlPreferences() {
+        if (appState.exportHtmlMode === "reading") return appState.exportPreferences.reading;
+        const { aspectRatio, density, outputKind } = appState.exportPreferences.presentation;
+        return {
+          embedImages: true, codeCopy: false, outline: false, width: "standard",
+          aspectRatio: normalizePresentationAspectRatio(aspectRatio),
+          density: density === "concise" ? "master" : density === "detailed" ? "report" : density || "balanced",
+          outputKind
+        };
+      }
+
+      let exportLayout = null;
+      function cancelExportLayout() {
+        exportLayout?.picker?.destroy();
+        const key = exportLayout?.pending;
+        exportLayout = null;
+        if (key) void invoke("nuts_agent_cancel", { issueId: key }).catch(() => {});
+      }
+
+      function layoutKey() {
+        const tab = getActiveTab();
+        const kind = appState.exportActiveFormat === "html" ? appState.exportHtmlMode : appState.exportActiveFormat;
+        return JSON.stringify([tab?.id, tab?.detail?.fileHash, kind, appState.exportSelections[kind + "Template"], appState.exportPreferences[kind]]);
+      }
+
+      function currentLayoutPreferences() {
+        const advice = exportLayout?.signature === layoutKey() && exportLayout.tab === getActiveTab() ? exportLayout.advice : null;
+        return { pageBreaks: advice?.breakBefore || [], spacing: advice?.spacing || "original" };
+      }
+
+      function layoutOptions() {
+        const label = nutsCopy("AI 优化排版与分页", "AI layout and pagination");
+        return `<div class="html-export-option"><span>${label}</span>
+          ${exportPreferenceToggle(Boolean(exportLayout), "pagination", label, "data-layout-toggle", appState.exportInProgress)}</div>`;
+      }
+
+      const layoutProviderKey = "nutbook.markdownExport.provider";
+      function wireLayoutOptions() {
+        const toggle = els.exportScrim.querySelector("[data-layout-toggle]");
+        if (!toggle) return;
+        toggle.setAttribute("aria-expanded", String(Boolean(exportLayout)));
+        toggle.addEventListener("click", () => {
+          if (exportLayout) cancelExportLayout();
+          else {
+            exportLayout = { signature: layoutKey(), tab: getActiveTab() };
+            appState.markdownExportPreview = true;
+          }
+          renderMarkdownExportDialog();
+          els.exportScrim.querySelector("#mdLayoutDetails")?.scrollIntoView({ block: "nearest" });
+        });
+        if (!exportLayout) return;
+        const state = exportLayout;
+        const area = document.createElement("div");
+        area.className = "md-layout-details";
+        area.id = "mdLayoutDetails";
+        area.innerHTML = `<div class="md-layout-controls">
+            <span id="mdLayoutLabel">${nutsCopy("排版 Agent", "Layout Agent")}</span>
+            <div class="document-revision-provider"><div id="mdLayoutProvider"></div></div>
+          </div>
+          <div class="html-export-option-note" role="status" id="mdLayoutStatus"></div>`;
+        toggle.setAttribute("aria-controls", area.id);
+        toggle.closest(".html-export-option").append(area);
+        const status = area.querySelector("[role=status]");
+        const submit = els.exportScrim.querySelector("[data-export-submit]");
+        const normalLabel = submit.textContent;
+        const format = appState.exportActiveFormat.toUpperCase();
+        const optimizeLabel = nutsCopy(`优化并导出 ${format}`, `Optimize and export ${format}`);
+        const current = () => area.isConnected && state === exportLayout && state.tab === getActiveTab() && state.signature === layoutKey();
+        const remember = entry => {
+          state.provider = entry.value;
+          try { localStorage.setItem(layoutProviderKey, entry.value); } catch {}
+        };
+        const picker = state.picker = window.NutbookNutsPicker("mdLayoutProvider", "mdLayoutLabel", entry => {
+          remember(entry);
+          state.error = "";
+          state.paint();
+        });
+        picker.setOptions([], "", nutsCopy("检测中…", "Checking…"));
+        state.paint = () => {
+          if (!current()) return;
+          const busy = Boolean(state.pending || state.checking);
+          submit.disabled = busy || appState.exportInProgress || (!state.advice && (!state.packet || !picker.value));
+          submit.textContent = appState.exportInProgress ? normalLabel
+            : state.pending ? nutsCopy("正在优化…", "Optimizing…")
+            : state.checking ? nutsCopy("正在校验…", "Checking…")
+            : state.advice ? normalLabel : optimizeLabel;
+          els.exportScrim.querySelector("[data-md-preview]").disabled = busy || appState.exportInProgress;
+          const design = els.exportScrim.querySelector("[data-ai-design]");
+          if (design) design.disabled = busy;
+          area.querySelector(".md-layout-controls").hidden = busy || Boolean(state.advice);
+          if (state.checking) status.textContent = nutsCopy("正在检查排版结果…", "Checking the layout…");
+          else if (state.pending) status.textContent = nutsCopy("正在优化排版和分页，关闭开关可取消。", "Optimizing layout and pagination. Switch off to cancel.");
+          else if (state.advice) {
+            const changes = [];
+            if (state.advice.spacing !== "original") changes.push(state.advice.spacing === "compact" ? nutsCopy("收紧行距和段间距", "Tighter spacing") : nutsCopy("放宽行距和段间距", "Looser spacing"));
+            const count = state.advice.breakBefore.length;
+            if (count) changes.push(nutsCopy(`新增 ${count} 处分页`, `${count} added page breaks`));
+            status.textContent = changes.length ? changes.join(nutsCopy("，", ", ")) + nutsCopy("。关闭开关可撤销。", ". Switch off to undo.") : nutsCopy("建议保留原排版。", "Keep the original layout.");
+          } else {
+            status.textContent = state.error || (state.providers?.length === 0
+              ? nutsCopy("请在设置中连接 Agent，或关闭 AI 直接导出。", "Connect an Agent in Settings or switch off AI to export directly.")
+              : nutsCopy("导出时向所选 Agent 发送正文和排版信息。", "Export sends text and layout to this Agent."));
+          }
+        };
+        const populate = providers => {
+          if (!current()) return;
+          state.providers = providers;
+          let saved = state.provider;
+          try { saved ||= localStorage.getItem(layoutProviderKey); } catch {}
+          picker.setOptions(providers, saved, providers.length ? "" : nutsCopy("未连接", "Not connected"));
+          state.paint();
+        };
+        if (state.providers) populate(state.providers);
+        else nutsAgent.connectedProviders().then(populate);
+        state.optimize = async () => {
+          if (!current() || state.pending || !picker.selected || !state.packet) return;
+          appState.exportErrorMessage = "";
+          remember(picker.selected);
+          const key = "layout:" + crypto.randomUUID();
+          state.pending = key;
+          state.paint();
+          try {
+            const advice = await invoke("paginate_markdown_export", { packet: state.packet, provider: picker.value, key });
+            if (state !== exportLayout || state.tab !== getActiveTab() || state.signature !== layoutKey()) return;
+            state.pending = null;
+            if (!advice || !Array.isArray(advice.breakBefore) || !["original", "compact", "relaxed"].includes(advice.spacing)) throw Error("Invalid layout");
+            state.advice = advice;
+            state.checking = true;
+            appState.markdownExportPreview = true;
+            renderMarkdownExportDialog();
+          } catch (error) {
+            if (state !== exportLayout) return;
+            state.pending = null;
+            state.error = String(error).includes("AGENT_NOT_CONNECTED")
+              ? nutsCopy("Agent 已断开，请重新连接或选择其他 Agent。", "Reconnect or choose another Agent.")
+              : nutsCopy("优化失败，未导出。请重试或关闭 AI 直接导出。", "Export stopped. Retry or switch off AI to export directly.");
+            state.paint();
+          }
+        };
+        state.paint();
+      }
+
+      function inspectExportPages(host, frame, kind, preferences, blocks, margin) {
+        const doc = frame.contentDocument;
+        const slides = [...doc.querySelectorAll(".deck > .slide")];
+        const state = exportLayout;
+        let rendered = [];
+        if (kind === "presentation" && !slides.length) throw Error("No slides");
+        if (kind === "presentation" && slides.length) {
+          const pager = document.createElement("div");
+          pager.className = "html-export-pager";
+          pager.innerHTML = `<button type="button" aria-label="${t("htmlExport.previousPage")}">‹</button><span></span><button type="button" aria-label="${t("htmlExport.nextPage")}">›</button>`;
+          host.nextElementSibling.replaceChildren(pager);
+          const [prev, next] = pager.querySelectorAll("button");
+          let page = 0;
+          const show = index => {
+            slides[page].classList.remove("is-active");
+            page = index;
+            slides[page].classList.add("is-active");
+            prev.disabled = page === 0;
+            next.disabled = page === slides.length-1;
+            pager.querySelector("span").textContent = `${page+1} / ${slides.length}`;
+          };
+          prev.onclick = () => show(page-1);
+          next.onclick = () => show(page+1);
+          show(0);
+          rendered = slides.map(el => {
+            const content = el.cloneNode(true);
+            content.querySelectorAll(".deck-footer").forEach(node => node.remove());
+            return { text: content.textContent.trim().slice(0, 240),
+              overflow: el.scrollHeight > el.clientHeight + 2 || el.scrollWidth > el.clientWidth + 2 };
+          });
+        }
+        if (!state || state.tab !== getActiveTab()) return;
+        if (kind === "pdf") {
+          const elements = [...doc.querySelectorAll("main.page article:first-of-type > *")];
+          blocks = elements.map((el, i) => ({
+            id: i+1, type: el.tagName, text: el.textContent, height: el.offsetHeight,
+            top: el.offsetTop, canBreak: i > 0 && !/^H[1-6]$/.test(elements[i-1].tagName)
+          }));
+          rendered = { pageHeight: frame.clientHeight - 2 * margin * 96 / 25.4 };
+        }
+        if (state.checking) {
+          state.checking = false;
+          if (kind === "presentation" && rendered.some(page => page.overflow)) {
+            state.advice = null;
+            state.error = nutsCopy("检测到溢出，已恢复原排版。", "Overflow detected. Original layout restored.");
+            renderMarkdownExportDialog();
+            return;
+          }
+          // Consume this submission once. Reopening the preview after a cancelled
+          // save must not start another export or send the document again.
+          if (state.signature === layoutKey() && state === exportLayout && host.isConnected) {
+            void exportActiveMarkdownSelectedFormat();
+          }
+          return;
+        }
+        if (!state.advice && !state.pending) {
+          if (blocks.length) state.packet = { kind, preferences, blocks, rendered };
+          else state.error = nutsCopy("没有可调整的正文。", "No body text to format.");
+        }
+        state.paint();
+      }
+
+      function scheduleMarkdownPreview(host) {
+        const tab = getActiveTab();
+        const format = appState.exportActiveFormat;
+        const kind = format === "html" ? appState.exportHtmlMode : format;
+        const template = appState.exportSelections[kind + "Template"];
+        const preferences = { ...(format === "html" ? markdownHtmlPreferences() : appState.exportPreferences[kind]) };
+        const current = () => host.isConnected && getActiveTab() === tab && appState.exportDialogOpen;
+        setTimeout(async () => {
+          if (!current()) return;
+          try {
+            const request = { itemId: tab.id, template, preferences, ...currentLayoutPreferences(),
+              expectedFileHash: tab.detail?.fileHash || await sha256Hex(tab.preview.raw || ""),
+              expectedModifiedAt: tab.detail?.modifiedAt || tab.item?.modifiedAt || null };
+            if (!current()) return;
+            const { html, blocks } = await invoke("preview_markdown_export", { payload: { format, request } });
+            if (!current()) return;
+            if (typeof html !== "string" || !html) throw Error();
+            const slide = kind === "presentation";
+            const pdf = kind === "pdf";
+            const landscape = template === "report";
+            const margin = ({ compact: 10, wide: 24 })[preferences.margin] || 16;
+            const width = pdf ? (landscape ? 297 : 210) * 96 / 25.4 : kind === "image" ? preferences.width : 1280;
+            // A portrait first screen keeps the same apparent type size at every PNG resolution.
+            const height = kind === "image" ? width * 1.25
+              : pdf ? (landscape ? 210 : 297) * 96 / 25.4 : slide && preferences.aspectRatio === "4-3" ? 960 : 720;
+            const frame = document.createElement("iframe");
+            frame.setAttribute("sandbox", "allow-same-origin");
+            frame.tabIndex = -1;
+            frame.title = nutsCopy("导出预览", "Export preview");
+            frame.width = Math.round(width);
+            frame.height = Math.round(height);
+            // Keep author content inert. Never execute the exported runtime or fetch remote resources.
+            const source = document.createElement("template");
+            source.innerHTML = html;
+            source.content.querySelectorAll("script,iframe,object,embed,meta,base,link,frame").forEach(e => e.remove());
+            const style = document.createElement("style");
+            style.textContent = "html,body{overflow:hidden!important}*,*::before,*::after{animation:none!important;transition:none!important}" +
+              (pdf ? `html{padding:${margin}mm!important;box-sizing:border-box}.pdf-cover-page{min-height:calc(100vh - ${margin*2}mm)!important}` : "") +
+              (slide ? ".presentation-controls{display:none!important}.slide.is-active .fragment{opacity:1!important;transform:none!important}" : "");
+            if (pdf) source.content.querySelectorAll("style").forEach(el => {
+              el.textContent = el.textContent.replace(/@media print\s*\{/g, "@media all {");
+            });
+            source.content.append(style);
+            frame.srcdoc = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'"><body class="${pdf ? 'pdf-export ' + (preferences.coverAndToc ? 'pdf-cover-toc' : 'pdf-no-cover-toc') : ''}">${source.innerHTML}`;
+            await new Promise((resolve, reject) => {
+              const timeout = setTimeout(reject, 10000);
+              frame.addEventListener("load", () => { clearTimeout(timeout); resolve(); }, { once: true });
+              host.replaceChildren(frame);
+            });
+            if (!current()) return;
+            inspectExportPages(host, frame, kind, preferences, blocks, margin);
+            const fit = () => {
+              const scale = Math.min(host.clientWidth / width, host.clientHeight / height);
+              frame.style.transform = `scale(${scale})`;
+            };
+            fit();
+            const resize = new ResizeObserver(() => host.isConnected ? fit() : resize.disconnect());
+            resize.observe(host);
+          } catch {
+            if (current() && exportLayout?.checking) {
+              exportLayout.checking = false;
+              exportLayout.advice = null;
+              exportLayout.error = nutsCopy("排版校验失败，已恢复原排版。", "Layout check failed. Original layout restored.");
+              renderMarkdownExportDialog();
+              return;
+            }
+            if (current()) {
+              host.textContent = nutsCopy("预览失败，请重新打开导出中心。", "Preview unavailable. Reopen the export center.");
+              if (exportLayout) {
+                exportLayout.packet = null;
+                exportLayout.error = nutsCopy("未获取到排版信息。", "Layout information is unavailable.");
+                exportLayout.paint();
+              }
+            }
+          }
+        }, 180);
+      }
+
       function renderMarkdownExportDialogV2() {
+        if (exportLayout && (exportLayout.tab !== getActiveTab() || exportLayout.signature !== layoutKey())) cancelExportLayout();
+        else exportLayout?.picker?.destroy();
         const isHtml = appState.exportActiveFormat === "html";
         const isPdf = appState.exportActiveFormat === "pdf";
         const isImage = appState.exportActiveFormat === "image";
         const isReading = appState.exportHtmlMode === "reading";
+        const preview = Boolean(appState.markdownExportPreview);
         const expanded = Boolean(appState.exportExpandedTemplates);
         const readingPreferences = appState.exportPreferences.reading;
         const presentationPreferences = appState.exportPreferences.presentation;
@@ -18954,7 +19388,7 @@
           ? '<path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M16 3h3a2 2 0 0 1 2 2v3"></path><path d="M8 21H5a2 2 0 0 1-2-2v-3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path><path d="M8 12h8"></path>'
           : '<path d="M8 3H5a2 2 0 0 0-2 2v3"></path><path d="M16 3h3a2 2 0 0 1 2 2v3"></path><path d="M8 21H5a2 2 0 0 1-2-2v-3"></path><path d="M16 21h3a2 2 0 0 0 2-2v-3"></path>';
         const templateCardsFor = (templates, selectedTemplate) => templates.map(([id, name, desc, tone]) => `
-          <button class="export-template-preview-card ${selectedTemplate === id ? "active" : ""}" type="button" data-export-template-choice="${escapeAttribute(id)}">
+          <button class="export-template-preview-card ${selectedTemplate === id ? "active" : ""}" type="button" title="${escapeAttribute(name)}" aria-pressed="${selectedTemplate === id}" data-export-template-choice="${escapeAttribute(id)}">
             <div class="export-template-preview ${tone}">
               <div class="export-template-outline"></div>
               <div><span class="export-preview-title">NUTBOOK</span><span class="export-preview-line"></span><span class="export-preview-line" style="width:78%"></span><span class="export-preview-quote"></span></div>
@@ -18968,36 +19402,48 @@
             <div class="export-template-card-body"><strong>${escapeHtml(t("markdown.moreTemplates"))}</strong></div>
             <span class="export-template-placeholder-tooltip" aria-hidden="true">${escapeHtml(t("markdown.moreTemplatesComingSoon"))}</span>
           </div>` : "";
+        const previewTitle = preview ? nutsCopy("返回模板", "Back to templates") : nutsCopy("预览", "Preview");
+        const previewIcon = preview
+          ? '<path d="m10 6-6 6 6 6M4 12h16"></path>'
+          : '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"></path><circle cx="12" cy="12" r="3"></circle>';
+        const headingButton = (attribute, label, icon) => `
+          <button class="export-icon-button" type="button" ${attribute} aria-label="${escapeAttribute(label)}" data-tooltip="${escapeAttribute(label)}">
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${icon}</svg>
+          </button>`;
         const templateHeading = (title) => `
           <div class="export-template-heading">
-            <div><div class="export-panel-title">${escapeHtml(title)}</div></div>
-            <button class="export-icon-button" type="button" data-export-toggle-templates aria-label="${escapeAttribute(toggleTitle)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${toggleIcon}</svg><span class="export-tooltip">${escapeHtml(toggleTitle)}</span></button>
+            <div class="export-panel-title">${preview ? nutsCopy("预览", "Preview") :
+              escapeHtml(title) + `<span class="md-template-hint">${nutsCopy("双击模板预览", "Double-click to preview")}</span>`}</div>
+            ${headingButton("data-md-preview", previewTitle, previewIcon)}
+            ${preview ? "" : headingButton("data-export-toggle-templates", toggleTitle, toggleIcon)}
           </div>`;
+        const previewArea = `<div class="md-preview" role="status">${nutsCopy("正在生成预览…", "Preparing preview…")}</div>
+          <div class="html-export-option-note">${isPdf ? nutsCopy("A4 首页预览，分页和页码以导出的 PDF 为准。", "A4 first page preview. Pagination and page numbers may differ.") : isHtml && !isReading ? nutsCopy("演示封面预览", "Presentation cover preview") : nutsCopy("首屏预览", "First screen preview")}</div>`;
         const preferenceToggle = (key, labelKey) => `
-          <div class="export-preference-row">
+          <div class="html-export-option">
             <span>${escapeHtml(t(`markdown.${labelKey}`))}</span>
-            <button class="preference-toggle ${readingPreferences[key] ? "active" : ""}" type="button" data-reading-pref-toggle="${key}" aria-label="${escapeAttribute(t(`markdown.${labelKey}`))}" aria-pressed="${readingPreferences[key] ? "true" : "false"}"></button>
+            ${exportPreferenceToggle(readingPreferences[key], key, t(`markdown.${labelKey}`), "data-reading-pref-toggle")}
           </div>`;
         const widthButton = (value, labelKey, tipKey) => {
           const tip = t(`markdown.${tipKey}`);
-          return `<button class="export-segment ${readingPreferences.width === value ? "active" : ""}" type="button" data-reading-width="${value}" aria-label="${escapeAttribute(`${t(`markdown.${labelKey}`)}：${tip}`)}">${escapeHtml(t(`markdown.${labelKey}`))}<span class="export-tooltip">${escapeHtml(tip)}</span></button>`;
+          return `<button aria-pressed="${readingPreferences.width === value}" data-tooltip="${escapeAttribute(tip)}" type="button" data-reading-width="${value}" aria-label="${escapeAttribute(`${t(`markdown.${labelKey}`)}：${tip}`)}">${escapeHtml(t(`markdown.${labelKey}`))}</button>`;
         };
         const segmentButton = (value, labelKey, tipKey, activeValue, dataAttribute) => {
           const tip = t(`markdown.${tipKey}`);
-          return `<button class="export-segment ${activeValue === value ? "active" : ""}" type="button" ${dataAttribute}="${escapeAttribute(value)}" aria-label="${escapeAttribute(`${t(`markdown.${labelKey}`)}：${tip}`)}">${escapeHtml(t(`markdown.${labelKey}`))}<span class="export-tooltip">${escapeHtml(tip)}</span></button>`;
+          return `<button aria-pressed="${activeValue === value}" data-tooltip="${escapeAttribute(tip)}" type="button" ${dataAttribute}="${escapeAttribute(value)}" aria-label="${escapeAttribute(`${t(`markdown.${labelKey}`)}：${tip}`)}">${escapeHtml(t(`markdown.${labelKey}`))}</button>`;
         };
         const normalizedPresentationDensity = presentationPreferences.density === "concise" ? "master" : presentationPreferences.density === "detailed" ? "report" : (presentationPreferences.density || "balanced");
         const densityButton = (value, labelKey, tipKey) => {
           const tip = t(`markdown.${tipKey}`);
-          return `<button class="export-density-option ${normalizedPresentationDensity === value ? "active" : ""}" type="button" data-presentation-density="${escapeAttribute(value)}" aria-label="${escapeAttribute(`${t(`markdown.${labelKey}`)}：${tip}`)}">${escapeHtml(t(`markdown.${labelKey}`))}<span class="export-tooltip">${escapeHtml(tip)}</span></button>`;
+          return `<button aria-pressed="${normalizedPresentationDensity === value}" data-tooltip="${escapeAttribute(tip)}" type="button" data-presentation-density="${escapeAttribute(value)}" aria-label="${escapeAttribute(`${t(`markdown.${labelKey}`)}：${tip}`)}">${escapeHtml(t(`markdown.${labelKey}`))}</button>`;
         };
         const readingPanel = `
           <aside class="export-preference-panel"><div class="export-panel-title">${escapeHtml(t("markdown.exportPreferences"))}</div>
-            <div class="export-preferences">
+            <div class="html-export-options">
               ${preferenceToggle("embedImages", "embedLocalImages")}
               ${preferenceToggle("codeCopy", "codeCopyButton")}
               ${preferenceToggle("outline", "embedOutline")}
-              <div class="export-preference-group"><div class="export-label">${escapeHtml(t("markdown.pageWidth"))}</div><div class="export-segment-grid three">
+              <div class="html-export-option"><div>${escapeHtml(t("markdown.pageWidth"))}</div><div class="html-export-scale">
                 ${widthButton("compact", "compact", "compactWidthTip")}${widthButton("standard", "standard", "standardWidthTip")}${widthButton("wide", "wide", "wideWidthTip")}
               </div></div>
             </div>
@@ -19008,16 +19454,17 @@
         const htmlTemplateCards = templateCardsFor(htmlTemplates, isReading ? appState.exportSelections.readingTemplate : appState.exportSelections.presentationTemplate);
         const presentationPanel = `
           <aside class="export-preference-panel compact"><div class="export-panel-title">${escapeHtml(t("markdown.exportPreferences"))}</div>
-            <div class="export-preferences">
-              <div class="export-preference-group"><div class="export-label">${escapeHtml(t("markdown.aspectRatio"))}</div><div class="export-segment-grid two">
+            <div class="html-export-options">
+              <div class="html-export-option"><div>${escapeHtml(t("markdown.aspectRatio"))}</div><div class="html-export-scale">
                 ${[["16-9","aspectWide","aspectWideTip"],["4-3","aspectClassic","aspectClassicTip"]].map(([value, labelKey, tipKey]) => segmentButton(value, labelKey, tipKey, presentationPreferences.aspectRatio, "data-presentation-aspect")).join("")}
               </div></div>
-              <div class="export-preference-group"><div class="export-label">${escapeHtml(t("markdown.contentDensity"))}</div><div class="export-density-picker">
+              <div class="html-export-option"><div>${escapeHtml(t("markdown.contentDensity"))}</div><div class="html-export-scale">
                 ${densityButton("master", "densityMaster", "densityMasterTip")}${densityButton("balanced", "densityBalanced", "densityBalancedTip")}${densityButton("report", "densityReport", "densityReportTip")}
               </div></div>
-              <div class="export-preference-group"><div class="export-label">${escapeHtml(t("markdown.outputKind"))}</div><div class="export-segment-grid three">
+              <div class="html-export-option"><div>${escapeHtml(t("markdown.outputKind"))}</div><div class="html-export-scale">
                 ${[["static","staticHtml","staticHtmlTip"],["dynamic","dynamicHtml","dynamicHtmlTip"],["motion-editable","motionEditableHtml","motionEditableHtmlTip"]].map(([value, labelKey, tipKey]) => segmentButton(value, labelKey, tipKey, presentationPreferences.outputKind, "data-presentation-output")).join("")}
               </div></div>
+              ${layoutOptions()}
             </div>
           </aside>`;
         const htmlPanel = `
@@ -19025,12 +19472,12 @@
           <section class="export-section export-panel-grid">
             <div>
               ${templateHeading(isReading ? t("markdown.readingHtmlTemplates") : t("markdown.presentationHtmlTemplates"))}
-              <div class="export-template-scroll"><div class="export-template-grid-v2">${htmlTemplateCards}${moreTemplatePlaceholder}</div></div>
+              ${preview ? previewArea : `<div class="export-template-scroll"><div class="export-template-grid-v2">${htmlTemplateCards}${moreTemplatePlaceholder}</div></div>`}
             </div>
             ${isReading ? readingPanel : presentationPanel}
           </section>`;
         const prefToggle = (active, key, labelKey, dataAttribute) =>
-          `<div class="export-preference-row"><span>${escapeHtml(t(`markdown.${labelKey}`))}</span>
+          `<div class="html-export-option"><span>${escapeHtml(t(`markdown.${labelKey}`))}</span>
             ${exportPreferenceToggle(active, key, t(`markdown.${labelKey}`), dataAttribute)}</div>`;
         const engineStatus = `<div class="export-engine-status ${engineReady ? "ready" : "warn"}">${escapeHtml(engineReady ? t("markdown.exportEngineReady") : t("markdown.exportEngineUnavailable"))}</div>`;
         const pdfTemplates = [
@@ -19041,26 +19488,27 @@
           <section class="export-section export-panel-grid">
             <div>
               ${templateHeading(t("markdown.pdfTemplates"))}
-              <div class="export-template-scroll"><div class="export-template-grid-v2">${templateCardsFor(pdfTemplates, appState.exportSelections.pdfTemplate)}${moreTemplatePlaceholder}</div></div>
+              ${preview ? previewArea : `<div class="export-template-scroll"><div class="export-template-grid-v2">${templateCardsFor(pdfTemplates, appState.exportSelections.pdfTemplate)}${moreTemplatePlaceholder}</div></div>`}
             </div>
             <aside class="export-preference-panel"><div class="export-panel-title">${escapeHtml(t("markdown.exportPreferences"))}</div>
-              <div class="export-preferences">
-                <div class="export-preference-group"><div class="export-label">${escapeHtml(t("markdown.pageMargin"))}</div><div class="export-segment-grid three">
+              <div class="html-export-options">
+                <div class="html-export-option"><div>${escapeHtml(t("markdown.pageMargin"))}</div><div class="html-export-scale">
                   ${[["compact","narrowMargin","compactMarginTip"],["standard","standard","standardMarginTip"],["wide","wideMargin","wideMarginTip"]].map(([value, labelKey, tipKey]) => segmentButton(value, labelKey, tipKey, pdfPreferences.margin, "data-pdf-margin")).join("")}
                 </div></div>
                 ${prefToggle(pdfPreferences.coverAndToc, "coverAndToc", "coverAndToc", "data-pdf-toggle")}
                 ${prefToggle(pdfPreferences.pageNumbers, "pageNumbers", "pageNumbers", "data-pdf-toggle")}
+                ${layoutOptions()}
               </div>
               ${engineStatus}
             </aside>
           </section>`;
         const imageWidthButton = (value) => {
           const tip = t(`markdown.imageWidth${value}Tip`);
-          return `<button class="export-segment ${imagePreferences.width === value ? "active" : ""}" type="button" data-image-width="${value}" aria-label="${escapeAttribute(`${value}：${tip}`)}">${value}<span class="export-tooltip">${escapeHtml(tip)}</span></button>`;
+          return `<button aria-pressed="${imagePreferences.width === value}" data-tooltip="${escapeAttribute(tip)}" type="button" data-image-width="${value}" aria-label="${escapeAttribute(`${value}：${tip}`)}">${value}</button>`;
         };
         const imageQualityButton = (value, labelKey, tipKey) => {
           const tip = t(`markdown.${tipKey}`);
-          return `<button class="export-segment ${imagePreferences.quality === value ? "active" : ""}" type="button" data-image-quality="${value}" aria-label="${escapeAttribute(`${t(`markdown.${labelKey}`)}：${tip}`)}">${escapeHtml(t(`markdown.${labelKey}`))}<span class="export-tooltip">${escapeHtml(tip)}</span></button>`;
+          return `<button aria-pressed="${imagePreferences.quality === value}" data-tooltip="${escapeAttribute(tip)}" type="button" data-image-quality="${value}" aria-label="${escapeAttribute(`${t(`markdown.${labelKey}`)}：${tip}`)}">${escapeHtml(t(`markdown.${labelKey}`))}</button>`;
         };
         const imageTemplates = [
           ["light", t("markdown.imageLight"), t("markdown.imageLightDescription"), "light"],
@@ -19070,14 +19518,14 @@
           <section class="export-section export-panel-grid">
             <div>
               ${templateHeading(t("markdown.imageTemplates"))}
-              <div class="export-template-scroll"><div class="export-template-grid-v2">${templateCardsFor(imageTemplates, appState.exportSelections.imageTemplate)}${moreTemplatePlaceholder}</div></div>
+              ${preview ? previewArea : `<div class="export-template-scroll"><div class="export-template-grid-v2">${templateCardsFor(imageTemplates, appState.exportSelections.imageTemplate)}${moreTemplatePlaceholder}</div></div>`}
             </div>
             <aside class="export-preference-panel"><div class="export-panel-title">${escapeHtml(t("markdown.exportPreferences"))}</div>
-              <div class="export-preferences">
-                <div class="export-preference-group"><div class="export-label">${escapeHtml(t("markdown.imageWidth"))}</div><div class="export-segment-grid three">
+              <div class="html-export-options">
+                <div class="html-export-option"><div>${escapeHtml(t("markdown.imageWidth"))}</div><div class="html-export-scale">
                   ${[800,1080,1440].map(imageWidthButton).join("")}
                 </div></div>
-                <div class="export-preference-group"><div class="export-label">${escapeHtml(t("markdown.imageQuality"))}</div><div class="export-segment-grid two">
+                <div class="html-export-option"><div>${escapeHtml(t("markdown.imageQuality"))}</div><div class="html-export-scale">
                   ${imageQualityButton("standard", "imageStandardQuality", "imageStandardQualityTip")}${imageQualityButton("high", "imageHighQuality", "imageHighQualityTip")}
                 </div></div>
               </div>
@@ -19096,38 +19544,95 @@
         const splitPrompt = appState.exportPendingLongImageSplitPayload
           ? `<div class="export-split-prompt" role="alert"><span class="export-split-prompt-icon">!</span><span>${escapeHtml(t("markdown.exportLongImageSplitPrompt"))}</span></div>`
           : "";
+        const regularActions = `<button class="export-action-button" type="button" data-export-cancel ${appState.exportInProgress ? "disabled" : ""}>${escapeHtml(t("actions.cancel"))}</button><button class="export-action-button primary" type="button" data-export-submit ${canExport ? "" : "disabled"}>${escapeHtml(exportLabel)}</button>`;
         const actionButtons = appState.exportPendingLongImageSplitPayload
           ? `<button class="export-action-button" type="button" data-export-split-cancel>${escapeHtml(t("actions.cancel"))}</button><button class="export-action-button primary" type="button" data-export-split-confirm>${escapeHtml(t("markdown.exportLongImageSplitConfirm"))}</button>`
-          : `<button class="export-action-button" type="button" data-export-cancel ${appState.exportInProgress ? "disabled" : ""}>${escapeHtml(t("actions.cancel"))}</button><button class="export-action-button primary" type="button" data-export-submit ${canExport ? "" : "disabled"}>${escapeHtml(exportLabel)}</button>`;
+          : regularActions;
         els.exportScrim.innerHTML = `
-          <div class="export-modal ${expanded ? "expanded" : ""}" role="dialog" aria-modal="true" aria-labelledby="markdownExportTitle">
+          <div class="export-modal md-export-modal ${expanded ? "expanded" : ""}" role="dialog" aria-modal="true" aria-labelledby="markdownExportTitle">
             <div class="export-header"><div><h3 id="markdownExportTitle" class="export-title">${escapeHtml(t("markdown.exportDialogTitle"))}</h3></div><button class="export-close" type="button" data-export-cancel aria-label="${escapeAttribute(t("markdown.closeExportDialog"))}">×</button></div>
             <div class="settings-tabbar export-format-tabbar">${tab("html", "HTML")}${tab("pdf", "PDF")}${tab("image", t("markdown.exportLongImage"))}</div>
             ${activePanel}
             ${exportErrorBanner}
             ${splitPrompt}
             <div class="export-actions">
+              ${isHtml && !appState.exportInProgress && !appState.exportPendingLongImageSplitPayload ? `<button type="button" class="export-action-button" style="margin-right:auto" data-ai-design>${nutsCopy("在 NUTS 中定制", "Design in NUTS")}</button>` : ""}
               ${actionButtons}
             </div>
           </div>`;
+        els.exportScrim.querySelector("[data-md-preview]").addEventListener("click", () => {
+          if (exportLayout?.pending || exportLayout?.checking) return;
+          if (preview && exportLayout && !exportLayout.packet && !exportLayout.advice) cancelExportLayout();
+          appState.markdownExportPreview = !preview;
+          renderMarkdownExportDialog();
+          els.exportScrim.querySelector(".export-panel-grid").scrollTop = 0;
+          els.exportScrim.querySelector("[data-md-preview]")?.focus({ preventScroll: true });
+        });
+        const toggleTips = {
+          embedImages: nutsCopy("把本地图片嵌入 HTML，离线打开也能显示。", "Embed local images for offline viewing."),
+          codeCopy: nutsCopy("在代码块旁显示复制按钮。", "Show a copy button on code blocks."),
+          outline: nutsCopy("根据标题生成可跳转的文档大纲。", "Build a navigable outline from headings."),
+          coverAndToc: nutsCopy("在正文前添加标题封面和目录。", "Add a title page and table of contents."),
+          pageNumbers: nutsCopy("在 PDF 正文页脚显示页码。", "Show page numbers in PDF footers."),
+          pagination: nutsCopy("由 Agent 调整分页、行距和段间距，保留原文。", "Adjust page breaks, line height and paragraph spacing without rewriting.")
+        };
+        els.exportScrim.querySelectorAll(".preference-toggle").forEach(button => {
+          const key = button.dataset.readingPrefToggle || button.dataset.pdfToggle || button.dataset.layoutToggle;
+          if (toggleTips[key]) {
+            button.removeAttribute("title");
+            button.dataset.tooltip = toggleTips[key];
+          }
+        });
+        wireLayoutOptions();
+        if (appState.exportInProgress) {
+          els.exportScrim.querySelectorAll(".export-panel-grid button, .export-format-tabbar button, .export-subtabs button").forEach(button => button.disabled = true);
+        }
+        if (preview) scheduleMarkdownPreview(els.exportScrim.querySelector(".md-preview"));
         els.exportScrim.querySelectorAll("[data-export-cancel]").forEach((node) => node.addEventListener("click", closeMarkdownExportDialog));
+        els.exportScrim.querySelector("[data-ai-design]")?.addEventListener("click", () => {
+          if (!appState.exportInProgress) openDesign();
+        });
         els.exportScrim.querySelector("[data-export-submit]")?.addEventListener("click", exportActiveMarkdownSelectedFormat);
         els.exportScrim.querySelector("[data-export-split-cancel]")?.addEventListener("click", () => { appState.exportPendingLongImageSplitPayload = null; renderMarkdownExportDialog(); });
         els.exportScrim.querySelector("[data-export-split-confirm]")?.addEventListener("click", exportPendingMarkdownLongImageSplit);
         els.exportScrim.querySelectorAll("[data-export-format]").forEach((node) => node.addEventListener("click", () => { appState.exportErrorMessage = ""; appState.exportPendingLongImageSplitPayload = null; appState.exportActiveFormat = node.dataset.exportFormat || "html"; renderMarkdownExportDialog(); }));
         els.exportScrim.querySelectorAll("[data-export-html-mode]").forEach((node) => node.addEventListener("click", () => { appState.exportErrorMessage = ""; appState.exportPendingLongImageSplitPayload = null; appState.exportHtmlMode = node.dataset.exportHtmlMode || "reading"; renderMarkdownExportDialog(); }));
         els.exportScrim.querySelector("[data-export-toggle-templates]")?.addEventListener("click", () => { appState.exportErrorMessage = ""; appState.exportPendingLongImageSplitPayload = null; appState.exportExpandedTemplates = !appState.exportExpandedTemplates; renderMarkdownExportDialog(); });
-        els.exportScrim.querySelectorAll("[data-export-template-choice]").forEach((node) => node.addEventListener("click", () => {
-          const value = node.dataset.exportTemplateChoice;
-          if (!value) return;
-          if (appState.exportActiveFormat === "pdf") appState.exportSelections.pdfTemplate = value;
-          else if (appState.exportActiveFormat === "image") appState.exportSelections.imageTemplate = value;
-          else if (appState.exportHtmlMode === "reading") appState.exportSelections.readingTemplate = value;
-          else appState.exportSelections.presentationTemplate = value;
-          appState.exportErrorMessage = "";
-          appState.exportPendingLongImageSplitPayload = null;
-          renderMarkdownExportDialog();
-        }));
+        const cards = els.exportScrim.querySelectorAll("[data-export-template-choice]");
+        cards.forEach(node => {
+          node.addEventListener("click", () => {
+            const kind = isHtml ? appState.exportHtmlMode : appState.exportActiveFormat;
+            appState.exportSelections[kind + "Template"] = node.dataset.exportTemplateChoice;
+            // Keep the clicked element mounted for the browser's native dblclick.
+            cards.forEach(card => {
+              card.classList.toggle("active", card === node);
+              card.setAttribute("aria-pressed", String(card === node));
+            });
+            appState.exportErrorMessage = "";
+            els.exportScrim.querySelector(".export-error-banner")?.remove();
+            if (exportLayout && exportLayout.signature !== layoutKey()) {
+              cancelExportLayout();
+              els.exportScrim.querySelector("#mdLayoutDetails")?.remove();
+              const toggle = els.exportScrim.querySelector("[data-layout-toggle]");
+              toggle.classList.remove("active");
+              toggle.setAttribute("aria-pressed", "false");
+              toggle.setAttribute("aria-expanded", "false");
+              toggle.removeAttribute("aria-controls");
+              const submit = els.exportScrim.querySelector("[data-export-submit]");
+              submit.textContent = exportLabel;
+              submit.disabled = !canExport;
+            }
+            if (appState.exportPendingLongImageSplitPayload) {
+              appState.exportPendingLongImageSplitPayload = null;
+              els.exportScrim.querySelector(".export-split-prompt")?.remove();
+              const footer = els.exportScrim.querySelector(".export-actions");
+              footer.innerHTML = regularActions;
+              footer.querySelector("[data-export-cancel]").onclick = closeMarkdownExportDialog;
+              footer.querySelector("[data-export-submit]").onclick = exportActiveMarkdownSelectedFormat;
+            }
+          });
+          node.addEventListener("dblclick", () => els.exportScrim.querySelector("[data-md-preview]")?.click());
+        });
         els.exportScrim.querySelectorAll("[data-reading-pref-toggle]").forEach((node) => node.addEventListener("click", () => {
           const key = node.dataset.readingPrefToggle;
           if (!key) return;
@@ -19156,10 +19661,20 @@
         els.exportScrim.classList.toggle("open", Boolean(appState.exportDialogOpen));
         els.exportScrim.setAttribute("aria-hidden", appState.exportDialogOpen ? "false" : "true");
         if (!appState.exportDialogOpen) {
+          cancelExportLayout();
           els.exportScrim.innerHTML = "";
           return;
         }
+        // Rebuilding a preference must not send a scrolled panel back to the top.
+        const format = els.exportScrim.querySelector("[data-export-format].active")?.dataset.exportFormat;
+        const mode = els.exportScrim.querySelector("[data-export-html-mode].active")?.dataset.exportHtmlMode;
+        const samePanel = format === appState.exportActiveFormat && (!mode || mode === appState.exportHtmlMode);
+        const scroll = samePanel ? [".export-panel-grid", ".export-preference-panel"].map(selector =>
+          [selector, els.exportScrim.querySelector(selector)?.scrollTop]) : [];
         renderMarkdownExportDialogV2();
+        for (const [selector, top] of scroll) {
+          if (top) els.exportScrim.querySelector(selector).scrollTop = top;
+        }
       }
 
       function renderSettingsAgentProjectContent() {
@@ -26100,6 +26615,7 @@
         if (appState.htmlExport !== current || !current.suspended) return;
         const scrim = els.htmlExportScrim;
         const info = current.info;
+        const webPage = Boolean(info?.document);
         const format = current.format;
         const busy = Boolean(current.job) || current.starting;
         const progress = current.progress;
@@ -26118,11 +26634,11 @@
             ? row("htmlExport.body", t("htmlExport.pptxText"))
               + row("htmlExport.pictures", t("htmlExport.pptxPictures"))
               + row("htmlExport.background", t("htmlExport.pptxBackground"))
-            : row("htmlExport.pagination", t("htmlExport.pdfPagination"))
+            : row("htmlExport.pagination", t(!info || webPage ? "htmlExport.webPagination" : "htmlExport.pdfPagination"))
               + toggle("htmlExport.allowCopy", "allowCopy")
               + toggle("htmlExport.allowEdit", "allowEdit");
         const options = `<div class="html-export-options">${details}</div>`
-          + (format === "png" ? note(parts > 1 ? "htmlExport.split" : "htmlExport.pngNote")
+          + (format === "png" ? note(webPage ? "htmlExport.webImage" : parts > 1 ? "htmlExport.split" : "htmlExport.pngNote")
             : format === "pptx" ? note("htmlExport.pptxNote") : note("htmlExport.pdfNote"));
         const progressText = current.cancelling ? t("htmlExport.cancelling")
           : progress ? (progress.page < progress.total ? t("htmlExport.progress").replace("{page}", progress.page + 1).replace("{total}", progress.total) : t("htmlExport.printing"))
@@ -26138,7 +26654,7 @@
         const page = current.page;
         const preview = current.previews.get(page);
         const next = format === "png" ? current.previews.get(page + 1) : null;
-        const previewImage = slide => `<img src="${escapeAttribute(slide.image)}" alt="${escapeAttribute(t("htmlExport.previewPage").replace("{page}", slide.page).replace("{total}", info.pages))}">`;
+        const previewImage = slide => `<img src="${escapeAttribute(slide.image)}" alt="${escapeAttribute(webPage ? t("htmlExport.webPreview") : t("htmlExport.previewPage").replace("{page}", slide.page).replace("{total}", info.pages))}">`;
         const previewStatus = current.previewError === page
           ? `<span role="status">${escapeHtml(t("htmlExport.previewUnavailable"))}
               <button type="button" class="export-action-button" data-html-preview-retry>${escapeHtml(t("htmlExport.retryPreview"))}</button></span>`
@@ -26154,14 +26670,14 @@
           <div class="export-modal html-export-modal" role="dialog" aria-modal="true" aria-labelledby="htmlExportTitle" tabindex="-1">
             <div class="export-header"><h3 id="htmlExportTitle" class="export-title">${title}</h3>
               <button class="export-close" type="button" data-html-close data-html-focus="close" title="${escapeAttribute(t("markdown.closeExportDialog"))}" aria-label="${escapeAttribute(t("markdown.closeExportDialog"))}" ${busy ? "disabled" : ""}>×</button></div>
-            <div class="settings-tabbar export-format-tabbar" role="group" aria-label="${escapeAttribute(t("htmlExport.output"))}">${["pdf", "png", "pptx"].map(key => `<button class="settings-tab ${format === key ? "active" : ""}" type="button" data-html-format="${key}" data-html-focus="${key}" aria-pressed="${format === key}" ${busy ? "disabled" : ""}>${escapeHtml(label(key))}</button>`).join("")}</div>
+            <div class="settings-tabbar export-format-tabbar" role="group" aria-label="${escapeAttribute(t("htmlExport.output"))}">${(!info || webPage ? ["pdf", "png"] : ["pdf", "png", "pptx"]).map(key => `<button class="settings-tab ${format === key ? "active" : ""}" type="button" data-html-format="${key}" data-html-focus="${key}" aria-pressed="${format === key}" ${busy ? "disabled" : ""}>${escapeHtml(label(key))}</button>`).join("")}</div>
             <section class="export-panel-grid">
               <div class="html-export-preview">
-                <div class="export-panel-title">${escapeHtml(t("htmlExport.preview"))}</div>
-                <div class="html-export-frame ${preview && format === "png" ? "stacked" : ""}">
+                <div class="export-panel-title">${escapeHtml(!info ? nutsCopy("预览", "Preview") : t(webPage ? "htmlExport.webPreview" : "htmlExport.preview"))}</div>
+                <div class="html-export-frame ${preview && !webPage && format === "png" ? "stacked" : ""}">
                   ${preview ? previewImage(preview) + (next ? previewImage(next) : "") : previewStatus}
                 </div>
-                ${info ? `<div class="html-export-preview-controls">
+                ${webPage ? note(format === "pdf" ? "htmlExport.webPrint" : "htmlExport.webTop") : info ? `<div class="html-export-preview-controls">
                   <div class="html-export-pager">
                     ${arrow(-1, "htmlExport.previousPage", "‹")}
                     <input data-html-page data-html-focus="page" type="text" inputmode="numeric" maxlength="3" value="${page}" aria-label="${escapeAttribute(t("htmlExport.jumpPage"))}" title="${escapeAttribute(t("htmlExport.jumpPage"))}" ${busy ? "disabled" : ""}>
@@ -26276,6 +26792,7 @@
               if (info.preview?.page !== page) throw Error("Unexpected preview page");
               if (!current.info) current.error = "";
               current.info = info;
+              if (info.document && current.format === "pptx") current.format = "pdf";
               current.previews.set(page, info.preview);
               if (current.previews.size > 12) {
                 const oldest = [...current.previews.keys()].find(key => !candidates.includes(key));
@@ -26442,6 +26959,7 @@
         appState.exportActiveFormat = "html";
         appState.exportHtmlMode = "reading";
         appState.exportExpandedTemplates = false;
+        appState.markdownExportPreview = false;
         appState.exportDialogOpen = true;
         appState.exportInProgress = false;
         appState.exportErrorMessage = "";
@@ -26460,27 +26978,11 @@
           const exportTemplate = isPresentationExport
             ? appState.exportSelections.presentationTemplate
             : appState.exportSelections.readingTemplate;
-          const normalizedPresentationDensity = appState.exportPreferences.presentation.density === "concise"
-            ? "master"
-            : appState.exportPreferences.presentation.density === "detailed"
-              ? "report"
-              : (appState.exportPreferences.presentation.density || "balanced");
-          const normalizedPresentationAspect = normalizePresentationAspectRatio(appState.exportPreferences.presentation.aspectRatio);
-          appState.exportPreferences.presentation.aspectRatio = normalizedPresentationAspect;
-          const exportPreferences = isPresentationExport
-            ? {
-                embedImages: true,
-                codeCopy: false,
-                outline: false,
-                width: "standard",
-                aspectRatio: normalizedPresentationAspect,
-                density: normalizedPresentationDensity,
-                outputKind: appState.exportPreferences.presentation.outputKind
-              }
-            : appState.exportPreferences.reading;
+          const exportPreferences = markdownHtmlPreferences();
           const response = await invoke("export_markdown_html", {
             itemId: tab.id,
             template: exportTemplate,
+            ...currentLayoutPreferences(),
             preferences: exportPreferences,
             expectedFileHash,
             expectedModifiedAt: tab.detail?.modifiedAt || tab.item?.modifiedAt || null
@@ -26517,6 +27019,8 @@
       }
 
       async function exportActiveMarkdownSelectedFormat() {
+        if (!appState.exportDialogOpen || appState.exportInProgress || exportLayout?.pending || exportLayout?.checking) return;
+        if (exportLayout && !exportLayout.advice) return exportLayout.optimize();
         if (appState.exportActiveFormat === "pdf") {
           await exportActiveMarkdownPdf();
           return;
@@ -26538,6 +27042,7 @@
           const response = await invoke("export_markdown_pdf", {
             itemId: tab.id,
             template: appState.exportSelections.pdfTemplate,
+            ...currentLayoutPreferences(),
             preferences: appState.exportPreferences.pdf,
             expectedFileHash,
             expectedModifiedAt: tab.detail?.modifiedAt || tab.item?.modifiedAt || null
@@ -29130,6 +29635,16 @@
               invoke("nuts_issue_context", { issueId: issue.id, language: nutsCopy("zh-CN", "en-US") }),
             ]);
             if (epoch !== nutsEpoch) return;
+            let derive = header.querySelector("[data-derive-html]");
+            if (!derive) {
+              derive = document.createElement("button");
+              derive.type = "button";
+              derive.dataset.deriveHtml = "";
+              derive.className = "button button-secondary";
+              header.append(derive);
+            }
+            derive.textContent = derive.title = nutsCopy("衍生 HTML 作品", "Create another HTML work");
+            derive.onclick = () => openDesign(issue, drafts);
             agentPane.hidden = drafts.length === 0;
             if (issue.status === "open" && drafts.length) {
               statusLine.textContent = nutsCopy("待领取修订", "Revision open for claim");
@@ -31430,7 +31945,8 @@
           openSettingsTab("thumbnails");
         });
         els.settingsDiscoverAgentsButton?.addEventListener("click", loadAgentProjectsInSettings);
-        bindAgentSettingsTooltip();
+        bindFloatingOptionTooltip(els.settingsAgentsSection, els.settingsScrim, "agentSettingsTooltip", () => appState.isSettingsOpen && appState.settingsTab === "agents");
+        bindFloatingOptionTooltip(els.exportScrim, els.exportScrim, "mdExportTooltip", () => appState.exportDialogOpen && !designDialog.open);
         els.settingsAgentsSection.addEventListener("contextmenu", event => { event.preventDefault(); event.stopPropagation(); });
         els.settingsNbskillEnhancementHint?.addEventListener("click", () => {
           showAgentIntegrationHelp(els.settingsNbskillEnhancementHint.dataset.helpMode === "guide" ? "guide" : "intro");

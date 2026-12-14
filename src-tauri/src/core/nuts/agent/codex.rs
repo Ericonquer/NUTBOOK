@@ -155,6 +155,14 @@ fn run(mut command: Command, prompt: &str, mut event: impl FnMut(&Value)->Result
     terminate(pid); let _=child.wait(); result
 }
 
+pub(super) fn paginate(dir: &Path, workspace: &Path, output: &Path, prompt: &str) -> Result<()> {
+    let model = model(dir, "codex")?;
+    let effort = reasoning(dir, &model, None)?;
+    let mut task = command(&binary()?, workspace, output, None, false, &[], &model, &effort, true);
+    task.arg("--ephemeral");
+    run(task, prompt, |_| Ok(()))
+}
+
 fn uses_https(db: &rusqlite::Connection, id: &str, session: Option<&str>) -> Result<bool> {
     let Some(sid)=session else { return Ok(false); };
     db.query_row("SELECT EXISTS(SELECT 1 FROM nuts_codex_https_sessions WHERE issue_id=?1 AND session_id=?2)",params![id,sid],|r|r.get(0)).map_err(|e|e.to_string())

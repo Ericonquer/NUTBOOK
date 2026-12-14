@@ -1,5 +1,10 @@
 (async () => {
   const bridge = window.__NUTBOOK_PRESENTATION__;
+  // Only plain documents may take the web-page route. A broken deck must
+  // surface its own failure instead of quietly exporting the first slide.
+  if (bridge === undefined && !document.querySelector(
+    '[data-nutbook-page-id], [data-nutbook-artifact-kind="presentation"], #nutbook-presentation-notes'
+  )) return "document";
   if (bridge?.version !== 1 || typeof bridge.whenReady !== "function"
       || typeof bridge.goTo !== "function") throw Error("Presentation bridge unavailable");
   if (await bridge.whenReady() === false) throw Error("Presentation is not ready");

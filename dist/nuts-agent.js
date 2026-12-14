@@ -493,6 +493,15 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   }
   return {
     refresh,
+    async connectedProviders() {
+      const entries = await Promise.all(providers.map(async value => {
+        try {
+          const status = await invoke('nuts_agent_status', { provider: value });
+          if (status?.available && status.connected) return { value, label: names[value], icon: `assets/agent-icons/${value}.png` };
+        } catch { /* Other providers can still be used. */ }
+      }));
+      return entries.filter(Boolean);
+    },
     chooseForSchedule(button, available, select, disable) { return chooseProvider(button, { available, select, disable, automatic: true }); },
     updateScheduled(payload) {
       const { issue_id: id, provider, event } = payload;

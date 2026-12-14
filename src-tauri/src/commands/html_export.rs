@@ -27,6 +27,7 @@ pub struct SlidePreview {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HtmlExportPreview {
+    document: bool,
     pages: usize,
     width: u64,
     height: u64,
@@ -738,6 +739,7 @@ mod desktop {
             verify_source(&source, &expected_hash)?;
             let png_parts = [html_pdf::png_parts(&info, 1), html_pdf::png_parts(&info, 2)];
             Ok(HtmlExportPreview {
+                document: info.document,
                 pages: info.pages,
                 width: info.width,
                 height: info.height,
