@@ -21214,6 +21214,14 @@
       async function closeOpenTab(tabId) {
         if (appState.htmlExport?.tab.id === tabId) await closeHtmlExportCenter();
         if (globalThis.NutbookFormatting && !(await globalThis.NutbookFormatting.leave(tabId))) return false;
+        // Save/discard clears the edit session before the native child finishes closing.
+        // Do not switch tabs or start a second teardown during that interval.
+        const exiting = appState.htmlEditExitTransition;
+        if (exiting?.itemId === tabId) {
+          const target = getOpenTab(tabId);
+          await exiting.promise;
+          if (getOpenTab(tabId) !== target) return false;
+        }
         if (appState.htmlEditSession?.itemId === tabId) {
           const canLeaveHtmlEdit = await confirmHtmlEditLeaveIfNeeded(tabId);
           if (!canLeaveHtmlEdit) return false;
