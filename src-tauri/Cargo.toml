@@ -44,6 +44,7 @@ roxmltree = "0.20"
 # PR C / C2：JPEG/PNG EXIF orientation（90/270 旋转时交换宽高并旋转裁切）。
 kamadak-exif = "0.6"
 html5ever = "0.27"
+cssparser = "0.36"
 markup5ever_rcdom = "0.3"
 png = "0.17"
 crc32fast = "1.5"

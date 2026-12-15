@@ -1,0 +1,23 @@
+*{box-sizing:border-box}
+body{background:#f6f0de;color:#172f2c;margin:0 auto;max-width:1100px;padding:4%;font:17px/1.7 system-ui}
+header,footer{border-block:2px solid;display:flex;justify-content:space-between;padding:10px 0;font:14px/1.6 monospace;letter-spacing:.13em}
+h1{font:700 clamp(32px,5vw,66px)/1.15 serif;letter-spacing:-.04em;margin:5% 0 3%}
+main{display:grid;grid-template-columns:1fr 1.05fr;align-items:center;gap:5%}
+svg{width:100%;background:radial-gradient(#172f2c29 1px, transparent 1px) center/16px 16px;border:1px solid #172f2c50}
+button{font:inherit;font-weight:600;border:1px solid;padding:9px 6%;background:transparent;color:inherit;cursor:pointer}
+button[aria-pressed=true]{color:white;background:#ac3824}
+button:focus-visible{outline:3px solid;outline-offset:4px}
+#vote{font:700 clamp(21px,3vw,36px)/1.4 serif;color:#ac3824;margin:24px 0 10px}
+small{display:block;border-top:1px solid;padding:16px 0}
+footer{margin-top:4%;border-bottom:0;letter-spacing:0}
+p{margin:12px 0}
+ @media(max-width:700px){main{display:flex;flex-direction:column;align-items:stretch}
+svg{max-height:40vh}
+header{font-size:12px}
+}
+
+article{max-width:46em;margin:1em 0 2em}
+main{border-top:1px solid;padding-top:24px}
+button:focus-visible{outline-color:#172f2c}
+
+header span:first-child { background: url("mark.png") left center / 20px auto no-repeat; padding-left: 28px; }

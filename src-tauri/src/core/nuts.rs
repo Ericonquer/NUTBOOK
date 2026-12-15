@@ -61,6 +61,8 @@ pub struct Claim {
     source: String,
     extra: Option<String>,
     previous: Option<Draft>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    previous_files: html::Files,
     references: Vec<references::Reference>,
     library_references: Vec<references::LibraryReference>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -496,7 +498,12 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
         });
     }
     issue.status = "claimed".into();
+    let previous_files = match &previous {
+        Some(base) if task.output_format == settings::OutputFormat::Html => html::previous_files(tx, id, base.version)?,
+        _ => html::Files::new(),
+    };
     Ok(Claim {
+        previous_files,
         html_creation_skill: (task.output_format == settings::OutputFormat::Html)
             .then_some(include_str!("../../../integrations/nuts-html/SKILL.md")),
         issue,
@@ -514,7 +521,7 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
 
 pub fn submit_file(data_dir: &Path, id: &str, token: &str, path: &Path) -> Result<i64> {
     let markdown = read_markdown(path)?;
-    let assets = html::collect(&open(data_dir)?,id,path,&markdown)?;
+    let assets = html::collect(&open(data_dir)?,id,path,&markdown,Some((token, &html::Files::new())))?;
     submit_with_assets(data_dir, id, token, &markdown, &assets, None)
 }
 
@@ -526,7 +533,16 @@ pub fn submit(data_dir: &Path, id: &str, token: &str, markdown: &str) -> Result<
 pub(super) fn submit_file_from_agent(data_dir: &Path, id: &str, token: &str, path: &Path, provider: &str) -> Result<i64> {
     if !matches!(provider,"codex"|"workbuddy") { return Err("Unsupported execution Agent".into()); }
     let markdown=read_markdown(path)?;
-    let assets=if revisions::is_revision(data_dir,id)? { Vec::new() } else { html::collect(&open(data_dir)?,id,path,&markdown)? };
+    let db = open(data_dir)?;
+    let revision = revisions::is_revision(data_dir,id)?;
+    let (markdown, files) = if !revision && html::enabled(&db, id)? {
+        html::agent_response(markdown)?
+    } else {
+        (markdown, html::Files::new())
+    };
+    let assets = if revision { Vec::new() } else {
+        html::collect(&db, id, path, &markdown, Some((token, &files)))?
+    };
     submit_with_assets(data_dir,id,token,&markdown,&assets,Some(provider))
 }
 

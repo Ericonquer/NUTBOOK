@@ -30,11 +30,19 @@
    在目标中直接说明用途，例如「根据文章介绍模型，视觉参考截图，交互参考链接」。在议题详情页点 ＋ 从资料库选择文章，也可以拖入本地文件，或在输入框外粘贴截图、单条网页链接。新增素材在下次领取时生效。HTML 领取结果附带 [创作 Skill](../../integrations/nuts-html/SKILL.md)，按目标和明确指定的图片用途处理参考，无法打开链接时应说明限制。
 
    初稿与修订都须满足离线交付、资源路径和权限要求。在此范围内，优先执行本次目标、明确的素材用途和修订意见，其次遵循白板规则及适用的白板 Skill。内置 HTML 创作建议只补充未指定的设计细节。例如，导入的设计 Skill 要求首屏只放标题时，保留标题页。若本次目标明确要求首屏展示图表，就按该 Skill 的视觉风格展示图表。
-2. 开放议题后派给 Agent。使用外部 CLI 时，领取结果中的 `task.output_format` 为 `html`。使用配套的 [nuts Skill](../../integrations/nuts/SKILL.md) 提交完整 UTF-8 HTML 文档，大小上限为 2 MiB。内联 CSS、JavaScript 和 SVG，普通图片用 `<img src="assets/mark.png">`。支持 PNG、JPEG、GIF 和 WebP，单张上限 10 MiB，每版合计上限 24 MiB。无需在页面中嵌入外部脚本或样式表。
+2. 开放议题后派给 Agent。使用外部 CLI 时，领取结果中的 `task.output_format` 为 `html`。使用配套的 [nuts Skill](../../integrations/nuts/SKILL.md) 提交完整 UTF-8 HTML 文档，大小上限为 2 MiB。SVG 内联，CSS 和普通 JavaScript 可以内联，也可拆到同目录的 `assets/`。普通图片用 `<img src="assets/mark.png">`。支持 PNG、JPEG、GIF 和 WebP，单张上限 10 MiB，每版合计上限 24 MiB。
 3. 如需离线验收，可以用 [课堂报告样本](../../tests/fixtures/nuts/html-report/draft.html) 和同目录的 `assets/` 作为首稿。用领取该议题的 CLI、数据目录和令牌执行 `nutbook nuts submit <issue-id> <token> <draft.html> --json`。
 4. 在议题中打开稿件，右侧自动展开 HTML 标注栏。标注时，鼠标移到元素上会显示边框。点条形图，输入意见并点「保存标注」。点暂停图标后可操作页面，检查图片、切换占比、翻到下一页再返回。点右栏底部的「提交并开放修订」，回到原议题派发或等待领取。
-5. 点击右上角「更多 → 另存文件」，选择目标文件夹，可另存当前版本的 HTML 和引用的本地图片（同目录 `assets/`），不改变议题状态。
-6. 修订领取结果在 `previous.markdown` 提供所选版本的完整 HTML，`extra` 包含意见和元素定位。交回完整新版，同名且未重新提供的图片从底稿继承。回到议题可打开各版或选择「存为成果」。重启后从资料库打开成果，核对图片和交互。
+5. 点击右上角「更多 → 另存文件」，选择目标文件夹，可另存当前版本的 HTML 和引用的样式、脚本及本地图片（同目录 `assets/`），不改变议题状态。
+6. 修订领取结果在 `previous.markdown` 提供所选版本的完整 HTML，`extra` 包含意见和元素定位。交回完整新版，保留引用但没有重新提供的资源从所选底稿继承。回到议题可打开各版或选择「存为成果」。重启后从资料库打开成果，核对图片和交互。
+
+### 多文件离线项目
+
+打开[近邻投票实验](../../tests/fixtures/nuts/html-project/draft.html)，切换 K 值。可将样本文件夹移到任意目录，断网后重新打开入口核对图标、配色和票数。只提交 HTML 入口，NUTBOOK 按引用收集文件，忽略目录里的无关内容。
+
+- 用 `<link rel="stylesheet" href="assets/lesson.css">` 加载样式，使用 `<script src="assets/vote.js"></script>` 加载脚本。样式表中的 `url("mark.png")` 相对于样式表，内联样式则使用 `url("assets/mark.png")`。
+- 资源放在单层 `assets/` 中。CSS 和 JS 使用 UTF-8，合计不超过 2 MiB，计入每版 24 MiB 资源总量。不要引用远程资源、绝对路径、上级目录、符号链接或其他项目的文件。请直接引用每个样式表，使用普通脚本，避免模块、动态加载和网络请求。程序无法静态核对脚本运行时拼出的地址。
+- 修订时从 `previous.markdown` 读入口，从 `previous_files` 读所选底稿的样式与脚本。建议每次在新目录交稿，仅放入口和改过的资源。比如仅将 `vote.js` 的最后一次调用改为 `render(5)`，保留入口引用，就能沿用底稿样式和图标。去掉资源引用后，新版本不再收录该资源。另存草稿使用版本快照，另存已保存成果以当前磁盘文件为准。
 
 ## 让 Agent 定时检索并投递
 

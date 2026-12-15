@@ -52,7 +52,7 @@ fn storage_key(directory: &str, name: &str) -> String {
 
 fn stored_path(key: &str) -> Option<(&str, &str)> {
     if key.contains('/') {
-        return asset_path(key);
+        return asset_path(key).or_else(|| super::html::code_path(key));
     }
     asset_path(&format!("{LEGACY_ASSET_DIR}/{key}"))?;
     Some((LEGACY_ASSET_DIR, key))
