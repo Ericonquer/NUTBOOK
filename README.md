@@ -136,15 +136,16 @@ The installer bundles no Node.js or browser, only the Playwright driver and publ
 
 ## Latest Version
 
-### 1.6.0 · Agent Research & Notifications
+### 1.7.0 · Annotation-Based Revisions & HTML Creation
 
-- On macOS, choose a task model for NUTS issues dispatched to Codex or WorkBuddy. When the board rules allow it, Agents can research public sources and cite them in the draft returned to the issue.
-- See drafts awaiting review, file export results, and platform draft delivery results in a persistent notification inbox. Open the relevant issue, file, or draft from its notification.
-- On macOS, download and verify signed updates in the app and restart when ready. Install 1.6.0 from its DMG to enable this for future releases.
-- Restore your NUTS board view, revise notes in place, and open or edit issue materials from consistent entry points. The publishing draft save dialog and batch tag controls have also been refined.
+- Annotate a Markdown passage or an element on an HTML page. Ask an Agent to revise the marked areas and revisit the original whenever you need it.
+- Paste screenshots and links, drop files, or reference library items in a NUTS issue. Set a default format for the board and choose Markdown or HTML for individual issues.
+- HTML drafts can include stylesheets, scripts, and images. Reuse assets across revisions and take the exported folder offline to keep the page interactive.
+- Double-click a template to preview a Markdown export. For HTML presentations and PDFs, an optional Agent can adjust layout and page breaks while preserving the original text.
 
 ### Earlier Releases
 
+- **1.6.0** added Agent web research, a notification inbox, and signed in-app updates for macOS.
 - **1.5.3**: Added the NUTS workspace with quick capture, boards, Agent dispatch, and draft review.
 - **1.5.2**: Added the HTML Export Center with PDF, long PNG, and editable PowerPoint export for supported presentations.
 - **1.5.1**: Windows file and application compatibility, more reliable local preview resources, and Windows regression checks.
