@@ -1,0 +1,14 @@
+<!doctype html><html lang="zh"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>近邻投票实验</title>
+<link rel="stylesheet" href="assets/lesson.css">
+<header><span>机器学习　/　几何直觉</span><span>01　最近邻分类</span></header>
+<h1>一颗新样本，究竟更像谁？</h1>
+<article><p>用邻居投票解释 K 近邻分类。把两项已经按相同比例换算的特征放在平面上。新样本在 (0,0)。红色三角形位于 (1,0)、(0,3)、(-4,0)，蓝色圆点在 (0,-2)、(0,5)。这是为演示构造的数据。</p><p>按直线距离从近到远，五票依次为红、蓝、红、红、蓝。取最近三个，红方 2 比 1 获胜。取五个，红方得到 3 票。邻居数量会改变投票比例，未必改变类别。票数占比不代表预测准确率。换一组特征尺度，距离顺序也可能变化。</p></article><main><svg viewBox="-168 -204 336 408" role="img" aria-label="原点为待分类样本。按距离从近到远依次为红、蓝、红、红、蓝。">
+<circle id="ring" r="96" fill="#e6cc8b44" stroke="#86682d" stroke-dasharray="5 4"/>
+<path d="M-160 0H160 M0 -190V190" stroke="#172f2c66"/><g id="dots"></g><text text-anchor="middle" y="6" font-weight="bold">?</text></svg>
+<section><p>给中心的「？」分个类。让距离最近的 K 个样本各投一票，多数决定它属于哪一类。</p>
+<p>改变 K，看虚线圈住哪些邻居。</p>
+<div><button>K = 1</button><button>K = 3</button><button>K = 5</button></div>
+<div id="vote" aria-live="polite"></div><div id="votes"></div>
+<p id="reason"></p><small>图中数字是距离排名。每多选两位邻居，就多一张红票和一张蓝票。</small></section></main>
+<footer>示意数据　/　《一颗新样本，究竟更像谁？》</footer>
+<script src="assets/vote.js"></script></html>

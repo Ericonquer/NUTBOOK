@@ -3056,6 +3056,7 @@ dependencies = [
  "comrak",
  "core-foundation",
  "crc32fast",
+ "cssparser 0.36.0",
  "dispatch2",
  "embed-resource",
  "global-hotkey",

@@ -1069,13 +1069,20 @@ try {
       await new Promise(resolve => setTimeout(resolve, 10));
     }
     completePptx = dialog.querySelector(".html-export-feedback")?.textContent;
+    appState.htmlExport.info.document = true;
+    appState.htmlExport.format = "pdf";
+    renderHtmlExportCenter(appState.htmlExport);
+    const webFormats = [...dialog.querySelectorAll("[data-html-format]")].map(node => node.dataset.htmlFormat);
+    const webPreview = dialog.querySelector(".html-export-preview").innerText;
     await closeHtmlExportCenter();
     mount.remove();
-    return { calls, formats, progress, cancelLabel, pptxSettings, pngSettings, cancelled, stayedOpen, completePptx, initialPreviewPages, jumpedToPage, toggleShape, copyPressed, progressTheme,
+    return { calls, formats, webFormats, webPreview, progress, cancelLabel, pptxSettings, pngSettings, cancelled, stayedOpen, completePptx, initialPreviewPages, jumpedToPage, toggleShape, copyPressed, progressTheme,
       closed: !dialog.classList.contains("open"), listenerRemoved: onProgress == null };
   });
   assert.deepEqual(pdfFlow.calls, ["export", "hide-runtime", "new-hash", "new-hash", {format:"pdf",allowCopy:false,allowEdit:true}, "new-hash", {format:"png",scale:2,parts:2}, "cancel", "new-hash", {format:"pptx",viewport:[1152,648]}]);
   assert.deepEqual(pdfFlow.formats, ["pdf", "png", "pptx"]);
+  assert.deepEqual(pdfFlow.webFormats, ["pdf", "png"]);
+  assert.match(pdfFlow.webPreview, /网页预览/);
   assert.deepEqual(pdfFlow.initialPreviewPages, [1]);
   assert.match(pdfFlow.jumpedToPage, /22.*24/);
   assert.deepEqual(pdfFlow.toggleShape, ["34px", "20px", "999px"]);

@@ -445,8 +445,16 @@ fn presentation_page_id(index: usize) -> String {
 }
 
 pub fn render_presentation_html(
+    input: MarkdownHtmlExportInput,
+    preferences: PresentationHtmlExportPreferences,
+) -> Result<MarkdownHtmlExportOutput, AppError> {
+    render_paginated_presentation(input, preferences, &[])
+}
+
+pub fn render_paginated_presentation(
     mut input: MarkdownHtmlExportInput,
     preferences: PresentationHtmlExportPreferences,
+    breaks: &[usize],
 ) -> Result<MarkdownHtmlExportOutput, AppError> {
     if input.template_html.trim().is_empty() {
         return Err(AppError::InvalidParams);
@@ -466,7 +474,8 @@ pub fn render_presentation_html(
         .map(Path::to_path_buf)
         .unwrap_or_else(PathBuf::new);
     let mut embedder = ImageEmbedder::new(source_dir);
-    let (slides, audit) = render_presentation_slides(&input, &preferences, &mut embedder);
+    let document = parse_presentation_document(&input.markdown, &input.title);
+    let (slides, audit) = render_presentation_slides(&input, &preferences, &mut embedder, &document, breaks)?;
     if slides.trim().is_empty() {
         return Err(AppError::InvalidParams);
     }
@@ -526,8 +535,7 @@ pub fn render_presentation_html(
         crate::core::motion::validate_generated_resources(include_str!("../../resources/export-templates/motion-runtime.js"), &html)?;
     }
 
-    let document = parse_presentation_document(&input.markdown, &input.title);
-    let coverage = if preferences.density == PresentationDensity::Master { Vec::new() } else { presentation_coverage(&document, &slides)? };
+    let coverage = if preferences.density == PresentationDensity::Master && breaks.is_empty() { Vec::new() } else { presentation_coverage(&document, &slides)? };
     let mut diagnostics = audit.into_iter().map(|detail| PresentationDiagnostic { source_id: "deck".into(), code: "layout-audit".into(), detail: Some(detail) }).collect::<Vec<_>>();
     if preferences.density != PresentationDensity::Master {
         for (ci, chapter) in document.chapters.iter().enumerate() {
@@ -1062,18 +1070,88 @@ fn render_outline(markdown: &str) -> String {
     )
 }
 
+// Number only existing blocks. An Agent can suggest boundaries, never replacement text.
+pub fn slide_layout_blocks(markdown: &str, title: &str) -> Vec<serde_json::Value> {
+    let doc = parse_presentation_document(&strip_export_cover_marker(markdown), title);
+    let mut blocks = Vec::new();
+    for chapter in doc.chapters {
+        for topic in chapter.topics {
+            for (index, block) in topic.blocks.iter().enumerate() {
+                let text = match block {
+                    PresentationBlock::Image(_) => "[image]".into(),
+                    PresentationBlock::Table { rows, cols, .. } => format!("[table {rows}x{cols}]"),
+                    PresentationBlock::Code { lines, .. } => format!("[code {lines} lines]"),
+                    _ => blocks_to_markdown(std::slice::from_ref(block), None, None),
+                };
+                blocks.push(serde_json::json!({"id":blocks.len()+1,"topic":topic.title,
+                    "text":text,"canBreak":index > 0 && !matches!(topic.blocks[index-1],PresentationBlock::Heading{..})}));
+            }
+        }
+    }
+    blocks
+}
+
+// Plan each partition independently so the card and report compactors cannot
+// merge across a requested boundary. Keep just one cover, chapter heading and end.
+fn partition_presentation(document: &PresentationDocument, breaks: &[usize]) -> Result<Vec<PresentationDocument>, AppError> {
+    if breaks.len() > 128 { return Err(AppError::InvalidParams); }
+    let empty = || PresentationDocument { title: document.title.clone(), chapters: vec![] };
+    let mut parts = vec![empty()];
+    let mut id = 0;
+    let mut remaining = breaks.iter().copied().peekable();
+    for chapter in &document.chapters {
+        let new_chapter = || PresentationChapter { title: chapter.title.clone(), topics: vec![] };
+        let mut current = new_chapter();
+        for topic in &chapter.topics {
+            let mut group = PresentationTopic { title: topic.title.clone(), blocks: vec![], directive: topic.directive.clone() };
+            for block in &topic.blocks {
+                id += 1;
+                if remaining.next_if_eq(&id).is_some() {
+                    if matches!(group.blocks.last(), None | Some(PresentationBlock::Heading { .. })) {
+                        return Err(AppError::InvalidParams);
+                    }
+                    current.topics.push(group);
+                    parts.last_mut().unwrap().chapters.push(current);
+                    parts.push(empty());
+                    current = new_chapter();
+                    group = PresentationTopic { title: topic.title.clone(), blocks: vec![], directive: PresentationDirective::default() };
+                }
+                group.blocks.push(block.clone());
+            }
+            current.topics.push(group);
+        }
+        parts.last_mut().unwrap().chapters.push(current);
+    }
+    if remaining.next().is_some() { return Err(AppError::InvalidParams); }
+    Ok(parts)
+}
+
 fn render_presentation_slides(
     input: &MarkdownHtmlExportInput,
     preferences: &PresentationHtmlExportPreferences,
     embedder: &mut ImageEmbedder,
-) -> (String, Vec<String>) {
-    let document = parse_presentation_document(&input.markdown, &input.title);
-    let source_dir = input
-        .source_path
-        .parent()
-        .map(Path::to_path_buf)
-        .unwrap_or_else(PathBuf::new);
-    let plans = plan_presentation_slides(&document, input, preferences, &source_dir);
+    document: &PresentationDocument,
+    breaks: &[usize],
+) -> Result<(String, Vec<String>), AppError> {
+    let source_dir = input.source_path.parent().unwrap_or_else(|| Path::new(""));
+    let plan = |doc: &PresentationDocument| plan_presentation_slides(doc, input, preferences, source_dir);
+    let plans = if breaks.is_empty() {
+        plan(document)
+    } else {
+        let mut pages = Vec::new();
+        for (index, part) in partition_presentation(document, breaks)?.iter().enumerate() {
+            let mut group = plan(part);
+            if index > 0 {
+                pages.pop(); // previous closing slide
+                group.remove(0); // repeated cover
+                if matches!(group.first(), Some(PresentationSlidePlan::Chapter { .. })) {
+                    group.remove(0);
+                }
+            }
+            pages.extend(group);
+        }
+        pages
+    };
     let total = plans.len().max(1);
     // Audit results are internal diagnostics. Only actionable export warnings,
     // such as missing embedded images, belong in the rendered document.
@@ -1104,7 +1182,7 @@ fn render_presentation_slides(
         })
         .collect::<Vec<_>>()
         .join("\n");
-    (html, audit_warnings)
+    Ok((html, audit_warnings))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

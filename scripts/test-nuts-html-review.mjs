@@ -12,7 +12,11 @@ try {
   await page.addInitScript(() => {
     const issue = { id: "sample", title: "课堂观察", status: "review", board_id: "default", latest_version: 1, output_format: "html" };
     localStorage.setItem("nutbook.agentIntegrationGuideShown", "1");
-    window.__TAURI__ = { event: { listen: async () => () => {} } };
+    window.materialCalls = [];
+    window.__TAURI__ = { event: { listen: async (event, handler) => {
+      if (event === "nuts-issue-file-drop") window.issueDrop = handler;
+      return () => {};
+    } } };
     window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (cmd, args) => {
       switch (cmd) {
         case "external_default_app_guide_status": return { done: true };
@@ -23,6 +27,9 @@ try {
         case "update_html_runtime_controls_overlay_command": window.controls = args.payload; return true;
         case "set_html_runtime_controls_overlay_visibility_command": return true;
         case "nuts_export_markdown": window.saved = args; return null;
+        case "nuts_board_link":
+        case "nuts_paste_image":
+        case "nuts_add_issue_file": window.materialCalls.push([cmd, args.issueId]); return "card";
         case "nuts_list": return [{ ...issue, latest_version: window.latestVersion ?? 1 }];
         case "nuts_issue_context": return { task: { goal: issue.title }, rules: { name: "随手记", text: "", version: 1 }, materials: [] };
         case "nuts_drafts": return [{ version: 1, runtime_id: -1, markdown: "<p>课堂观察</p>" }];
@@ -36,9 +43,41 @@ try {
   await page.locator("#nutsBoardCancel").click();
   await page.locator("#nutsManageIssues").click();
   await page.locator('[data-nuts-issue="sample"]').click();
+  await page.locator("#nutsIssues [data-material-board]").waitFor();
+  await page.evaluate(() => {
+    const row = document.querySelector("#nutsIssues article");
+    window.pasteIssue = (target, text, files = []) => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      event.clipboardData = { files, getData: () => text };
+      return target.dispatchEvent(event);
+    };
+    window.nativePaste = [
+      window.pasteIssue(row, "ordinary text"),
+      window.pasteIssue(row.querySelector("input"), "https://example.invalid"),
+      window.pasteIssue(row, "https://example.invalid"),
+      window.pasteIssue(row, "", [new File(["test"], "image.png", { type: "image/png" })]),
+    ];
+    window.issueDrop({ payload: ["old", ["ignored.md"]] });
+    window.issueDrop({ payload: ["sample", ["sample.md"]] });
+  });
+  await page.waitForFunction(() => window.materialCalls.length >= 3);
+  assert.deepEqual(await page.evaluate(() => window.nativePaste), [true, true, false, false]);
+  assert.deepEqual(await page.evaluate(() => window.materialCalls.sort()), [
+    ["nuts_add_issue_file", "sample"], ["nuts_board_link", "sample"], ["nuts_paste_image", "sample"],
+  ]);
+  await page.evaluate(() => {
+    const NativeReader = window.FileReader;
+    window.FileReader = class {
+      readAsDataURL() { window.finishPaste = () => this.onload(); }
+    };
+    window.pasteIssue(document.querySelector("#nutsIssues article"), "", [new File(["late"], "late.png", { type: "image/png" })]);
+    window.FileReader = NativeReader;
+  });
   await page.locator('[data-version="1"] summary').click();
   const pane = page.locator(".document-revision-pane");
   await pane.waitFor();
+  await page.evaluate(() => window.finishPaste());
+  assert.equal(await page.evaluate(() => window.materialCalls.length), 3);
   assert.equal(await page.locator("#nutsHtmlTools, #documentPinnedActions button").count(), 0);
   await page.waitForFunction(() => window.controls?.toolbar?.nutsReview);
   const overlay = await browser.newPage({ viewport: { width: 300, height: 112 } });

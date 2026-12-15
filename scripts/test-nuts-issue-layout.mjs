@@ -21,7 +21,8 @@ try {
         case "external_default_app_guide_status": return { done: true };
         case "nuts_boards": return [{ id: "default", name: "随手记" }];
         case "nuts_scene_catalog": return { scenes: [{ id: "quick", tasks: [] }] };
-        case "nuts_board_config": return { scene: "quick", rules: { name: "随手记" },
+        case "nuts_save_rules": window.defaultFormat = args.defaultFormat; return {};
+        case "nuts_board_config": return { scene: "quick", default_format: window.defaultFormat, rules: { name: "随手记", text: "Use sources", version: 1 },
           issue_templates: { version: 1, items: [{ key: "compare-teaching", name: "比较两种教法", goal: "比较适用条件与评估方式" }] } };
         case "nuts_board_cards": return window.layoutRows;
         case "nuts_choose_materials": return files;
@@ -54,6 +55,15 @@ try {
   await page.goto(pathToFileURL(resolve("dist/index.html")).href);
   await page.keyboard.press("Control+n");
   await page.locator("#nutsBoardCancel").click();
+  await page.locator("#nutsBoardRules").click();
+  const defaultFormat = page.locator("#nutsDefaultFormat button").first();
+  assert.match(await defaultFormat.innerText(), /Markdown/);
+  await defaultFormat.hover();
+  await defaultFormat.click();
+  await page.getByRole("option", { name: "HTML" }).click();
+  await page.locator("#nutsSaveRules").click();
+  await page.locator("#nutsRulesDialog").waitFor({ state: "hidden" });
+  assert.equal(await page.evaluate(() => window.defaultFormat), "html");
   await page.locator("#nutsAddMarkdown").click();
   for (const [index, name] of paths.map(path => basename(path)).entries()) {
     const card = page.locator(`.nuts-card[data-card-id="file-${index}"]`);
@@ -77,7 +87,11 @@ try {
   await page.getByRole("option", { name: "比较两种教法" }).click();
   assert.equal(await page.locator("#nutsIssueGoal").inputValue(), "比较适用条件与评估方式");
   const format = page.locator("#nutsIssueFormat button").first();
+  assert.match(await format.innerText(), /HTML/);
+  await format.click();
+  await page.getByRole("option", { name: "Markdown" }).click();
   assert.match(await format.innerText(), /Markdown/);
+  assert.equal(await page.evaluate(() => window.defaultFormat), "html");
   await format.focus();
   await page.keyboard.press("Enter");
   await page.keyboard.press("Escape");

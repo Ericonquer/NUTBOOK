@@ -103,6 +103,7 @@ struct Deck {
     session: String,
     hook: Value,
     pages: Vec<String>,
+    document: bool,
     viewport_width: u64,
     viewport_height: u64,
     x: i64,
@@ -148,7 +149,12 @@ impl Deck {
         )?;
         navigate(pipe, session, &static_capture_url(&url))?;
         let value = evaluate(pipe, session, include_str!("html_pdf_prepare.js"))?;
-        let pages = serde_json::from_value(value).map_err(|_| "Invalid page list")?;
+        let document = value == "document";
+        let pages = if document {
+            Vec::new()
+        } else {
+            serde_json::from_value(value).map_err(|_| "Invalid page list")?
+        };
         let session = session.to_owned();
         Ok(Self {
             browser,
@@ -158,6 +164,7 @@ impl Deck {
             session,
             hook,
             pages,
+            document,
             viewport_width: VIEWPORT_WIDTH,
             viewport_height: VIEWPORT_HEIGHT,
             x: 0,
@@ -171,6 +178,34 @@ impl Deck {
         viewport(&mut self.browser.0, &self.session, width, height, 1)?;
         self.viewport_width = width;
         self.viewport_height = height;
+        Ok(())
+    }
+
+    fn prepare_document(&mut self, scale: u64) -> Result<(), String> {
+        viewport(&mut self.browser.0, &self.session, 1280, 900, scale)?;
+        self.eval(r#"(async () => {
+            for (const img of document.images) img.loading = "eager";
+            await document.fonts.ready;
+            await Promise.all([...document.images].map(img => img.decode().catch(() => {})));
+            await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+            return true;
+        })()"#)?;
+        let metrics =
+            self.browser
+                .0
+                .call("Page.getLayoutMetrics", json!({}), Some(&self.session))?;
+        let size = &metrics["cssContentSize"];
+        let dimension = |key: &str| {
+            size[key]
+                .as_f64()
+                .map(|n| n.ceil() as u64)
+                .ok_or("Missing page size")
+        };
+        self.width = dimension("width")?;
+        self.height = dimension("height")?;
+        if !(1..=8192).contains(&self.width) || !(1..=500_000).contains(&self.height) {
+            return Err("Unsupported web page dimensions".into());
+        }
         Ok(())
     }
 
@@ -246,7 +281,7 @@ impl Deck {
     fn screenshot(&mut self, clip: Value) -> Result<Vec<u8>, String> {
         let result = self.browser.0.call(
             "Page.captureScreenshot",
-            json!({"format": "png", "fromSurface": true, "clip": clip}),
+            json!({"format": "png", "fromSurface": true, "captureBeyondViewport": self.document, "clip": clip}),
             Some(&self.session),
         )?;
         BASE64
@@ -266,6 +301,7 @@ impl Deck {
 }
 
 pub struct Inspection {
+    pub document: bool,
     pub pages: usize,
     pub width: u64,
     pub height: u64,
@@ -279,17 +315,27 @@ pub struct SlidePreview {
 
 pub fn inspect(chrome: &Path, source: &Path, page: usize) -> Result<Inspection, String> {
     let mut deck = Deck::open(chrome, source, Arc::new(AtomicBool::new(false)))?;
-    let pages = deck.pages.len();
+    let pages = deck.pages.len().max(1);
     if !(1..=pages).contains(&page) {
         return Err("Preview page is out of range".into());
     }
-    deck.prepare(0, 1)?;
-    if page != 1 {
-        deck.prepare(page - 1, 1)?;
-    }
-    let scale = (640.0 / deck.width.max(deck.height) as f64).min(1.0);
-    let image = deck.scaled_slide_image(scale)?;
+    let image = if deck.document {
+        deck.prepare_document(1)?;
+        // A preview is bounded even for a very long scrolling document.
+        let scale = (640.0 / deck.width as f64).min(1.0);
+        deck.screenshot(
+            json!({"x":0,"y":0,"width":deck.width,"height":deck.height.min(1800),"scale":scale}),
+        )?
+    } else {
+        deck.prepare(0, 1)?;
+        if page != 1 {
+            deck.prepare(page - 1, 1)?;
+        }
+        let scale = (640.0 / deck.width.max(deck.height) as f64).min(1.0);
+        deck.scaled_slide_image(scale)?
+    };
     Ok(Inspection {
+        document: deck.document,
         pages,
         width: deck.width,
         height: deck.height,
@@ -306,7 +352,16 @@ fn slides_per_png(width: u64, height: u64, scale: u64) -> usize {
     ((15_000 / height).min(40_000_000 / (width * height))).max(1) as usize
 }
 
+fn document_strip_height(width: u64, scale: u64) -> u64 {
+    (15_000 / scale).min(40_000_000 / (width * scale * scale))
+}
+
 pub fn png_parts(info: &Inspection, scale: u64) -> usize {
+    if info.document {
+        return info
+            .height
+            .div_ceil(document_strip_height(info.width, scale)) as usize;
+    }
     info.pages
         .div_ceil(slides_per_png(info.width, info.height, scale))
 }
@@ -321,6 +376,35 @@ pub fn render_png(
     progress: impl Fn(usize, usize),
 ) -> Result<(), String> {
     let mut deck = Deck::open(chrome, source, cancelled)?;
+    if deck.document {
+        deck.prepare_document(scale)?;
+        let step = document_strip_height(deck.width, scale);
+        if deck.height.div_ceil(step) as usize != expected_parts {
+            return Err("The page height changed. Reopen the export center.".into());
+        }
+        for part in 0..expected_parts {
+            progress(part, expected_parts);
+            let y = part as u64 * step;
+            let height = step.min(deck.height - y);
+            let png =
+                deck.screenshot(json!({"x":0,"y":y,"width":deck.width,"height":height,"scale":1}))?;
+            let size = image::ImageReader::with_format(
+                std::io::Cursor::new(&png),
+                image::ImageFormat::Png,
+            )
+            .into_dimensions()
+            .map_err(|error| error.to_string())?;
+            if size != ((deck.width * scale) as u32, (height * scale) as u32) {
+                return Err("Chrome returned unexpected page dimensions".into());
+            }
+            let mut file = output(part)?;
+            file.write_all(&png)
+                .and_then(|_| file.sync_all())
+                .map_err(|error| error.to_string())?;
+        }
+        progress(expected_parts, expected_parts);
+        return Ok(());
+    }
     deck.prepare(0, scale)?;
     let per_part = slides_per_png(deck.width, deck.height, scale);
     let (width, height) = ((deck.width * scale) as u32, (deck.height * scale) as u32);
@@ -371,6 +455,12 @@ pub fn render(
     progress: impl Fn(usize, usize),
 ) -> Result<usize, String> {
     let mut deck = Deck::open(chrome_path, source, cancelled)?;
+    if deck.document {
+        progress(0, 1);
+        deck.prepare_document(1)?;
+        progress(1, 1);
+        return print_pdf(&mut deck.browser.0, &deck.session, output, true, 1);
+    }
     let mut bytes = 0;
     let mut snapshots = Vec::with_capacity(deck.pages.len());
     for index in 0..deck.pages.len() {
@@ -433,15 +523,28 @@ pub fn render(
         )?;
     }
 
-    let result = pipe.call(
-        "Page.printToPDF",
-        json!({
-            "printBackground": true, "preferCSSPageSize": true, "displayHeaderFooter": false,
-            "marginTop": 0, "marginBottom": 0, "marginLeft": 0, "marginRight": 0,
-            "transferMode": "ReturnAsStream"
-        }),
-        Some(session),
-    )?;
+    print_pdf(pipe, session, output, false, pages.len())
+}
+
+fn print_pdf(
+    pipe: &mut CdpPipe,
+    session: &str,
+    output: &mut impl Write,
+    document: bool,
+    count: usize,
+) -> Result<usize, String> {
+    let mut options = json!({
+        "printBackground": true, "preferCSSPageSize": true, "displayHeaderFooter": false,
+        "marginTop": 0, "marginBottom": 0, "marginLeft": 0, "marginRight": 0,
+        "transferMode": "ReturnAsStream"
+    });
+    if document {
+        // Fit the 1280 CSS pixel viewport onto A4 at 96 CSS pixels per inch.
+        options["paperWidth"] = json!(8.27);
+        options["paperHeight"] = json!(11.69);
+        options["scale"] = json!(0.62);
+    }
+    let result = pipe.call("Page.printToPDF", options, Some(session))?;
     let handle = result["stream"]
         .as_str()
         .ok_or("Chrome did not return a PDF stream")?;
@@ -482,12 +585,52 @@ pub fn render(
     if !tail.windows(5).any(|bytes| bytes == b"%%EOF") {
         return Err("Chrome generated an incomplete PDF".into());
     }
-    Ok(pages.len())
+    Ok(count)
 }
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
+
+    #[test]
+    #[ignore = "requires system Chrome and permission to bind a local capture port"]
+    fn web_document_exports_and_does_not_mask_a_broken_deck() {
+        let chrome = super::super::find_system_chromium_executable().expect("system Chrome");
+        let tmp = tempfile::tempdir().unwrap();
+        let source = tmp.path().join("web.html");
+        std::fs::write(
+            &source,
+            "<!doctype html><body style='margin:0;height:9000px;background:#123456'>Page",
+        )
+        .unwrap();
+        let cancel = || Arc::new(AtomicBool::new(false));
+        let info = inspect(&chrome, &source, 1).unwrap();
+        assert!(info.document);
+        assert_eq!(info.height, 9000);
+        assert_eq!(png_parts(&info, 2), 2);
+        let mut pdf = vec![];
+        render(&chrome, &source, cancel(), &mut pdf, |_, _| {}).unwrap();
+        assert!(pdf.starts_with(b"%PDF"));
+        let file = |part| tmp.path().join(format!("part-{part}.png"));
+        render_png(
+            &chrome,
+            &source,
+            cancel(),
+            2,
+            2,
+            |part| std::fs::File::create(file(part)).map_err(|e| e.to_string()),
+            |_, _| {},
+        )
+        .unwrap();
+        let last = image::open(file(1)).unwrap().into_rgb8();
+        assert_eq!(last.dimensions(), (2560, 3000));
+        assert_eq!(last.get_pixel(42, 2999).0, [18, 52, 86]);
+        std::fs::write(&source, "<main data-nutbook-page-id='p'>Broken</main>").unwrap();
+        assert!(inspect(&chrome, &source, 1)
+            .err()
+            .unwrap()
+            .contains("Presentation bridge unavailable"));
+    }
 
     #[test]
     #[ignore = "requires system Chrome and permission to bind a local capture port"]

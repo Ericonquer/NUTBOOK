@@ -493,7 +493,7 @@ pub(super) fn backfill_library_cards(db: &mut Connection, board_id: &str) -> Res
     tx.commit().map_err(|error| error.to_string())
 }
 
-fn sync_library_cards(tx: &Transaction<'_>, board_id: &str) -> Result<()> {
+pub(super) fn sync_library_cards(tx: &Transaction<'_>, board_id: &str) -> Result<()> {
     let mut query = tx.prepare(MISSING_LIBRARY_CARDS).map_err(|error| error.to_string())?;
     let missing = query.query_map([board_id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))

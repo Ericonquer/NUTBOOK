@@ -7,6 +7,7 @@ use super::{open, Result};
 mod codex;
 mod codex_images;
 mod documents;
+pub mod layout;
 pub mod scheduler;
 
 pub(super) const SCHEMA: &str = "

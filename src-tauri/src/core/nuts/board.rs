@@ -153,6 +153,7 @@ pub fn remove_empty_board(data_dir: &Path, board_id: &str, check_only: bool) -> 
         return Ok(false);
     }
     if !check_only {
+        tx.execute("DELETE FROM nuts_html_defaults WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_issue_templates WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_rules WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_locales WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
@@ -583,12 +584,20 @@ pub(super) fn create_issue_in(
     tx: &rusqlite::Transaction<'_>, board_id: &str, title: &str,
     card_ids: &[String], template: Option<&str>, goal: &str,
 ) -> Result<String> {
+    if card_ids.is_empty() || card_ids.len() > 64 {
+        return Err("Select between 1 and 64 cards".into());
+    }
+    group_issue_cards(tx, board_id, title, card_ids, template, goal)
+}
+
+// A derivative can consist solely of library references, linked in the same transaction.
+pub(super) fn group_issue_cards(
+    tx: &rusqlite::Transaction<'_>, board_id: &str, title: &str,
+    card_ids: &[String], template: Option<&str>, goal: &str,
+) -> Result<String> {
     let title = title.trim();
     if title.is_empty() || title.chars().count() > 160 {
         return Err("Enter an issue title of up to 160 characters".into());
-    }
-    if card_ids.is_empty() || card_ids.len() > 64 {
-        return Err("Select between 1 and 64 cards".into());
     }
     let err = |error: rusqlite::Error| error.to_string();
     ensure_board(tx, board_id)?;

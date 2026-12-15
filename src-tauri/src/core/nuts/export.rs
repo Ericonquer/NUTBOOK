@@ -65,8 +65,8 @@ pub fn export(
         if !result {
             fs::write(&source, &markdown).map_err(|e| e.to_string())?;
         }
-        for asset in super::html::collect(&tx, issue_id, &source, &markdown)? {
-            let bytes = asset.bytes.ok_or("Missing local HTML image")?;
+        for asset in super::html::collect(&tx, issue_id, &source, &markdown, None)? {
+            let bytes = asset.bytes.ok_or("Missing local HTML asset")?;
             fs::create_dir_all(staged.path().join(draft_assets::ASSETS_DIR))
                 .map_err(|e| e.to_string())?;
             fs::write(staged.path().join(asset.name), bytes).map_err(|e| e.to_string())?;

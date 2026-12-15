@@ -6,6 +6,7 @@ pub mod board_files;
 pub mod export;
 pub mod draft_assets;
 pub mod html;
+pub mod design;
 pub mod handoff;
 pub mod materials;
 pub mod references;
@@ -60,8 +61,12 @@ pub struct Claim {
     source: String,
     extra: Option<String>,
     previous: Option<Draft>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    previous_files: html::Files,
     references: Vec<references::Reference>,
     library_references: Vec<references::LibraryReference>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    html_creation_skill: Option<&'static str>,
     images: Vec<materials::IssueImage>,
     rules: settings::Rules,
     task: settings::Task,
@@ -119,6 +124,7 @@ fn open(data_dir: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS nuts_board_scenes (board_id TEXT PRIMARY KEY, scene TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_board_file_initialized (board_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS nuts_board_rules (board_id TEXT PRIMARY KEY, name TEXT NOT NULL, text TEXT NOT NULL, version INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS nuts_html_defaults (board_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS nuts_html_issues (issue_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS nuts_html_versions (runtime_id INTEGER PRIMARY KEY AUTOINCREMENT, issue_id TEXT NOT NULL, version INTEGER NOT NULL, UNIQUE(issue_id,version));
         CREATE TABLE IF NOT EXISTS nuts_issue_tasks (issue_id TEXT PRIMARY KEY, template TEXT, goal TEXT NOT NULL);
@@ -492,7 +498,14 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
         });
     }
     issue.status = "claimed".into();
+    let previous_files = match &previous {
+        Some(base) if task.output_format == settings::OutputFormat::Html => html::previous_files(tx, id, base.version)?,
+        _ => html::Files::new(),
+    };
     Ok(Claim {
+        previous_files,
+        html_creation_skill: (task.output_format == settings::OutputFormat::Html)
+            .then_some(include_str!("../../../integrations/nuts-html/SKILL.md")),
         issue,
         token,
         source,
@@ -508,7 +521,7 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
 
 pub fn submit_file(data_dir: &Path, id: &str, token: &str, path: &Path) -> Result<i64> {
     let markdown = read_markdown(path)?;
-    let assets = html::collect(&open(data_dir)?,id,path,&markdown)?;
+    let assets = html::collect(&open(data_dir)?,id,path,&markdown,Some((token, &html::Files::new())))?;
     submit_with_assets(data_dir, id, token, &markdown, &assets, None)
 }
 
@@ -520,7 +533,16 @@ pub fn submit(data_dir: &Path, id: &str, token: &str, markdown: &str) -> Result<
 pub(super) fn submit_file_from_agent(data_dir: &Path, id: &str, token: &str, path: &Path, provider: &str) -> Result<i64> {
     if !matches!(provider,"codex"|"workbuddy") { return Err("Unsupported execution Agent".into()); }
     let markdown=read_markdown(path)?;
-    let assets=if revisions::is_revision(data_dir,id)? { Vec::new() } else { html::collect(&open(data_dir)?,id,path,&markdown)? };
+    let db = open(data_dir)?;
+    let revision = revisions::is_revision(data_dir,id)?;
+    let (markdown, files) = if !revision && html::enabled(&db, id)? {
+        html::agent_response(markdown)?
+    } else {
+        (markdown, html::Files::new())
+    };
+    let assets = if revision { Vec::new() } else {
+        html::collect(&db, id, path, &markdown, Some((token, &files)))?
+    };
     submit_with_assets(data_dir,id,token,&markdown,&assets,Some(provider))
 }
 

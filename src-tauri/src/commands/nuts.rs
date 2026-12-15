@@ -1,4 +1,4 @@
-use crate::{core::nuts, state::AppState};
+use crate::{core::nuts, state::{AppState, NutsDropTarget}};
 
 #[tauri::command]
 pub async fn nuts_agent_models(state: tauri::State<'_, AppState>, provider: String) -> Result<Vec<nuts::agent::ModelOption>, String> {
@@ -404,6 +404,7 @@ pub fn nuts_board_open_issue(state: tauri::State<'_, AppState>, id: String) -> R
 
 #[tauri::command]
 pub fn nuts_board_drop_target(
+    issue_id: Option<String>,
     state: tauri::State<'_, AppState>,
     webview: tauri::Webview,
     active: bool,
@@ -411,9 +412,12 @@ pub fn nuts_board_drop_target(
     if webview.label() != "main" {
         return Err("NUTS requires the main window".into());
     }
-    state
-        .nuts_board_drop_target
-        .store(active, std::sync::atomic::Ordering::Relaxed);
+    let target = if active {
+        issue_id.map_or(NutsDropTarget::Board, NutsDropTarget::Issue)
+    } else {
+        NutsDropTarget::Library
+    };
+    *state.nuts_board_drop_target.lock().map_err(|e| e.to_string())? = target;
     Ok(())
 }
 
@@ -585,13 +589,14 @@ pub async fn nuts_export_rules(
 
 #[tauri::command]
 pub fn nuts_save_rules(
+    default_format: Option<nuts::settings::OutputFormat>,
     state: tauri::State<'_, AppState>,
     board_id: String,
     name: String,
     text: String,
     expected: i64,
 ) -> Result<nuts::settings::Rules, String> {
-    nuts::settings::save_rules(&state.app_data_dir, &board_id, &name, &text, expected)
+    nuts::settings::save_rules_with_format(&state.app_data_dir, &board_id, &name, &text, expected, default_format)
 }
 
 #[tauri::command]
@@ -609,6 +614,7 @@ pub fn nuts_issue_context(
 
 #[tauri::command]
 pub fn nuts_board_link(
+    issue_id: Option<String>,
     state: tauri::State<'_, AppState>,
     board_id: String,
     text: String,
@@ -624,14 +630,15 @@ pub fn nuts_board_link(
                 && url.password().is_none()
         })
         .ok_or("Enter an HTTP or HTTPS link without credentials")?;
-    nuts::board::add(
+    nuts::board::add_card(
         &state.app_data_dir,
         &board_id,
         host,
         url.as_str(),
         "link",
-        x,
-        y,
+        Some((x, y)),
+        issue_id.as_deref(),
+        None,
     )
 }
 
@@ -691,12 +698,12 @@ pub fn nuts_image_usage(state: tauri::State<'_, AppState>, card_id: String, boar
 }
 
 #[tauri::command]
-pub async fn nuts_paste_image(app: tauri::AppHandle, board_id: String, data: String,
+pub async fn nuts_paste_image(issue_id: Option<String>, app: tauri::AppHandle, board_id: String, data: String,
     x: i64, y: i64) -> Result<String, String> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        nuts::materials::paste_image(&state.app_data_dir, &board_id, &data, x, y)
+        nuts::materials::paste_image(&state.app_data_dir, &board_id, &data, x, y, issue_id.as_deref())
     }).await.map_err(|error| error.to_string())?
 }
 
@@ -871,4 +878,31 @@ pub fn nuts_candidate_request_revision(state: tauri::State<'_, AppState>, board_
 #[tauri::command]
 pub fn nuts_candidate_withdraw_revision(state: tauri::State<'_, AppState>, board_id: String, id: String, version: i64) -> Result<(), String> {
     nuts::candidates::withdraw_revision(&state.app_data_dir, &board_id, &id, version)
+}
+
+#[tauri::command]
+pub async fn nuts_create_design(
+    app: tauri::AppHandle, webview: tauri::Webview,
+    board_id: String, title: String, goal: String,
+    item_id: Option<i64>, expected_file_hash: Option<String>,
+    issue_id: Option<String>, version: Option<i64>,
+) -> Result<String, String> {
+    use crate::db::repositories::ItemRepository;
+    use nuts::design::{create, Source};
+    use tauri::Manager;
+    if webview.label() != "main" { return Err("Invalid caller".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let dir = &state.app_data_dir;
+        match (item_id, expected_file_hash, issue_id, version) {
+            (Some(id), Some(hash), None, None) => {
+                let item = state.database.get_item_detail(id).map_err(|e| e.to_string())?.summary;
+                if item.file_type != "markdown" { return Err("Choose a Markdown file".into()); }
+                create(dir,&board_id,&title,&goal,Source::Document(std::path::Path::new(&item.file_path),&hash))
+            }
+            (None,None,Some(id),None) => create(dir,&board_id,&title,&goal,Source::Materials(&id)),
+            (None,None,Some(id),Some(v)) => create(dir,&board_id,&title,&goal,Source::Draft(&id,v)),
+            _ => Err("Invalid design source".into()),
+        }
+    }).await.map_err(|e|e.to_string())?
 }

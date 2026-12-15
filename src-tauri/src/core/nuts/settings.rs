@@ -282,9 +282,12 @@ pub fn config(data_dir: &Path, board_id: &str) -> Result<Value> {
         Err(error) => Some(error),
     };
     let issue_templates = issue_templates(&tx, board_id)?;
+    let html: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM nuts_html_defaults WHERE board_id=?1)",
+        [board_id], |row| row.get(0)).map_err(|e| e.to_string())?;
+    let default_format = if html { OutputFormat::Html } else { OutputFormat::Markdown };
     tx.commit().map_err(|error| error.to_string())?;
     Ok(serde_json::json!({ "scene": scene, "rules": rules, "folder": folder,
-        "skill_error": skill_error, "issue_templates": issue_templates }))
+        "default_format": default_format, "skill_error": skill_error, "issue_templates": issue_templates }))
 }
 
 fn folder_initialized(db: &Connection, board_id: &str) -> Result<bool> {
@@ -337,12 +340,17 @@ pub fn export_rules(data_dir: &Path, board_id: &str) -> Result<String> {
     Ok(rules.text)
 }
 
-pub fn save_rules(
+pub fn save_rules(data_dir: &Path, board_id: &str, name: &str, text: &str, expected: i64) -> Result<Rules> {
+    save_rules_with_format(data_dir, board_id, name, text, expected, None)
+}
+
+pub fn save_rules_with_format(
     data_dir: &Path,
     board_id: &str,
     name: &str,
     text: &str,
     expected: i64,
+    format: Option<OutputFormat>,
 ) -> Result<Rules> {
     let name = name.trim();
     let text = text.trim();
@@ -355,6 +363,13 @@ pub fn save_rules(
     let (folder, mut rules, _) = workspace(data_dir, &tx, board_id, None, &[])?;
     if rules.version != expected {
         return Err("Board rules changed. Reopen the rules before editing.".into());
+    }
+    if let Some(format) = format {
+        let sql = match format {
+            OutputFormat::Html => "INSERT OR IGNORE INTO nuts_html_defaults VALUES (?1)",
+            OutputFormat::Markdown => "DELETE FROM nuts_html_defaults WHERE board_id=?1",
+        };
+        tx.execute(sql, [board_id]).map_err(|e| e.to_string())?;
     }
     board_files::save_rules(&folder, &rules.text, text)?;
     rules.name = name.into();
@@ -476,6 +491,23 @@ pub fn issue_context(data_dir: &Path, id: &str, language: &str) -> Result<Value>
 #[cfg(test)]
 mod issue_template_tests {
     use super::*;
+
+    #[test]
+    fn format_default_is_board_scoped_and_respects_rule_versions() {
+        let temp = tempfile::tempdir().unwrap();
+        let data = temp.path();
+        let initial = config(data, "default").unwrap();
+        assert_eq!(initial["default_format"], "markdown");
+        let version = initial["rules"]["version"].as_i64().unwrap();
+        let save = |format| save_rules_with_format(data, "default", "Demo", "Use sources", version, Some(format));
+        save(OutputFormat::Html).unwrap();
+        assert!(save(OutputFormat::Markdown).is_err());
+        assert_eq!(config(data, "default").unwrap()["default_format"], "html");
+        let other = board::create_board(data, "Other", "custom", "en-US").unwrap();
+        assert_eq!(config(data, &other).unwrap()["default_format"], "markdown");
+        save_rules(data, "default", "Demo", "Updated", version + 1).unwrap();
+        assert_eq!(config(data, "default").unwrap()["default_format"], "html");
+    }
 
     #[test]
     fn custom_templates_are_versioned_board_scoped_and_snapshotted() {

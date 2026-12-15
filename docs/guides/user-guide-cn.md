@@ -144,6 +144,8 @@ NUTBOOK 运行时，在 macOS 按 `Control + N`，在 Windows 按 `Ctrl+Alt+N`�
 
 ### 导出 HTML 演示稿
 
+普通 HTML 网页也可以从「更多 → 导出中心」导出 PDF 或 PNG 长图。预览显示网页顶部，PDF 按打印样式分页，过长的图片会自动分段。PPTX 仅适用于受支持的演示稿。
+
 在 macOS 或 Windows 打开受支持的 HTML 演示稿，选择「更多 → 导出中心」。逐页预览后，可导出 PDF、PNG 长图或 PPTX。PDF 可设置复制和编辑权限，PNG 有两档清晰度。NUTBOOK 会复用已安装的 Chrome、Edge 或 Chromium。
 
 在 PowerPoint 中，受支持的文字和表格可以编辑，配图可以独立替换。符合协议的数据图表可通过「编辑数据」更新。Agent 生成演示稿时可参考[图表数据格式](../contracts/html-pptx-chart-v1.md)。

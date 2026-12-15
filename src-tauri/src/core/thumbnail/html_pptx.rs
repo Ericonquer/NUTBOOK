@@ -685,6 +685,9 @@ pub fn render_pptx(
     let workspace = tempfile::tempdir().map_err(|error| error.to_string())?;
     let root = workspace.path().join("parts");
     let mut deck = Deck::open(chrome, source, Arc::clone(&cancelled))?;
+    if deck.document {
+        return Err("PPTX export requires a presentation".into());
+    }
     if let Some([width, height]) = reference_viewport
         .filter(|[width, height]| (320..=4096).contains(width) && (240..=4096).contains(height))
     {

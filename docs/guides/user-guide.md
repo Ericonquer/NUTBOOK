@@ -144,6 +144,8 @@ Typing F or S while editing text will not unexpectedly open fullscreen or presen
 
 ### Export an HTML Presentation
 
+For a regular HTML page, choose **More → Export Center** to export a PDF or long PNG. The preview shows the top of the page. PDFs use the print layout, and very long images are split into parts. PPTX requires a supported presentation.
+
 On macOS or Windows, open a supported HTML presentation and choose **More → Export Center**. Preview individual slides, then choose PDF, a long PNG image, or PPTX. PDF offers copy and editing preferences, and PNG offers two resolutions. NUTBOOK uses an installed Chrome, Edge, or Chromium browser.
 
 In PowerPoint, supported text and tables remain editable and images can be replaced individually. Charts with supported structured data can be updated through **Edit Data**. See the [chart data format](../contracts/html-pptx-chart-v1.md) for Agent-generated presentations.

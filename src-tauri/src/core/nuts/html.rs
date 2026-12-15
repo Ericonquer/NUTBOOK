@@ -1,11 +1,11 @@
 //! HTML issues keep immutable drafts in NUTS. A negative, never reused runtime
 //! ID identifies a projection, never a library item or an Agent-supplied path.
 use super::{draft_assets, settings::OutputFormat, Result};
-use html5ever::tendril::TendrilSink;
-use markup5ever_rcdom::{NodeData, RcDom};
+mod project;
+pub(super) use project::{agent_response, code_path, collect, previous_files, Files};
 use rusqlite::{params, Connection};
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex},
 };
@@ -25,65 +25,6 @@ pub(super) fn enabled(db: &Connection, id: &str) -> Result<bool> {
         |r| r.get(0),
     )
     .map_err(|e| e.to_string())
-}
-
-pub(super) fn collect(
-    db: &Connection,
-    id: &str,
-    path: &Path,
-    body: &str,
-) -> Result<Vec<draft_assets::Asset>> {
-    let html = enabled(db, id)?;
-    let extension = path
-        .extension()
-        .and_then(|x| x.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    if html != matches!(extension.as_str(), "html" | "htm") {
-        return Err("Draft file does not match the issue output format".into());
-    }
-    if !html {
-        return draft_assets::collect(path, body);
-    }
-    let text = body.trim_start_matches('\u{feff}').trim();
-    let lower = text.to_ascii_lowercase();
-    if !(lower.starts_with("<!doctype html>")
-        || lower.starts_with("<html>")
-        || lower.starts_with("<html "))
-        || !lower.ends_with("</html>")
-    {
-        return Err("Return a complete HTML document without Markdown fences".into());
-    }
-    let dom = html5ever::parse_document(RcDom::default(), Default::default()).one(text);
-    let mut stack = vec![dom.document.clone()];
-    let mut names = BTreeSet::new();
-    while let Some(node) = stack.pop() {
-        stack.extend(node.children.borrow().iter().cloned());
-        if let NodeData::Element { name, attrs, .. } = &node.data {
-            let tag = name.local.as_ref();
-            if matches!(tag, "base" | "iframe" | "object" | "embed" | "link") {
-                return Err("Use a standalone HTML page with inline styles and scripts".into());
-            }
-            for attr in attrs.borrow().iter() {
-                let key = attr.name.local.as_ref();
-                if key == "srcset" || key == "poster" || (key == "src" && tag != "img") {
-                    return Err("Use inline code and img src for local images".into());
-                }
-                if tag != "img" || key != "src" {
-                    continue;
-                }
-                let url = attr.value.trim();
-                if url.starts_with("data:image/") {
-                    continue;
-                }
-                let (folder, file) = draft_assets::asset_path(url)
-                    .filter(|(d, f)| *d == "assets" && !f.contains(['%', '#', '?']))
-                    .ok_or("Use assets/filename.png for local images")?;
-                names.insert((folder.to_string(), file.to_string()));
-            }
-        }
-    }
-    draft_assets::collect_names(path, names)
 }
 
 static PREVIEWS: LazyLock<Mutex<HashMap<i64, tempfile::TempDir>>> = LazyLock::new(Default::default);
@@ -118,9 +59,12 @@ pub fn preview(dir: &Path, key: i64) -> Result<PathBuf> {
             |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
+    // Directory validation compares canonical paths. On macOS the system
+    // temp root may be /var/... while the second asset resolves to /private/var/...
+    let root = std::env::temp_dir().canonicalize().map_err(|e| e.to_string())?;
     let folder = tempfile::Builder::new()
         .prefix("nutbook-review-")
-        .tempdir()
+        .tempdir_in(root)
         .map_err(|e| e.to_string())?;
     let path =
         draft_assets::restore_result_assets(&db, &id, version, folder.path().join("draft.html"))?;
@@ -147,6 +91,22 @@ mod tests {
     fn html_issue_round_trip() {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
+        let design = board_files::BoardSkill {
+            id: "cover-design".into(),
+            files: std::collections::BTreeMap::from([(
+                "SKILL.md".into(),
+                "# Cover design\nUse a title-only opening.".into(),
+            )]),
+        };
+        settings::import_skill(dir, "default", &design).unwrap();
+        let check_priorities = |claim: &Claim| {
+            let snapshot = serde_json::to_value(claim).unwrap();
+            let policy = snapshot["html_creation_skill"].as_str().unwrap();
+            assert!(policy.contains("take precedence over the defaults"));
+            assert!(policy.contains("previous.markdown"));
+            let skills = snapshot["rules"]["file_skills"].as_array().unwrap();
+            assert!(skills.contains(&serde_json::to_value(&design).unwrap()));
+        };
         let card = board::add(dir, "default", "Lesson", "Observation", "note", 0, 0).unwrap();
         let id = board::create_issue_on_board(
             dir,
@@ -162,6 +122,7 @@ mod tests {
         board::open_issue(dir, &id).unwrap();
         let first = claim_next(dir, None).unwrap().unwrap();
         assert_eq!(first.task.output_format, OutputFormat::Html);
+        check_priorities(&first);
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../tests/fixtures/nuts/html-report/draft.html");
         let body = std::fs::read_to_string(&path).unwrap();
@@ -197,6 +158,7 @@ mod tests {
         )
         .unwrap();
         let second = claim(dir, &id, None).unwrap();
+        check_priorities(&second);
         assert!(second.extra.as_deref().unwrap().contains("#bar"));
         assert_eq!(second.previous.unwrap().markdown, body);
         let changed = body.replace("课堂观察", "课堂报告");
