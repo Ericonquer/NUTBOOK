@@ -465,10 +465,11 @@ pub fn issue_context(data_dir: &Path, id: &str, language: &str) -> Result<Value>
     }));
     let mut query = db
         .prepare(
-            "SELECT id, title, kind, CASE WHEN kind IN ('note','link') THEN markdown ELSE '' END
-         FROM board_cards WHERE issue_id = ?1 AND kind <> 'library'
+            "SELECT id, COALESCE(l.display_title,title), kind, CASE WHEN kind IN ('note','link') THEN markdown ELSE '' END,
+            l.custom_title,l.note,l.description,l.page_title,l.image,COALESCE(l.ready,0)
+         FROM board_cards LEFT JOIN nuts_link_info l ON l.card_id=board_cards.id WHERE issue_id = ?1 AND kind <> 'library'
            AND NOT EXISTS (SELECT 1 FROM nuts_reference_cards WHERE card_id = board_cards.id)
-         ORDER BY rowid",
+         ORDER BY board_cards.rowid",
         )
         .map_err(|error| error.to_string())?;
     let materials = query
@@ -476,6 +477,9 @@ pub fn issue_context(data_dir: &Path, id: &str, language: &str) -> Result<Value>
             Ok(serde_json::json!({
                 "id": row.get::<_,String>(0)?, "title": row.get::<_,String>(1)?,
                 "kind": row.get::<_,String>(2)?, "body": row.get::<_,String>(3)?,
+                "custom_title": row.get::<_,Option<String>>(4)?, "link_note": row.get::<_,Option<String>>(5)?,
+                "description": row.get::<_,Option<String>>(6)?, "page_title": row.get::<_,Option<String>>(7)?,
+                "preview_image": row.get::<_,Option<String>>(8)?, "preview_ready": row.get::<_,bool>(9)?,
             }))
         })
         .map_err(|error| error.to_string())?

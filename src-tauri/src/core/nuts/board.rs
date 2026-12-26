@@ -203,12 +203,12 @@ fn matches_with_extra_han(longer: &[char], shorter: &[char]) -> bool {
 pub fn search_cards(data_dir: &Path, query: &str) -> Result<Vec<SearchCard>> {
     let db = open(data_dir)?;
     let mut statement = db.prepare(
-        "SELECT c.id, COALESCE(p.title, c.title), COALESCE(cb.board_id, 'default'),
+        "SELECT c.id, COALESCE(p.display_title, c.title), COALESCE(cb.board_id, 'default'),
                 COALESCE((SELECT format FROM nuts_library_refs r
                     WHERE c.kind = 'library' AND r.issue_id = c.issue_id AND r.path = c.markdown), c.kind),
-                CASE WHEN c.kind = 'note' THEN c.markdown ELSE '' END
+                CASE WHEN c.kind = 'note' THEN c.markdown WHEN c.kind='link' THEN COALESCE(p.note,'') || ' ' || c.markdown ELSE '' END
          FROM board_cards c
-         LEFT JOIN nuts_link_previews p ON p.card_id = c.id
+         LEFT JOIN nuts_link_info p ON p.card_id = c.id
          LEFT JOIN nuts_card_boards cb ON cb.card_id = c.id
          WHERE COALESCE(cb.board_id, 'default') <> ?1
            AND NOT EXISTS (SELECT 1 FROM nuts_archived_issues WHERE issue_id = c.issue_id)
@@ -263,6 +263,10 @@ pub struct Card {
     url: Option<String>,
     preview_image: Option<String>,
     preview_ready: bool,
+    custom_title: Option<String>,
+    link_note: Option<String>,
+    description: Option<String>,
+    page_title: Option<String>,
     library_format: Option<String>,
     image_scale: Option<u16>,
 }
@@ -272,11 +276,11 @@ pub fn list(data_dir: &Path, board_id: &str) -> Result<Vec<Card>> {
     super::references::backfill_board(&mut db, board_id)?;
     super::references::backfill_library_cards(&mut db, board_id)?;
     let mut query = db
-        .prepare("SELECT board_cards.id, COALESCE(nuts_link_previews.title, board_cards.title), CASE WHEN kind = 'note' THEN board_cards.markdown ELSE substr(board_cards.markdown, 1, 360) END, kind, x, y,
-            board_cards.issue_id, issues.title, CASE WHEN kind = 'link' THEN board_cards.markdown END, nuts_link_previews.image, nuts_link_previews.card_id IS NOT NULL, nuts_image_scales.percent,
+        .prepare("SELECT board_cards.id, COALESCE(l.display_title, board_cards.title), CASE WHEN kind = 'note' THEN board_cards.markdown ELSE substr(board_cards.markdown, 1, 360) END, kind, x, y,
+            board_cards.issue_id, issues.title, CASE WHEN kind = 'link' THEN board_cards.markdown END, l.image, COALESCE(l.ready,0), nuts_image_scales.percent,
             (SELECT format FROM nuts_library_refs r WHERE board_cards.kind = 'library'
-             AND r.issue_id = board_cards.issue_id AND r.path = board_cards.markdown)
-            FROM board_cards LEFT JOIN nuts_image_scales ON nuts_image_scales.card_id = board_cards.id LEFT JOIN nuts_link_previews ON nuts_link_previews.card_id = board_cards.id LEFT JOIN issues ON issues.id = board_cards.issue_id  WHERE COALESCE((SELECT board_id FROM nuts_card_boards WHERE card_id = board_cards.id), 'default') = ?1 AND NOT EXISTS (SELECT 1 FROM nuts_archived_issues WHERE issue_id = board_cards.issue_id) ORDER BY board_cards.rowid")
+             AND r.issue_id = board_cards.issue_id AND r.path = board_cards.markdown), l.custom_title,l.note,l.description,l.page_title
+            FROM board_cards LEFT JOIN nuts_image_scales ON nuts_image_scales.card_id = board_cards.id LEFT JOIN nuts_link_info l ON l.card_id=board_cards.id LEFT JOIN issues ON issues.id = board_cards.issue_id  WHERE COALESCE((SELECT board_id FROM nuts_card_boards WHERE card_id = board_cards.id), 'default') = ?1 AND NOT EXISTS (SELECT 1 FROM nuts_archived_issues WHERE issue_id = board_cards.issue_id) ORDER BY board_cards.rowid")
         .map_err(|error| error.to_string())?;
     let rows = query
         .query_map([board_id], |row| {
@@ -294,6 +298,8 @@ pub fn list(data_dir: &Path, board_id: &str) -> Result<Vec<Card>> {
                 preview_ready: row.get(10)?,
                 image_scale: row.get(11)?,
                 library_format: row.get(12)?,
+                custom_title: row.get(13)?, link_note: row.get(14)?,
+                description: row.get(15)?, page_title: row.get(16)?,
             })
         })
         .map_err(|error| error.to_string())?;
@@ -912,6 +918,33 @@ mod tests {
         remove(dir, DEFAULT, &[first, second], None).unwrap();
         assert!(list(dir, DEFAULT).unwrap().is_empty());
         assert_eq!(list(dir, &other).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn link_notes_survive_preview_changes_and_follow_the_next_claim() {
+        use super::super::{link_preview, settings};
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let url = "https://example.com/test";
+        let link = add(dir, DEFAULT, "example.com", url, "link", 0, 0).unwrap();
+        let edit = |note: &str| link_preview::Edit {
+            title: "我的标题".into(), note: note.into(), expected_title: String::new(), expected_note: String::new()
+        };
+        link_preview::save(dir, DEFAULT, &link, None, edit("参考第三节")).unwrap();
+        assert!(link_preview::save(dir, DEFAULT, &link, None, edit("旧窗口")).is_err());
+        let db = open(dir).unwrap();
+        db.execute("INSERT INTO nuts_link_previews VALUES(?1,'web',NULL)", [&link]).unwrap();
+        let card = list(dir, DEFAULT).unwrap().pop().unwrap();
+        assert!(!card.preview_ready);
+        assert_eq!(card.title, "我的标题");
+        assert_eq!(card.url.as_deref(), Some(url));
+        let issue = create_issue(dir, DEFAULT, "Issue", &[link.clone()], None, "").unwrap();
+        let context = settings::issue_context(dir, &issue, "zh-CN").unwrap();
+        assert_eq!(context["materials"][0]["link_note"], "参考第三节");
+        open_issue(dir, &issue).unwrap();
+        let claim = super::super::claim(dir, &issue, None).unwrap();
+        assert_eq!(claim.links[0].note, "参考第三节");
+        assert_eq!(claim.links[0].url, url);
     }
 
     #[test]

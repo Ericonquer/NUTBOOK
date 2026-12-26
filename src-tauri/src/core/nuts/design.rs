@@ -122,6 +122,7 @@ pub fn create(
                 // Attachment files are immutable local copies. Usage and scale are per card.
                 tx.execute("INSERT INTO nuts_image_usage SELECT ?1,roles,note FROM nuts_image_usage WHERE card_id=?2",params![new,old]).map_err(err)?;
                 tx.execute("INSERT INTO nuts_image_scales SELECT ?1,percent FROM nuts_image_scales WHERE card_id=?2",params![new,old]).map_err(err)?;
+                tx.execute("INSERT INTO nuts_link_details(card_id,custom_title,note) SELECT ?1,custom_title,note FROM nuts_link_details WHERE card_id=?2", params![new,old]).map_err(err)?;
                 cards.push(new);
                 x += 480;
             }

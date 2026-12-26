@@ -1,4 +1,4 @@
-window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, refreshIssues, refreshInbox, deleteIssue, onBoardChange, onCardRemoved, onNoteSaved, imageUsageButton, systemMaterial, openMaterial, copyImage, sizeLimitNotice, skills }) {
+window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm, report, notify, refreshIssues, refreshInbox, deleteIssue, onBoardChange, onCardRemoved, onNoteSaved, imageUsageButton, systemMaterial, openMaterial, copyImage, sizeLimitNotice, skills }) {
   const page = document.getElementById("nutsBoardPage");
   const visible = () => !page.hidden && !page.parentElement.hidden;
   const board = document.getElementById("nutsBoard");
@@ -115,25 +115,18 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     labelIcon(handle, copy(`缩放图片 · ${percent}%`, `Resize image · ${percent}%`));
   }
 
-  const previewAttempts = new Set();
-  let previewRunning = false;
-
-  async function refreshPreviews() {
-    if (previewRunning) return;
-    previewRunning = true;
-    try {
-      while (visible()) {
-        const next = [...cards.values()].find(card =>
-          card.kind === "link" && !card.preview_ready && !previewAttempts.has(card.id));
-        if (!next) break;
-        previewAttempts.add(next.id);
-        const updated = await invoke("nuts_refresh_link_preview", { cardId: next.id }).catch(() => false);
-        if (updated && visible() && !gesture) await reload();
+  const links = window.NutbookNutsLinks({
+    invoke, copy, writeClipboardText, labelIcon, notify, report, readPreference, writePreference,
+    current: () => boardId, cards, visible, onNoteSaved,
+    reflow(target) {
+      for (const card of target ? [target] : cards.values()) {
+        if (card.kind !== "link") continue;
+        links.paint(card);
+        position(card, card.x, card.y);
       }
-    } finally {
-      previewRunning = false;
-    }
-  }
+      renderGroups();
+    },
+  });
 
   const imageKinds = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
   const thumbnails = new Map();
@@ -531,8 +524,12 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     cardLayer.replaceChildren();
     groupLayer.replaceChildren();
     for (const card of rows) {
-      const node = document.createElement("button");
-      node.type = "button";
+      // Link actions are native buttons, so their card must not be a button too.
+      const node = document.createElement(card.kind === "link" ? "div" : "button");
+      if (card.kind === "link") {
+        node.setAttribute("role", "group");
+        node.tabIndex = 0;
+      } else node.type = "button";
       node.className = "nuts-card";
       node.dataset.cardId = card.id;
       const isNote = card.kind === "note";
@@ -569,15 +566,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       node.append(caption);
       if (isNote) node.classList.add("nuts-note-card");
       else node.append(title);
-      if (card.preview_image) {
-        const image = document.createElement("img");
-        image.className = "nuts-link-cover";
-        image.alt = "";
-        image.draggable = false;
-        image.src = card.preview_image;
-        node.classList.add("has-link-cover");
-        node.append(image);
-      }
+      if (card.kind === "link") node.classList.add("nuts-link-card");
       if (hasExcerpt) {
         node.append(excerpt);
       } else {
@@ -611,6 +600,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       showThumbnail(card, thumbnails.get(card.id));
       cardLayer.append(node);
       if (isNote) card.height = node.offsetHeight;
+      if (card.kind === "link") links.paint(card);
       position(card, card.x, card.y);
       cards.set(card.id, card);
       if (card.detachHandle) cardLayer.append(card.detachHandle);
@@ -619,7 +609,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
     for (const id of selected) if (!cards.has(id) || cards.get(id).issue_id) selected.delete(id);
     for (const id of thumbnails.keys()) if (!cards.has(id)) thumbnails.delete(id);
     void loadThumbnails().catch(report);
-    void refreshPreviews().catch(report);
+    links.scan();
     renderGroups();
     if (restoreViewportOnLoad && viewport.clientWidth && viewport.clientHeight) {
       restoreViewportOnLoad = false;
@@ -1735,6 +1725,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   window.addEventListener("blur", () => { spaceDown = false; paintPan(); focusIssue(null); });
 
   return {
+    links,
     contextMenu(target, event) {
       const destination = boardId;
       const at = event.detail === 0 && !event.clientX && !event.clientY ? origin() : point(event);
@@ -1743,10 +1734,12 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       const image = imageKinds.has(card?.kind);
       return {
         kind: card?.kind === "note" ? card.issue_id ? "nuts-issue-note-card" : "nuts-board-note-card"
+          : card?.kind === "link" ? card.issue_id ? "nuts-issue-link-card" : "nuts-board-link-card"
           : image ? card.issue_id ? "nuts-issue-image-card" : "nuts-board-image-card"
           : card?.kind === "library" ? "nuts-library-card" : card?.issue_id ? "nuts-issue-card" : issueId ? "nuts-issue-group" : card ? "nuts-board-card" : "nuts-board",
         async run(action) {
           if (!visible() || boardId !== destination) return;
+          if (card?.kind === "link" && action.includes("link")) return links.action(action, cards.get(card.id));
           if (action === "nuts-copy-image" && image) await copyImage(card, destination, card.issue_id);
           if (action === "nuts-open-image" && image) await openMaterial(card, destination, card.issue_id);
           if (action === "nuts-note") openForm("note", at, destination);
@@ -1848,6 +1841,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
   };
 
   function localize() {
+      links.toolbar();
       document.getElementById("nutsTagline").textContent = copy("随手记下，慢慢长成。", "Capture ideas. Let them grow.");
       for (const [id, label] of Object.entries({
         nutsSceneLabel: copy("从场景开始", "Start from a scene"),
@@ -1891,6 +1885,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, confirm, report, notify, ref
       board.setAttribute("aria-label", copy("NUTS 白板", "NUTS board"));
       document.getElementById("nutsBoardHint").textContent = copy("双击空白记 NUT · 粘贴链接或拖入文件 · 框选或点选归拢", "Double-click to capture · Paste links or drop files · Drag a box or click cards to group");
       for (const card of cards.values()) {
+        if (card.kind === "link") links.localizeCard(card);
         if (card.usageButton) labelIcon(card.usageButton, copy("图片用途", "Image use"));
         if (card.resizeHandle) labelResize(card.resizeHandle, card);
         if (card.detachHandle) labelIcon(card.detachHandle, copy("拖出议题", "Drag out of issue"));

@@ -542,6 +542,7 @@ fn main() {
             commands::nuts::nuts_open_system_material,
             commands::nuts::nuts_board_move,
             commands::nuts::nuts_board_link,
+            commands::nuts::nuts_edit_link,
             commands::nuts::nuts_refresh_link_preview,
             commands::nuts::nuts_image_thumbnail,
             commands::nuts::nuts_copy_material_image,

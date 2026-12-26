@@ -30,6 +30,21 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
         menu.append(&item).map_err(|e| e.to_string())?;
         actions.push(action.to_string()); Ok(())
     };
+    if matches!(kind, "nuts-board-link-card" | "nuts-issue-link-card" | "nuts-link-material") {
+        add("nuts-open-link", label("打开链接", "Open Link"), true)?;
+        add("nuts-copy-link", label("复制链接", "Copy Link"), true)?;
+        add("nuts-edit-link", label("编辑链接信息", "Edit Link"), true)?;
+        add("nuts-refresh-link", label("刷新预览", "Refresh Preview"), true)?;
+        if kind != "nuts-link-material" {
+            add("nuts-link-layout", label("卡片布局…", "Card Layout…"), true)?;
+        }
+    }
+    let kind = match kind {
+        "nuts-board-link-card" => "nuts-board-card",
+        "nuts-issue-link-card" => "nuts-issue-card",
+        "nuts-link-material" => "nuts-issue-material-static",
+        other => other,
+    };
     match kind {
         "file" => {
             add("open", label("打开", "Open"), true)?;
