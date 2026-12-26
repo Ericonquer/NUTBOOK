@@ -919,8 +919,7 @@
         font-size: 11px;
         font-weight: 500;
         position: relative;
-        border-top-left-radius: 12px;
-        border-top-right-radius: 12px;
+        border-radius: 12px 12px 0 0;
         transition: background 140ms ease, color 140ms ease;
       }
 
@@ -1139,7 +1138,7 @@
         line-height: 1.4;
         text-align: left;
         padding: 6px 8px;
-        border-radius: 8px;
+        border-radius: 5px;
         cursor: pointer;
         -webkit-tap-highlight-color: transparent;
         box-sizing: border-box;
@@ -1180,28 +1179,6 @@
       .recent-search-remove:hover {
         background: rgba(20, 20, 20, 0.08);
         color: var(--ink);
-      }
-
-      .tab-chip.active::before,
-      .tab-chip.active::after {
-        content: "";
-        position: absolute;
-        bottom: -1px;
-        width: 12px;
-        height: 12px;
-        background: transparent;
-      }
-
-      .tab-chip.active::before {
-        left: -12px;
-        border-bottom-right-radius: 12px;
-        box-shadow: 6px 0 0 0 var(--surface);
-      }
-
-      .tab-chip.active::after {
-        right: -12px;
-        border-bottom-left-radius: 12px;
-        box-shadow: -6px 0 0 0 var(--surface);
       }
 
       .workspace {
@@ -1859,7 +1836,8 @@
         background: var(--paper);
         border: 1px solid var(--line);
         box-shadow: 0 1px 3px rgba(26, 28, 29, 0.03);
-        transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+        /* Keep the 1px outline aligned to pixels throughout the 2px lift. */
+        transition: transform 160ms steps(2, end), border-color 160ms ease, box-shadow 160ms ease;
       }
 
       .item-card-open {
@@ -2309,7 +2287,8 @@
         height: auto;
         min-height: 106px;
         aspect-ratio: 16 / 9;
-        border-radius: 14px 14px 0 0;
+        /* Inset by the 1px file card border. */
+        border-radius: 13px 13px 0 0;
         flex: 0 0 auto;
       }
 
@@ -4490,7 +4469,7 @@
         background: transparent;
         color: var(--ink);
         text-align: left;
-        border-radius: 8px;
+        border-radius: 3px;
         padding: 8px 10px;
         font-size: 12px;
         cursor: pointer;
@@ -6210,8 +6189,7 @@
         font-weight: 500;
         min-height: 36px;
         padding: 0 14px;
-        border-top-left-radius: 12px;
-        border-top-right-radius: 12px;
+        border-radius: 12px 12px 0 0;
         cursor: pointer;
         position: relative;
         transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
@@ -6245,28 +6223,6 @@
         color: #000;
         border: 1px solid var(--line);
         border-bottom-color: var(--surface-variant);
-      }
-
-      .settings-tab.active::before,
-      .settings-tab.active::after {
-        content: "";
-        position: absolute;
-        bottom: -1px;
-        width: 12px;
-        height: 12px;
-        background: transparent;
-      }
-
-      .settings-tab.active::before {
-        left: -12px;
-        border-bottom-right-radius: 12px;
-        box-shadow: 6px 0 0 0 var(--surface-variant);
-      }
-
-      .settings-tab.active::after {
-        right: -12px;
-        border-bottom-left-radius: 12px;
-        box-shadow: -6px 0 0 0 var(--surface-variant);
       }
 
       .settings-header {
@@ -9015,6 +8971,7 @@
     <link rel="stylesheet" href="./surface-colors.css" />
     <link rel="stylesheet" href="./nuts-board.css" />
     <link rel="stylesheet" href="./settings-file-management.css" />
+  <script src="./continuous-corners.js" data-host="main"></script>
 </head>
   <body>
     <div id="appShell" class="app-shell">

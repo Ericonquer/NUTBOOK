@@ -1,3 +1,4 @@
+import { checkNestedCorner } from "./corner-assertions.mjs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -36,6 +37,7 @@ try {
   await handle.waitFor();
   await page.evaluate(() => { window.testFullscreen = true; window.dispatchEvent(new Event("resize")); });
   await toolbar.waitFor();
+  await checkNestedCorner(toolbar.locator(".nuts-drawer-toggle").first(), "#nutsDrawerButtons");
   assert.equal(await handle.isVisible(), false);
 
   for (const [scale, label] of [[.06, "6%"], [.01, "1%"]]) {

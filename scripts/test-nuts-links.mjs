@@ -1,3 +1,4 @@
+import { checkNestedCorner, checkTabContour } from "./corner-assertions.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -19,6 +20,8 @@ try {
         case "nuts_list": return [{id:"topic",title:"阅读计划",status:"draft",source_name:"网页",board_id:"default"}];
         case "nuts_issue_context": return {task:{goal:"阅读"},rules:{name:"灵感白板",text:"",version:1},
           materials:[{...rows[0], body:rows[0].url}]};
+        case "nuts_scene_catalog": return {scenes:[{id:"quick", name:"Quick", tasks:[]}]};
+        case "nuts_board_config": return {scene:"quick", rules:{name:"灵感白板",text:"",version:1}};
         case "nuts_boards": return [{id:"default",name:"灵感白板"},{id:"other",name:"参考资料"}];
         case "nuts_board_cards": return args.boardId === "default" ? structuredClone(rows) : [];
         case "nuts_board_link": rows.push({id:"new",kind:"link",title:"example.org",url:args.text,x:580,y:80}); return "new";
@@ -56,6 +59,35 @@ try {
   });
   await page.locator('.nuts-card[data-card-id="new"] img').waitFor();
   assert.equal(await old.getAttribute("data-layout"),"small");
+  async function checkCorners(target, radius) {
+    const paint = await target.evaluate(el => {
+      const style = getComputedStyle(el);
+      return {
+        radius: style.borderRadius, shape: style.borderShape || "none",
+        image: decodeURIComponent(style.borderImageSource), clip: style.clipPath,
+      };
+    });
+    assert.equal(paint.radius, radius + "px");
+    assert.equal(paint.clip, "none", "The frame must not clip focus rings or child tooltips");
+    if (radius === 999 || radius === 0) {
+      assert.equal(paint.shape, "none");
+      assert.equal(paint.image, "none");
+    } else if (paint.shape !== "none") {
+      assert.equal(paint.shape.match(/curve to/g)?.length, 8);
+    } else {
+      assert.match(paint.image, /data:image\/svg\+xml/);
+      assert.equal(paint.image.match(/C[0-9]/g)?.length, 8);
+    }
+    return paint;
+  }
+  await checkCorners(old, 9);
+  await checkTabContour(page.locator('#nutsBoardList .nuts-board-tab[aria-current="page"]'), 6);
+  await checkNestedCorner(page.locator("#nutsPan"), "#nutsViewTools");
+  await checkNestedCorner(page.locator("#nutsSearchButton"), "#nutsSearchField");
+  await page.locator("#nutsBoardRules").click();
+  await checkCorners(page.locator("#nutsRulesDialog[open]"), 12);
+  await page.keyboard.press("Escape");
+  await page.locator("#nutsRulesDialog").waitFor({ state: "hidden" });
   const before = await old.boundingBox();
   const checkFeedback = async pattern => {
     const toast = page.locator(".toast.open");
@@ -90,11 +122,18 @@ try {
   await checkFeedback(/大图|Large/);
   assert.equal(await old.getAttribute("data-layout"),"large");
   assert.ok((await old.boundingBox()).height > before.height);
+  await checkNestedCorner(old.locator(".nuts-link-cover"), ".nuts-card");
+  assert.equal(await old.locator(".nuts-link-cover").evaluate(el => getComputedStyle(el).borderBottomLeftRadius), "0px");
   await old.click({button:"right"});
   await page.waitForFunction(() => window.menuRequest?.kind === "nuts-board-link-card");
   await page.evaluate(() => window.__NUTBOOK_CONTEXT_ACTION__(window.menuRequest.token,"nuts-link-layout"));
   const layouts = dialog.locator(".nuts-link-options button");
   await layouts.first().waitFor();
+  await checkCorners(dialog, 20);
+  await checkCorners(dialog.locator("textarea"), 6);
+  await checkCorners(save, 999);
+  const selectedLayout = await checkCorners(layouts.and(dialog.locator('[aria-pressed=true]')), 6);
+  if (selectedLayout.shape === "none") assert.match(selectedLayout.image, /stroke="#5e5e63"/);
   assert.equal(await layouts.locator("svg").count(), 4);
   for (const option of await layouts.all()) {
     assert.equal(await option.textContent(), "");

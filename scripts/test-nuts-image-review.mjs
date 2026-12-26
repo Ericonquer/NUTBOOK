@@ -1,3 +1,4 @@
+import { checkNestedCorner } from "./corner-assertions.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -12,7 +13,7 @@ try {
   page.on("pageerror", error => errors.push(error.message));
   const root = process.env.NUTBOOK_IMAGE_EVIDENCE;
   const evidence = root ? JSON.parse(readFileSync(`${root}/acceptance.json`, "utf8")) : null;
-  const imageData = "data:image/png;base64," + (evidence ? readFileSync(evidence.picture).toString("base64") : "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aX1kAAAAASUVORK5CYII=");
+  const imageData = "data:image/png;base64," + readFileSync(evidence?.picture ?? "dist/assets/nuts/nut-icon-v7.png").toString("base64");
   await page.addInitScript(({imageData}) => {
     window.imageCalls = [];
     window.materialCalls = [];
@@ -55,6 +56,7 @@ try {
   await page.locator("#nutsBoardCancel").click();
   for (const [card, kind] of [["standalone", "nuts-board-image-card"], ["attached", "nuts-issue-image-card"]]) {
     const target = page.locator(`#nutsBoardViewport [data-card-id="${card}"].nuts-card`);
+    if (!evidence) await checkNestedCorner(target.locator(".nuts-image-thumbnail"), ".nuts-card");
     await target.click({button: "right"});
     await page.waitForFunction(kind => window.contextRequests.at(-1)?.kind === kind, kind);
     await page.evaluate(() => window.__NUTBOOK_CONTEXT_ACTION__(window.contextRequests.at(-1).token, "nuts-copy-image"));

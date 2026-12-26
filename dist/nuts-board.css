@@ -40,7 +40,7 @@
 .nuts-board-wordmark img { display: block; width: auto; height: 18px; }
 .nuts-board-actions { display: flex; align-items: center; gap: 4px; }
 #nutsBoardHint { grid-row: 5; margin: 0; color: var(--ink-soft); font-size: 13px; }
-#nutsBoardViewport { position: relative; overflow: clip; touch-action: none; height: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-variant); }
+#nutsBoardViewport { position: relative; overflow: clip; touch-action: none; height: 100%; border: 1px solid var(--line); border-radius: 8px 12px 12px 12px; background: var(--surface-variant); }
 #nutsBoardViewport { background-image: radial-gradient(var(--ink-soft) .65px, transparent .65px); background-size: 20px 20px; }
 #nutsBoard { position: absolute; width: 0; height: 0; inset: 0 auto auto 0; transform-origin: 0 0; user-select: none; }
 #nutsLinkToast { position: absolute; z-index: 6; }
@@ -149,7 +149,7 @@
 @keyframes nuts-dock-rise { from { opacity:.6; translate:0 4px; } }
 @media (prefers-reduced-motion: reduce) { .has-overlay-dock #nutsDrawerButtons:not([hidden]) { animation:none; } }
 #nutsDrawerButtons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 7px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-muted); }
-.nuts-drawer-toggle { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); box-shadow: 0 2px 0 var(--line); text-align: left; cursor: pointer; }
+.nuts-drawer-toggle { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 48px; padding: 0 12px; border: 1px solid var(--line); border-radius: 2px; background: var(--surface); box-shadow: 0 2px 0 var(--line); text-align: left; cursor: pointer; }
 .nuts-drawer-toggle:hover, .nuts-drawer-toggle[aria-expanded="true"] { background: var(--surface-variant); }
 .nuts-drawer-slot { width: 17px; height: 6px; flex: none; border-radius: 5px; background: var(--line); box-shadow: inset 0 1px 2px #0002; }
 .nuts-drawer-caption { display: grid; align-items: center; grid-template-columns: minmax(0, 1fr) auto auto; gap: 7px; width: 100%; font-variant-numeric: tabular-nums; }
@@ -311,21 +311,6 @@
   background: var(--tab-surface);
   border-bottom-color: var(--tab-surface);
 }
-#nutsBoardList .nuts-board-tab::before,
-#nutsBoardList .nuts-board-tab::after {
-  content: "";
-  position: absolute;
-  bottom: -1px;
-  width: calc(var(--tab-join-radius) + 1px);
-  height: calc(var(--tab-join-radius) + 1px);
-  background: radial-gradient(circle at 0 0,
-    transparent calc(var(--tab-join-radius) - .5px),
-    var(--line) var(--tab-join-radius),
-    var(--tab-surface) calc(var(--tab-join-radius) + 1px));
-  pointer-events: none;
-}
-#nutsBoardList .nuts-board-tab::before { right: 100%; }
-#nutsBoardList .nuts-board-tab::after { left: 100%; transform: scaleX(-1); }
 #nutsBoardList .nuts-board-tab:focus-visible { outline-offset: -3px; }
 #nutsBoardList .nuts-board-tab-entry { position: relative; flex: none; }
 #nutsBoardList .nuts-board-tab-entry:has(.nuts-board-delete:not([inert])) .nuts-board-tab { padding-inline-end: 28px; }
@@ -352,7 +337,6 @@
   outline-offset: -3px;
 }
 #nutsBoardList .nuts-board-name-form input::selection { background: var(--surface-muted); color: var(--ink); }
-#nutsBoardViewport { border-top-left-radius: 8px; }
 .nuts-board-actions { flex: none; align-self: center; padding-bottom: 3px; }
 #nutsWorkspace .nuts-board-actions .nuts-tool-icon {
   appearance: none; display: grid; place-items: center; line-height: 0;
@@ -367,7 +351,7 @@
 .nuts-board-actions .nuts-mascot { width: 17px; height: 17px; }
 #nutsBoardMessage:not(:empty) { padding-top: 4px; }
 #nutsViewTools { gap: 2px; padding: 3px; font-size: 12px; line-height: 1; }
-#nutsViewTools button { display: grid; place-items: center; min-width: 23px; height: 24px; padding: 0 5px; font-size: 12px; }
+#nutsViewTools button { border-radius: 5px; display: grid; place-items: center; min-width: 23px; height: 24px; padding: 0 5px; font-size: 12px; }
 #nutsViewTools :is(#nutsPan, #nutsZoomFit) { appearance: none; width: 25px; height: 24px; }
 #nutsViewTools #nutsZoomFit { background: transparent; }
 #nutsViewTools #nutsZoomFit:not(:disabled):hover { background: var(--surface-muted); }
@@ -467,7 +451,7 @@
   width: 100%;
   border: 0;
   padding: 6px 8px;
-  border-radius: 5px;
+  border-radius: 3px;
   background: transparent;
   line-height: 1.4;
   text-align: left;
@@ -719,7 +703,7 @@
 #nutsSelectedCount { padding-inline: 6px; color: var(--ink-soft); font-size: 12px; }
 #nutsSelection .nuts-tool-icon {
   border: 0;
-  border-radius: 6px;
+  border-radius: 4px;
   background: transparent;
   cursor: pointer;
 }
@@ -750,6 +734,8 @@
   text-overflow: ellipsis;
 }
 .nuts-image-thumbnail {
+  /* 9px card minus 1px border and 5px padding. */
+  border-radius: 3px;
   display: block;
   flex: none;
   align-self: center;
@@ -765,7 +751,7 @@
   padding: 4px 7px; border-radius: 5px;
 }
 .nuts-link-cover { width: 42px; height: 42px; border-radius: 5px; object-fit: cover; pointer-events: none; flex: none; }
-.nuts-link-card[data-layout="large"] .nuts-link-cover { width: 218px; height: 100px; margin: -12px -12px 3px; border-radius: 0; }
+.nuts-link-card[data-layout="large"] .nuts-link-cover { width: 218px; height: 100px; margin: -12px -12px 3px; border-radius: 8px 8px 0 0; }
 .nuts-link-card[data-layout="small"] .nuts-link-cover { position: absolute; top: 12px; right: 12px; width: 58px; height: 68px; }
 .nuts-link-card[data-layout="small"] :is(.nuts-card-title,.nuts-card-copy) { margin-right: 67px; }
 .nuts-link-card.is-grouped[data-layout="text"] .nuts-card-title { margin-right: 22px; }
@@ -818,7 +804,7 @@
 #nutsIssuePage .nuts-material-list :is(.nuts-issue-note, .nuts-material-link-row):hover {
   background: var(--surface-muted);
 }
-.nuts-material-link-row { display: flex; align-items: center; gap: 6px; padding-inline-end: 8px; border-radius: 8px; }
+.nuts-material-link-row { display: flex; align-items: center; gap: 6px; padding-inline-end: 8px; border-radius: 5px; }
 .nuts-material-link-row .nuts-issue-file { flex: 1; min-width: 0; }
 .nuts-material-link-row .nuts-issue-icon-button { flex: none; }
 .nuts-issue-footer { display: grid; gap: 10px; margin-top: 24px; }
@@ -1394,7 +1380,7 @@
 #nutsSearchField { flex: none; }
 #nutsSearchField[data-open="false"] { width: 28px; background: transparent; }
 #nutsSearchField[data-open="true"] { width: min(232px, 42vw); background: #f3f3f5; }
-#nutsSearchField > button { position: absolute; inset: 1px auto auto 1px; z-index: 1; }
+#nutsSearchField > button { border-radius: 8px; position: absolute; inset: 1px auto auto 1px; z-index: 1; }
 #nutsSearchField[data-open="true"] .search-input { opacity: 1; pointer-events: auto; }
 #nutsSearchPopup {
   position: absolute;
@@ -1430,7 +1416,7 @@
 
 /* Manual dispatch uses the existing compact, neutral menu treatment. */
 .nuts-agent-picker { position:fixed; z-index:1000; min-width:180px; padding:4px; border:1px solid var(--line); border-radius:8px; background:var(--surface); box-shadow:0 8px 24px #0002; }
-.nuts-agent-picker button { display:flex; align-items:center; gap:8px; width:100%; padding:7px 9px; border:0; border-radius:5px; background:transparent; color:var(--ink); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
+.nuts-agent-picker button { display:flex; align-items:center; gap:8px; width:100%; padding:7px 9px; border:0; border-radius:3px; background:transparent; color:var(--ink); font:inherit; font-size:12px; text-align:left; cursor:pointer; }
 .nuts-agent-picker button:is(:hover,:focus-visible) { background:var(--surface-muted); outline:1px solid var(--line); }
 .nuts-agent-picker img { width:18px; height:18px; object-fit:contain; }
 .nuts-agent-picker small { margin-left:auto; color:var(--ink-soft); font-size:11px; }

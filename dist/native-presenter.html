@@ -44,7 +44,7 @@
     #notes::-webkit-scrollbar-track { background:transparent; }
     #notes::-webkit-scrollbar-thumb { background:var(--notes-scrollbar); border-radius:999px; }
     #notes::-webkit-scrollbar-thumb:hover { background:var(--muted); }
-    #notes[contenteditable="true"] { box-shadow:inset 0 0 0 1px var(--muted); border-radius:0 0 8px 8px; }
+    #notes[contenteditable="true"] { box-shadow:inset 0 0 0 1px var(--muted); border-radius:0 0 7px 7px; }
     #notesError { margin:0; padding:6px 12px; color:#ba1a1a; font-size:13px; }
     #notesAction svg { width:18px; height:18px; }
     #notesLeaveDialog { border:1px solid var(--line); border-radius:16px; background:var(--card); color:var(--ink); padding:24px; max-width:430px; }
@@ -82,6 +82,7 @@
     .recover-actions button { background:var(--control); border:0; color:var(--ink); border-radius:8px; padding:9px 14px; }
     @media (max-width: 900px) { .layout { grid-template-columns: minmax(0, 1.7fr) minmax(260px, .7fr); gap: 12px; padding: 12px; } .previews { gap: 6px; } .side { gap: 12px; } }
   </style>
+  <script src="./continuous-corners.js" data-host="presenter"></script>
 </head>
 <body>
   <header><div class="brand">NUTBOOK · 演讲者</div><button id="themeToggle" class="theme-toggle" type="button" aria-label="切换到深色外观" title="切换到深色外观"><span class="theme-swatch" aria-hidden="true"></span><span id="themeToggleText">深色</span></button><div id="status" role="status">等待观众画面就绪…</div><button id="recover" type="button" aria-label="选择屏幕并恢复" title="选择屏幕并恢复" hidden>选择屏幕并恢复</button><label for="target">目标分钟</label><input id="target" type="number" min="1" max="600" aria-label="目标时长，分钟" title="目标时长，分钟"><div id="timer" aria-label="演示计时">00:00</div><button id="pause" type="button" aria-label="暂停计时" title="暂停计时" disabled>暂停</button><button id="reset" type="button" aria-label="开始计时" title="开始计时" disabled>开始</button></header>
