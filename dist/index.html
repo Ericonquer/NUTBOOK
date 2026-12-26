@@ -9252,6 +9252,7 @@
           <button type="button" id="nutsOpenBoardFolder" class="nuts-tool-icon" aria-label="打开白板文件夹" data-tooltip="打开白板文件夹"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5h5l1.5 2h8.5v8.5h-15z"/></svg></button>
           <button type="button" id="nutsBoardRules" class="nuts-tool-icon" aria-label="工作规则" title="工作规则"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10v14H5zM8 7h4m-4 3h4m-4 3h3"/></svg></button>
           <button type="button" id="nutsBoardSkills" class="nuts-tool-icon" aria-label="白板 Skill" data-tooltip="白板 Skill" aria-haspopup="dialog"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 3 7 4-7 4-7-4 7-4ZM3 10.5l7 4 7-4M3 14l7 4 7-4"/></svg></button>
+          <button type="button" id="nutsLinkLayout" class="nuts-tool-icon" aria-label="链接布局" data-tooltip="链接布局"></button>
           <button type="button" id="nutsAddMarkdown" class="nuts-tool-icon" aria-label="添加 Markdown"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 11.5l5-5a2 2 0 0 1 2.8 2.8l-6 6a3.3 3.3 0 0 1-4.7-4.7l6-6"/></svg></button>
           <button type="button" id="nutsNewNote" class="nuts-tool-icon nuts-capture-tool" aria-label="记 NUT"><img class="nuts-mascot" src="./assets/nuts/nut-icon-v7.png" alt="" draggable="false"></button>
         </div>
@@ -9303,6 +9304,7 @@
 
       <div id="nutsBoardArea">
       <div id="nutsBoardViewport" tabindex="0">
+        <div id="nutsLinkToast" class="toast" role="status"></div>
         <div id="nutsBoard"><div id="nutsGroupLayer"></div><div id="nutsCardLayer"></div><div id="nutsMarquee" hidden></div></div>
       </div>
         <div id="nutsViewTools" role="group" aria-label="白板视图">
@@ -9332,6 +9334,23 @@
       </div>
       <p id="nutsBoardHint"></p>
           </section>
+          <dialog id="nutsLinkDialog" class="confirm-card" aria-labelledby="nutsLinkTitle">
+            <form>
+              <h2 id="nutsLinkTitle" class="confirm-title"></h2>
+              <div class="nuts-link-fields">
+                <small></small>
+                <label><span></span><input maxlength="220"></label>
+                <label><span></span><textarea rows="4" maxlength="1000" autofocus></textarea></label>
+                <small></small>
+              </div>
+              <div class="nuts-link-options" role="group"></div>
+              <p class="confirm-note" role="status"></p>
+              <div class="confirm-actions">
+                <button class="button button-secondary" type="button"></button>
+                <button class="button button-primary" type="submit"></button>
+              </div>
+            </form>
+          </dialog>
           <dialog id="nutsImageUsage" class="confirm-card" aria-labelledby="nutsImageUsageTitle">
             <form>
               <h2 id="nutsImageUsageTitle" class="confirm-title"></h2>
@@ -9721,6 +9740,7 @@
     <script src="./assets/markdown-document-title.js?v=20260821-b3"></script>
     <script src="./nuts-picker.js"></script>
     <script src="./nuts-material-icons.js"></script>
+    <script src="./nuts-links.js"></script>
     <script src="./nuts-board.js"></script>
     <script src="./nuts-skills.js"></script>
     <script src="./nuts-drawers.js"></script>
@@ -28730,7 +28750,8 @@
             .catch(error => { nutsMessage.textContent = normalizeError(error); })
             : card.kind === "markdown" || systemFile || image ? () => openNutsMaterial(card, boardId, issueId) : undefined;
           const file = nutsIssueFile(card.title, link ? nutsCopy("链接", "Link") : card.kind.toUpperCase(), card.kind, action, card.body);
-          const usage = image ? nutsImageUsageButton(card, boardId, issueId) : null;
+          const usage = link ? nutsBoard.links.issueButton(card, boardId, issueId, file, setNutsIssueIcon)
+            : image ? nutsImageUsageButton(card, boardId, issueId) : null;
           const openLabel = image ? nutsCopy("打开图片", "Open image")
             : systemFile ? nutsCopy("用系统默认应用打开", "Open in the default app")
               : card.kind === "markdown" ? nutsCopy("打开 Markdown", "Open Markdown") : undefined;
@@ -29106,7 +29127,7 @@
       const nutsSkills = window.createNutbookNutsSkills({ copy: nutsCopy, invoke });
 
       const nutsBoard = window.NutbookNutsBoard({
-        invoke, copy: nutsCopy, confirm: appConfirm, notify: showToast,
+        invoke, copy: nutsCopy, writeClipboardText, confirm: appConfirm, notify: showToast,
         report: error => { (nutsBoardPage.hidden ? nutsMessage : nutsBoardMessage).textContent = normalizeError(error); },
         refreshIssues: openNutsIssue,
         refreshInbox: loadNutsIssues,
@@ -30231,11 +30252,12 @@
         const material = management ? null : target.closest(".nuts-material-link-row, .nuts-issue-note");
         const remove = material?.querySelector('[data-nuts-material-action="remove"]');
         const open = material?.querySelector('[data-nuts-material-action="open"]');
+        const link = material?.querySelector("[data-nuts-link-edit]");
         const copyImage = material?.querySelector('[data-nuts-material-action="copy-image"]');
         const archive = nutsManagementArchive.getAttribute("aria-pressed") === "true";
         const kind = management
           ? card ? "nuts-issue-list-card" : archive ? "nuts-issue-archive-list" : "nuts-issue-list"
-          : copyImage ? "nuts-issue-image-material"
+          : link ? "nuts-link-material" : copyImage ? "nuts-issue-image-material"
             : remove ? open ? "nuts-issue-material" : "nuts-issue-material-static" : "nuts-issue-page";
         return {
           kind,
@@ -30267,6 +30289,7 @@
                   row.querySelector(".nuts-reference-sources button")?.focus();
                 } else add?.click();
               }
+              if (link && action.includes("link")) await link.runLinkAction(action);
               if (action === "nuts-open-issue-material") open?.click();
               if (action === "nuts-copy-image") copyImage?.click();
               if (action === "nuts-remove-issue-material") remove?.click();

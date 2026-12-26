@@ -683,11 +683,18 @@ pub fn nuts_withdraw(state: tauri::State<'_, AppState>, issue_id: String) -> Res
 }
 
 #[tauri::command]
-pub async fn nuts_refresh_link_preview(app: tauri::AppHandle, card_id: String) -> Result<bool, String> {
+pub fn nuts_edit_link(state: tauri::State<'_, AppState>, board_id: String, card_id: String,
+    issue_id: Option<String>, edit: nuts::link_preview::Edit) -> Result<(), String> {
+    nuts::link_preview::save(&state.app_data_dir, &board_id, &card_id, issue_id.as_deref(), edit)
+}
+
+#[tauri::command]
+pub async fn nuts_refresh_link_preview(app: tauri::AppHandle, card_id: String) -> Result<Option<serde_json::Value>, String> {
     use tauri::Manager;
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        nuts::link_preview::refresh(&state.app_data_dir, &card_id)
+        if !nuts::link_preview::refresh(&state.app_data_dir, &card_id)? { return Ok(None); }
+        nuts::link_preview::preview(&state.app_data_dir,&card_id).map(Some)
     }).await.map_err(|error| error.to_string())?
 }
 

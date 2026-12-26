@@ -68,6 +68,7 @@ pub struct Claim {
     #[serde(skip_serializing_if = "Option::is_none")]
     html_creation_skill: Option<&'static str>,
     images: Vec<materials::IssueImage>,
+    links: Vec<link_preview::ClaimLink>,
     rules: settings::Rules,
     task: settings::Task,
 }
@@ -138,6 +139,21 @@ fn open(data_dir: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS nuts_link_previews (
             card_id TEXT PRIMARY KEY, title TEXT, image TEXT
         );
+        CREATE TABLE IF NOT EXISTS nuts_link_details (
+            card_id TEXT PRIMARY KEY, custom_title TEXT, note TEXT NOT NULL DEFAULT '',
+            description TEXT, checked INTEGER, generation INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TRIGGER IF NOT EXISTS nuts_delete_link AFTER DELETE ON board_cards WHEN OLD.kind='link'
+        BEGIN
+            DELETE FROM nuts_link_details WHERE card_id=OLD.id;
+            DELETE FROM nuts_link_previews WHERE card_id=OLD.id;
+        END;
+        CREATE VIEW IF NOT EXISTS nuts_link_info AS
+            SELECT c.id AS card_id, COALESCE(d.custom_title,p.title,c.title) AS display_title,
+                d.custom_title,d.note,d.description,p.image,p.title AS page_title,
+                COALESCE(d.checked > unixepoch() - CASE WHEN p.image IS NULL OR d.description IS NULL OR p.title IS NULL THEN 86400 ELSE 604800 END,0) AS ready
+            FROM board_cards c LEFT JOIN nuts_link_details d ON d.card_id=c.id
+            LEFT JOIN nuts_link_previews p ON p.card_id=c.id WHERE c.kind='link';
         DELETE FROM nuts_link_previews
             WHERE trim(title) = '百度安全验证' OR (title IS NULL AND image IS NULL);
         CREATE TABLE IF NOT EXISTS nuts_issue_boards (issue_id TEXT PRIMARY KEY, board_id TEXT NOT NULL);
@@ -514,6 +530,7 @@ fn claim_in(data_dir: &Path, tx: &Connection, id: &str, supplement: Option<Strin
         references,
         library_references,
         images,
+        links: link_preview::claim_links(tx, id)?,
         rules,
         task,
     })

@@ -43,6 +43,10 @@
 #nutsBoardViewport { position: relative; overflow: clip; touch-action: none; height: 100%; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-variant); }
 #nutsBoardViewport { background-image: radial-gradient(var(--ink-soft) .65px, transparent .65px); background-size: 20px 20px; }
 #nutsBoard { position: absolute; width: 0; height: 0; inset: 0 auto auto 0; transform-origin: 0 0; user-select: none; }
+#nutsLinkToast { position: absolute; z-index: 6; }
+@media (prefers-reduced-motion: reduce) {
+  #nutsLinkToast { transition: none; }
+}
 #nutsBoardViewport.is-panning { cursor: grab; }
 #nutsBoard .nuts-card { position: absolute; overflow: hidden; display: flex; flex-direction: column; gap: 6px; width: 220px; height: 116px; padding: 11px; text-align: left; border: 1px solid var(--line); border-radius: 9px; background: var(--paper, white); color: var(--ink); cursor: grab; }
 #nutsBoard .nuts-card[aria-pressed="true"] { border-color: #476aae; box-shadow: inset 0 0 0 1px #476aae; }
@@ -753,16 +757,51 @@
   pointer-events: none;
 }
 
-#nutsBoard .nuts-card.has-link-cover { padding-inline-end: 80px; }
-.nuts-link-cover {
-  position: absolute;
-  inset: 11px 11px auto auto;
-  width: 60px;
-  height: 92px;
-  object-fit: cover;
-  border-radius: 5px;
-  pointer-events: none;
+#nutsBoard .nuts-link-card { height: auto; min-height: 116px; gap: 7px; padding: 12px; }
+#nutsBoard .nuts-link-card .nuts-card-title { font-size: 14px; line-height: 1.4; -webkit-line-clamp: 2; }
+#nutsBoard .nuts-link-card .nuts-card-copy { color: var(--ink-soft); line-height: 1.55; -webkit-line-clamp: 2; white-space: pre-line; }
+#nutsBoard .nuts-link-card .has-note {
+  color: var(--ink); background: color-mix(in srgb, #ecb747 20%, transparent);
+  padding: 4px 7px; border-radius: 5px;
 }
+.nuts-link-cover { width: 42px; height: 42px; border-radius: 5px; object-fit: cover; pointer-events: none; flex: none; }
+.nuts-link-card[data-layout="large"] .nuts-link-cover { width: 218px; height: 100px; margin: -12px -12px 3px; border-radius: 0; }
+.nuts-link-card[data-layout="small"] .nuts-link-cover { position: absolute; top: 12px; right: 12px; width: 58px; height: 68px; }
+.nuts-link-card[data-layout="small"] :is(.nuts-card-title,.nuts-card-copy) { margin-right: 67px; }
+.nuts-link-card.is-grouped[data-layout="text"] .nuts-card-title { margin-right: 22px; }
+.nuts-link-card .nuts-card-caption { order: 1; margin-top: auto; }
+.nuts-link-host { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.nuts-link-actions { display: flex; flex: none; margin-left: auto; margin-right: -5px; gap: 2px; }
+#nutsBoard .nuts-link-actions .nuts-tool-icon {
+  width: 25px; height: 24px; color: var(--ink-soft); cursor: pointer;
+  border: 0; border-radius: 5px; background: transparent; box-shadow: none;
+}
+#nutsBoard .nuts-link-actions .nuts-tool-icon:is(:hover, :focus-visible) {
+  background: var(--surface-muted); color: var(--ink);
+}
+#nutsBoard .nuts-link-actions .nuts-tool-icon::after {
+  top: auto; bottom: calc(100% + 4px); left: auto; right: 0; transform: none;
+}
+#nutsBoard .nuts-link-more svg { stroke-width: 2.4; }
+#nutsLinkDialog { color: var(--ink); max-height: 85vh; overflow: auto; }
+#nutsLinkDialog::backdrop { background: #33333d40; backdrop-filter: blur(3px); }
+#nutsLinkDialog :is(label, .nuts-link-fields) { display: grid; gap: 8px; }
+#nutsLinkDialog small { color: var(--ink-soft); overflow-wrap: anywhere; max-height: 6em; overflow: auto; }
+#nutsLinkDialog :is(input,textarea) { width: 100%; box-sizing: border-box; padding: 8px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 6px; font: inherit; resize: vertical; }
+#nutsLinkDialog :is(input,textarea):focus { outline: 2px solid var(--ink-soft); outline-offset: 1px; }
+.nuts-link-options { display: flex; gap: 4px; margin: 12px 0; }
+#nutsLinkDialog .nuts-link-options .nuts-tool-icon {
+  width: 32px; height: 32px; padding: 0; cursor: pointer;
+  background: transparent; border: 1px solid transparent; border-radius: 6px;
+}
+.nuts-link-options svg { width: 16px; height: 16px; }
+#nutsLinkDialog .nuts-link-options .nuts-tool-icon:not(:disabled):hover { background: var(--surface-muted); }
+#nutsLinkDialog .nuts-link-options .nuts-tool-icon[aria-pressed=true] {
+  background: var(--surface-variant); border-color: var(--ink-soft);
+}
+#nutsLinkDialog .nuts-link-options .nuts-tool-icon::after { top: auto; bottom: calc(100% + 5px); }
+#nutsLinkDialog .nuts-link-options .nuts-tool-icon:first-child::after { left: 0; transform: none; }
+#nutsWorkspace #nutsLinkLayout::after { left: auto; right: -45px; transform: none; }
 
 #nutsIssues .nuts-context p { margin: 0; white-space: pre-wrap; }
 .nuts-material-list {
