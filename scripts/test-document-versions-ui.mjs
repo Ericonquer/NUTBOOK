@@ -1,3 +1,4 @@
+import { checkNestedCorner } from "./corner-assertions.mjs";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { chromium } from 'playwright';
@@ -25,6 +26,7 @@ try{
   }};
  });
  await page.evaluate(()=>NutbookVersions.open(ctx));
+ await checkNestedCorner(page.locator(".vh-tabs button:visible").first(), ".vh-tabs");
  assert.equal(await page.locator('.nutbook-history h2').evaluate(n=>n===document.activeElement),true,'initial focus belongs to the title, not Close');
  await page.keyboard.press('Tab');
  assert.equal(await page.locator('[data-close]').evaluate(n=>n===document.activeElement),true,'Close remains reachable by keyboard');
