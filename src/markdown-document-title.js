@@ -20,6 +20,8 @@
 // 12. frontmatter 内的 `title:` 或 `# H1` 都不是正文标题。
 
 import { fromMarkdown } from "mdast-util-from-markdown";
+// Share the host bundle’s CommonMark parser with NUTS review.
+export { fromMarkdown };
 import { gfmStrikethrough } from "micromark-extension-gfm-strikethrough";
 import { gfmStrikethroughFromMarkdown } from "mdast-util-gfm-strikethrough";
 

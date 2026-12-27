@@ -42,8 +42,16 @@ try {
         case "show_context_menu": window.contextRequests.push(args); return;
         case "nuts_copy_material_image":
         case "nuts_open_system_material": window.materialCalls.push([cmd, args]); return;
-        case "nuts_drafts": return [{version:2,markdown:'# 真实回传稿件\n\n保留正文。\n\n![真实配图](assets/returned.png)'}];
-        case "nuts_review_history": return [];
+        case "nuts_drafts": return [{ version: 2, markdown: [
+          "# 真实回传稿件", "保留正文。", "![真实配图](<assets/returned (1).png>)",
+          "[来源](https://example.invalid/post) · [危险](javascript:alert)",
+          "![旧图](asset/legacy.png)", "后续正文。",
+          "~~~md\n![示例](assets/example.png)\n~~~", "![越界](assets/../private.png)"
+        ].join("\n\n") }];
+        case "nuts_review_history": {
+          const start = "真实回传稿件保留正文。![真实配图](<assets/returned (1).png>)[来源](https://example.invalid/post) · [危险](javascript:alert)![旧图](asset/legacy.png)".length;
+          return [{ start, end: start + 4, quote: "后续正文", text: "已保存的标注" }];
+        }
         case "nuts_draft_image": window.imageCalls.push(args); return imageData;
         case "list_items": return { items: [], total: 0 };
         default: return [];
@@ -102,10 +110,23 @@ try {
     ["nuts_copy_material_image", "default", "attached", "agent-test"],
   ]);
   await page.locator('[data-version="2"] summary').click();
-  const picture = page.locator('.markdown-review-card .nuts-review-document img');
+  const picture = page.locator('.markdown-review-card .nuts-review-document img[alt=真实配图]');
   await picture.waitFor();
-  await page.waitForFunction(() => document.querySelector('.markdown-review-card .nuts-review-document img')?.naturalWidth > 0);
+  const waitForImages = () => page.waitForFunction(() => {
+    const pictures = document.querySelectorAll('.markdown-review-card .nuts-review-document img');
+    return pictures.length === 2 && [...pictures].every(image => image.naturalWidth > 0);
+  });
+  await waitForImages();
   assert.equal(await picture.getAttribute('alt'), '真实配图');
+  const article = page.locator('.markdown-review-card .nuts-review-document');
+  await article.locator('img[alt=旧图]').waitFor();
+  assert.equal(await article.locator('a').count(), 1);
+  await article.getByRole('link', {name: '来源'}).click();
+  await page.waitForFunction(() => window.openedLinks.at(-1) === 'https://example.invalid/post');
+  await article.locator(".nuts-review-marker").waitFor();
+  await page.locator(".nuts-review-comment button").filter({hasText: "后续正文"}).click();
+  assert.equal(await page.evaluate(() => [...CSS.highlights.values()].flatMap(highlight => [...highlight]).map(String).join("")), "后续正文");
+  assert.equal(await article.locator("img").count(), 2);
   for (const width of [1100, 720]) {
     await page.setViewportSize({width,height:800});
     assert.equal(await picture.evaluate(node => node.getBoundingClientRect().width <= node.parentElement.getBoundingClientRect().width + 1), true);
@@ -115,10 +136,12 @@ try {
   await page.locator('[data-tab-id="nuts:issue:agent-test"]').click();
   await page.locator('[data-version="2"] summary').click();
   await picture.waitFor();
-  await page.waitForFunction(() => document.querySelector('.markdown-review-card .nuts-review-document img')?.naturalWidth > 0);
+  await waitForImages();
   assert.deepEqual(await page.evaluate(() => window.imageCalls), [
-    {issueId:'agent-test',version:2,url:'assets/returned.png',language:'zh-CN'},
-    {issueId:'agent-test',version:2,url:'assets/returned.png',language:'zh-CN'}
+    {issueId:'agent-test',version:2,url:'assets/returned (1).png',language:'zh-CN'},
+    {issueId:'agent-test',version:2,url:'asset/legacy.png',language:'zh-CN'},
+    {issueId:'agent-test',version:2,url:'assets/returned (1).png',language:'zh-CN'},
+    {issueId:'agent-test',version:2,url:'asset/legacy.png',language:'zh-CN'}
   ]);
   assert.deepEqual(errors, []);
   console.log('NUTS image actions and returned image review passed: issue entry, version-specific image, narrow/wide fit, close/reopen (mock native storage).');

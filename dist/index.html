@@ -15374,11 +15374,20 @@
         return `${appState.localServerOrigin}/fs/${encodedPath}${query}`;
       }
 
-      function markdownToHtml(raw) {
-        const escaped = raw
+      function markdownToHtml(raw, inlineNodes = []) {
+        const escapeText = text => text
           .replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")
           .replace(/>/g, "&gt;");
+        // Insert only numeric slots. Draft text and URLs never become HTML.
+        let cursor = 0;
+        let escaped = "";
+        inlineNodes.forEach(({ position }, index) => {
+          escaped += escapeText(raw.slice(cursor, position.start.offset));
+          escaped += `<span data-review-inline="${index}"></span>`;
+          cursor = position.end.offset;
+        });
+        escaped += escapeText(raw.slice(cursor));
         return escaped
           .replace(/^### (.*)$/gm, "<h3>$1</h3>")
           .replace(/^## (.*)$/gm, "<h2>$1</h2>")
@@ -24332,7 +24341,7 @@
                       <div class="content-meta">修改时间：${escapeHtml(formatTimestamp(detail.modifiedAt || tab.item.modifiedAt || ""))} · 修改后按 ⌘S 保存</div>`}
                     </div>
                   </div>
-                  ${review ? `<article class="markdown-preview nuts-review-document" tabindex="0">${markdownToHtml(markdownContent)}</article>` : !sourceMode
+                  ${review ? `<article class="markdown-preview nuts-review-document" tabindex="0"></article>` : !sourceMode
                     ? `<article class="markdown-preview">${tab.preview.html}</article><div id="milkdownEditorRoot" class="milkdown-editor-root"></div>`
                     : `<article class="markdown-preview">${tab.preview.html}</article>`}
                   ${sourceMode && appState.markdownEditorError
@@ -24348,16 +24357,16 @@
           `;
           const markdownCard = els.viewerBody.querySelector(".content-card");
           if (review) {
-            setupMarkdownOutline(markdownCard);
-            setupMarkdownCodeCopyButton(markdownCard);
             const { issue, draft } = review;
             void window.openNutbookNutsReview({
-              invoke, copy: nutsCopy, markdownToHtml, issueId: issue.id, version: draft.version,
+              invoke, copy: nutsCopy, markdownToHtml, openExternalMarkdownLink, issueId: issue.id, version: draft.version,
               markdown: draft.markdown, canEdit: issue.status === "review", issueState: issue,
               openVersion: next => openNutsReviewVersion(issue.id, next), onQueued: loadNutsIssues,
               documentView: { article: markdownCard.querySelector("article"), parent: els.viewerBody.parentElement,
                 cleanup: fn => { nutsDocumentReviewCleanup = fn; } }
             });
+            setupMarkdownOutline(markdownCard);
+            setupMarkdownCodeCopyButton(markdownCard);
             renderDocumentMoreMenu();
             scheduleRuntimeHostSync();
             return;
