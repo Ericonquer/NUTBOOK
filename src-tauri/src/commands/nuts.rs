@@ -242,9 +242,9 @@ pub fn nuts_board_arrange(state: tauri::State<'_, AppState>, board_id: String, p
 }
 
 #[tauri::command]
-pub async fn nuts_card_order(state: tauri::State<'_, AppState>, board_id: String, provider: String, ids: Vec<String>) -> Result<Vec<Vec<usize>>, String> {
+pub async fn nuts_card_order(state: tauri::State<'_, AppState>, board_id: String, provider: String, geometry: Vec<nuts::agent::assist::CardGeometry>) -> Result<Vec<nuts::agent::assist::Topic>, String> {
     let dir = state.app_data_dir.clone();
-    tauri::async_runtime::spawn_blocking(move || nuts::agent::assist::card_order(&dir, &board_id, &provider, &ids))
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::assist::card_order(&dir, &board_id, &provider, &geometry))
         .await.map_err(|e|e.to_string())?
 }
 
