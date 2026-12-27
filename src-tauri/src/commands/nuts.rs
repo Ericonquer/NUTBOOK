@@ -144,6 +144,12 @@ pub fn nuts_claim_setup(state: tauri::State<'_, AppState>) -> Result<(std::path:
 }
 
 #[tauri::command]
+pub fn nuts_board_number(state: tauri::State<'_, AppState>, board_id: String) -> Result<String, String> {
+    let (cli, directory) = nuts_claim_setup(state)?;
+    nuts::handoff::board_number(&directory, &cli, &board_id)
+}
+
+#[tauri::command]
 pub fn nuts_claim_number(state: tauri::State<'_, AppState>, issue_id: String) -> Result<String, String> {
     let (cli, directory) = nuts_claim_setup(state)?;
     nuts::handoff::publish(&directory, &cli, &issue_id)
@@ -228,6 +234,41 @@ pub async fn nuts_save_result(
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub fn nuts_board_arrange(state: tauri::State<'_, AppState>, board_id: String, positions: Vec<nuts::board::BoardPlacement>) -> Result<(), String> {
+    nuts::board::arrange(&state.app_data_dir, &board_id, &positions)
+}
+
+#[tauri::command]
+pub async fn nuts_card_order(state: tauri::State<'_, AppState>, board_id: String, provider: String, ids: Vec<String>) -> Result<Vec<Vec<usize>>, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::assist::card_order(&dir, &board_id, &provider, &ids))
+        .await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_watch_periods(state: tauri::State<'_, AppState>, board_id: String,
+    task: Option<String>, minutes: Option<i64>) -> Result<serde_json::Value, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::scheduler::periods(&dir, &board_id, task.as_deref(), minutes))
+        .await.map_err(|e|e.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_board_research(state: tauri::State<'_, AppState>, board_id: String, action: String,
+    generation: Option<String>, brief: Option<String>, hours: Option<i64>, provider: Option<String>) -> Result<serde_json::Value, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::research::configure(&dir, &board_id, &action,
+        generation.as_deref(), brief.as_deref(), hours, provider.as_deref())).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_board_assist(state: tauri::State<'_, AppState>, board_id: String, action: String, generation: Option<String>) -> Result<serde_json::Value, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || nuts::agent::assist::command(&dir, &board_id, &action, generation.as_deref()))
+        .await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -858,8 +899,17 @@ pub fn nuts_candidate_decide(state: tauri::State<'_, AppState>, board_id: String
 }
 
 #[tauri::command]
-pub fn nuts_candidate_batches(state: tauri::State<'_, AppState>, board_id: String) -> Result<Vec<nuts::candidates::Delivery>, String> {
-    nuts::candidates::deliveries(&state.app_data_dir, &board_id)
+pub fn nuts_candidate_batches(state: tauri::State<'_, AppState>, board_id: String) -> Result<Vec<serde_json::Value>, String> {
+    let mut rows = nuts::agent::assist::inbox(&state.app_data_dir, &board_id)?;
+    for delivery in nuts::candidates::deliveries(&state.app_data_dir, &board_id)? {
+        rows.push(serde_json::to_value(delivery).map_err(|e| e.to_string())?);
+    }
+    Ok(rows)
+}
+
+#[tauri::command]
+pub fn nuts_decide_board_suggestion(state: tauri::State<'_, AppState>, board_id: String, id: String, accept: bool, positions: Vec<nuts::board::IssueCardPosition>) -> Result<Option<String>, String> {
+    nuts::agent::assist::decide(&state.app_data_dir, &board_id, &id, accept, &positions)
 }
 
 #[tauri::command]
@@ -893,6 +943,7 @@ pub async fn nuts_create_design(
     board_id: String, title: String, goal: String,
     item_id: Option<i64>, expected_file_hash: Option<String>,
     issue_id: Option<String>, version: Option<i64>,
+    output_format: nuts::settings::OutputFormat,
 ) -> Result<String, String> {
     use crate::db::repositories::ItemRepository;
     use nuts::design::{create, Source};
@@ -905,10 +956,10 @@ pub async fn nuts_create_design(
             (Some(id), Some(hash), None, None) => {
                 let item = state.database.get_item_detail(id).map_err(|e| e.to_string())?.summary;
                 if item.file_type != "markdown" { return Err("Choose a Markdown file".into()); }
-                create(dir,&board_id,&title,&goal,Source::Document(std::path::Path::new(&item.file_path),&hash))
+                create(dir,&board_id,&title,&goal,Source::Document(std::path::Path::new(&item.file_path),&hash),nuts::settings::OutputFormat::Html)
             }
-            (None,None,Some(id),None) => create(dir,&board_id,&title,&goal,Source::Materials(&id)),
-            (None,None,Some(id),Some(v)) => create(dir,&board_id,&title,&goal,Source::Draft(&id,v)),
+            (None,None,Some(id),None) => create(dir,&board_id,&title,&goal,Source::Materials(&id),output_format),
+            (None,None,Some(id),Some(v)) => create(dir,&board_id,&title,&goal,Source::Draft(&id,v),output_format),
             _ => Err("Invalid design source".into()),
         }
     }).await.map_err(|e|e.to_string())?

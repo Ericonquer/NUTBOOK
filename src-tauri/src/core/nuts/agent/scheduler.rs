@@ -12,6 +12,23 @@ use serde_json::{json, Value};
 use super::{open, Result};
 
 pub(crate) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS nuts_watch_periods (
+    board_id TEXT PRIMARY KEY, advice_minutes INTEGER NOT NULL DEFAULT 1440
+);
+UPDATE nuts_watch_periods SET advice_minutes=1440
+WHERE advice_minutes < 1440 OR advice_minutes % 1440 != 0;
+CREATE TABLE IF NOT EXISTS nuts_board_research (
+    board_id TEXT PRIMARY KEY, generation TEXT NOT NULL, brief TEXT NOT NULL, provider TEXT NOT NULL DEFAULT 'codex',
+    hours INTEGER NOT NULL, due INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'queued'
+);
+CREATE TABLE IF NOT EXISTS nuts_board_suggestions (
+    id TEXT PRIMARY KEY, board_id TEXT NOT NULL, proposal TEXT NOT NULL, materials TEXT NOT NULL,
+    UNIQUE(board_id, proposal, materials)
+);
+CREATE TABLE IF NOT EXISTS nuts_board_assist (
+    board_id TEXT PRIMARY KEY, provider TEXT NOT NULL, generation TEXT NOT NULL,
+    due INTEGER NOT NULL DEFAULT 0, digest TEXT, suggestion TEXT, failed INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS nuts_agent_schedules (
     board_id TEXT PRIMARY KEY, provider TEXT NOT NULL, enabled INTEGER NOT NULL,
     running_issue TEXT, error TEXT
@@ -89,6 +106,28 @@ pub fn active_event(dir: &Path) -> Result<Option<Value>> {
     )
     .optional()
     .map_err(|error| error.to_string())
+}
+
+// Timing is independent of enablement. A change here must never start an Agent.
+pub fn periods(dir: &Path, board: &str, task: Option<&str>, minutes: Option<i64>) -> Result<Value> {
+    let mut db = open(dir)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    super::super::board::ensure_board(&tx, board)?;
+    match (task, minutes) {
+        (None, None) => (),
+        (Some("advice"), Some(n @ 1440..=525600)) if n % 1440 == 0 => {
+            tx.execute("INSERT INTO nuts_watch_periods(board_id,advice_minutes) VALUES(?1,?2)
+                ON CONFLICT(board_id) DO UPDATE SET advice_minutes=?2",params![board,n]).map_err(|e|e.to_string())?;
+            tx.execute("UPDATE nuts_board_assist SET due=unixepoch()+?2*60 WHERE board_id=?1",
+                params![board,n]).map_err(|e|e.to_string())?;
+        }
+        _ => return Err("INVALID_PERIOD".into()),
+    }
+    let result = tx.query_row("SELECT advice_minutes FROM nuts_watch_periods WHERE board_id=?1",
+        [board], |r| Ok(json!({"advice":r.get::<_,i64>(0)?})))
+        .optional().map_err(|e|e.to_string())?.unwrap_or_else(|| json!({"advice":1440}));
+    tx.commit().map_err(|e|e.to_string())?;
+    Ok(result)
 }
 
 pub fn set(
@@ -209,6 +248,8 @@ fn pause_unclaimed(dir: &Path, candidate: &Candidate, error: &str) -> Result<()>
 
 fn recover(dir: &Path) -> Result<()> {
     super::recover_interrupted(dir)?;
+    open(dir)?.execute("UPDATE nuts_board_research SET status='failed' WHERE status='running'", [])
+        .map_err(|e| e.to_string())?;
     open(dir)?.execute(
         "UPDATE nuts_agent_schedules SET running_issue=NULL,error=CASE WHEN enabled=1 THEN 'NUTS_SCHEDULE_INTERRUPTED' END
          WHERE running_issue IS NOT NULL", [],
@@ -247,9 +288,13 @@ fn tick(dir: &Path, mut emit: impl FnMut(Value)) -> Result<()> {
                 );
             }
         }
-        break;
+        return Ok(());
     }
-    Ok(())
+    if let Some(board) = super::research::tick(dir)? {
+        emit(json!({"type":"research","board_id":board}));
+        return Ok(());
+    }
+    super::assist::tick(dir)
 }
 
 pub fn start(dir: PathBuf, emit: impl Fn(Value) + Send + 'static) {
@@ -289,6 +334,24 @@ mod tests {
 
     fn issue(dir: &Path, title: &str) -> String {
         super::super::super::create(dir, title, "source.md", "Fictional queue fixture").unwrap()
+    }
+
+    #[test]
+    fn advice_period_never_delays_dispatch() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let db = enable_fixture(dir);
+        issue(dir, "A");
+        db.execute("INSERT INTO nuts_board_assist(board_id,provider,generation) VALUES('default','codex','test')", []).unwrap();
+        let config = periods(dir, "default", Some("advice"), Some(5760)).unwrap();
+        assert_eq!(config, json!({"advice":5760}));
+        let remaining:i64 = db.query_row("SELECT due-unixepoch() FROM nuts_board_assist", [], |row| row.get(0)).unwrap();
+        assert!((345590..=345600).contains(&remaining));
+        assert!(periods(dir, "default", Some("dispatch"), Some(30)).is_err());
+        for invalid in [0, 60, 1441, 366 * 1440] {
+            assert!(periods(dir, "default", Some("advice"), Some(invalid)).is_err());
+        }
+        assert_eq!(candidates(dir).unwrap().len(), 1);
     }
 
     #[test]

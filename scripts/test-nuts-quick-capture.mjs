@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -46,6 +47,7 @@ try {
     window.__TAURI_INTERNALS__ = { invoke, transformCallback: () => 1 };
   });
   await page.goto(pathToFileURL(resolve("dist/index.html")).href);
+  await page.addScriptTag({ content: readFileSync("dist/assets/markdown-editor.js", "utf8"), type: "module" });
   const capture = async () => {
     await page.keyboard.press("Control+n");
     await page.locator("#nutsBoardInput").waitFor({ state: "visible" });
@@ -76,8 +78,9 @@ try {
   await page.locator(".nuts-drawer-item").filter({ hasText: "下次观察分组讨论" }).click();
   await page.locator("#nutsCandidatePage").getByText("下次观察分组讨论").waitFor();
   await page.getByRole("button", { name: "编辑灵感" }).click();
-  await field.fill("下次观察分组讨论\n\n补记观察时间");
-  await page.getByRole("button", { name: "保存修改" }).click();
+  assert.equal(await page.locator("#nutsFormPanel").isVisible(), false);
+  await page.locator("#nutsCandidatePage .ProseMirror[contenteditable=true]").fill("下次观察分组讨论\n\n补记观察时间");
+  await page.getByRole("button", { name: "完成编辑" }).click();
   await page.locator("#nutsCandidatePage").getByText("补记观察时间").waitFor();
   assert.equal(await page.evaluate(() => window.captures.length), 1);
   const detailPlace = page.locator("#nutsCandidatePage").getByRole("button", { name: "放到白板" });

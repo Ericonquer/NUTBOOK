@@ -50,7 +50,15 @@ try {
         }
         case "nuts_boards": return [{ id: "default", name: "随手记" }];
         case "nuts_board_cards": return window.cards;
-        case "nuts_candidate_batches": return [{ id: "delivery1", title: "本周教学提案", summary: "本次整理三个选题供筛选", items: window.candidateRows }];
+        case "nuts_decide_board_suggestion": {
+          if (args.id !== window.suggestion.id || !args.accept) throw Error("unexpected decision");
+          window.suggestion = null;
+          for (const card of window.cards) card.issue_id = "adopted";
+          window.cards[0].issue_title = "白板建议";
+          window.issues.push({ id:"adopted", title:"白板建议", status:"draft", board_id:"default" });
+          return "adopted";
+        }
+        case "nuts_candidate_batches": return [...(window.suggestion ? [window.suggestion] : []), { id: "delivery1", title: "本周教学提案", summary: "本次整理三个选题供筛选", items: window.candidateRows }];
         case "nuts_candidate_batch_decide": {
           window.candidateCalls.push(args);
           if (window.pauseCandidateAction) await new Promise(resolve => { window.finishCandidateAction = resolve; });
@@ -96,6 +104,7 @@ try {
   const delivery = page.locator(".nuts-drawer-item").filter({ hasText: "本周教学提案" });
   await delivery.getByText("Agent 投递 · 3 个选题", { exact: true }).waitFor();
   assert.equal(await page.locator(".nuts-drawer-item").count(), 1);
+  assert.equal(await delivery.evaluate(node => getComputedStyle(node).borderTopStyle), "dashed");
   await delivery.click();
   const reader = page.locator("#nutsCandidatePage");
   await reader.getByText("中文候选摘要1", { exact: true }).waitFor();
@@ -104,6 +113,7 @@ try {
   assert.equal(await reader.getByText("待筛选", { exact: true }).count(), 0);
   assert.equal(await reader.getByRole("checkbox").count(), 0);
   assert.equal(await reader.locator(".nuts-candidate-heading h2 .nuts-material-icon svg").count(), 3);
+  assert.equal(await reader.getByRole("button", {name:"确认建立议题"}).count(), 3);
   const topic = index => reader.locator(`[data-candidate-id="c${index}"]`);
   const place = topic(1).getByRole("button", { name: "放上白板", exact: true });
   assert.equal(await place.locator("svg").count(), 1);
@@ -152,14 +162,14 @@ try {
   await delivery.click();
   await topic(1).getByRole("button", { name: "在白板查看", exact: true }).waitFor();
   assert.deepEqual(await page.evaluate(() => window.candidateCalls.map(c => [c.action, c.candidateIds])), [["place", ["c1"]], ["place", ["c2"]], ["place", ["c3"]]]);
-  for (const button of await reader.getByRole("button").all()) {
+  for (const button of await reader.locator("button:has(svg)").all()) {
     assert.equal(await button.locator("svg").count(), 1);
     assert.equal(await button.getAttribute("aria-label"), await button.getAttribute("data-tooltip"));
   }
   assert.equal(await reader.locator(".nuts-candidate-topic h2").first().evaluate(node => getComputedStyle(node).fontSize), "16px");
   assert.equal(await reader.locator(".nuts-candidate-body").first().evaluate(node => getComputedStyle(node).fontSize), "14px");
   assert.equal(await reader.locator(".nuts-candidate-topic small").count(), 0);
-  assert.equal(await reader.getByText("整理课堂观察", { exact: true }).count(), 0);
+  assert.equal(await reader.locator(".nuts-material-list .nuts-issue-note").count(), 3);
   assert.equal(await reader.getByText("已暂存", { exact: true }).count(), 0);
   assert.equal(await reader.getByText("已上板", { exact: true }).count(), 0);
   await page.screenshot({ path: "/tmp/nuts-candidate-ui-wide.png" });
@@ -242,7 +252,7 @@ try {
     round.state = "submitted";
     round.item = entry.item;
   });
-  await topic(2).getByText("新版课堂选题").waitFor();
+  await topic(2).getByRole("heading", {name:"新版课堂选题"}).waitFor();
   const currentDraft = topic(2).locator(".nuts-candidate-current-draft");
   const currentFeedback = topic(2).locator(".nuts-candidate-review > .nuts-candidate-feedback-note");
   const original = topic(2).locator('[data-review-section="original"]');
@@ -278,6 +288,49 @@ try {
   await delivery.click();
   await topic(2).getByText("补充后的观察范围").waitFor();
   await topic(1).getByRole("button", { name: "打开议题" }).waitFor();
+  await topic(3).getByRole("button", {name:"确认建立议题"}).click();
+  await page.locator('.nuts-card[data-card-id="card-c3"]').waitFor();
+  assert.equal(await page.evaluate(() => window.candidateRows[2].state), "issue");
+  await page.reload();
+  await page.evaluate(() => {
+    window.cards = [{id:"source-note",kind:"note",title:"会议记录",excerpt:"会议记录",x:80,y:100}];
+    window.cards[0].excerpt = "会议记录\n\n整理这周的行动项";
+    window.cards.push({id:"source-file",kind:"markdown",title:"项目计划.md",excerpt:"计划",x:340,y:100});
+    window.suggestion = { id:"board-proposal", title:"白板建议", rationale:"会议记录列出了行动项，项目计划明确了交付日期。", summary:"哪些行动项影响交付？确定负责人和截止日期。",
+      items:[], materials:window.cards.map(({id, kind, title}) => ({id,kind,title}))};
+  });
+  await page.locator("#nutsEntry").click();
+  await clickInbox();
+  const suggestion = page.locator(".nuts-drawer-item").filter({hasText:"白板建议"});
+  await suggestion.waitFor();
+  assert.equal(await suggestion.evaluate(node => getComputedStyle(node).borderTopStyle), "dashed");
+  assert.equal(await suggestion.evaluate(node => getComputedStyle(node).getPropertyValue("border-shape") || "none"), "none");
+  await suggestion.click();
+  await reader.getByRole("heading", {name:"为什么放在一起"}).waitFor();
+  await reader.getByText("会议记录列出了行动项，项目计划明确了交付日期。").waitFor();
+  await reader.getByRole("heading", {name:"准备讨论什么"}).waitFor();
+  await reader.getByText("哪些行动项影响交付？确定负责人和截止日期。").waitFor();
+  const materialList = reader.locator(".nuts-material-list");
+  await materialList.locator(".nuts-issue-note").filter({hasText:"整理这周的行动项"}).waitFor();
+  await materialList.locator(".nuts-issue-file").filter({hasText:"项目计划.md"}).waitFor();
+  assert.equal(await materialList.locator("[data-nuts-material-action=remove], [data-nuts-material-action=edit-note]").count(), 0);
+  assert.equal(await materialList.locator(".nuts-issue-note-body").evaluate(node => getComputedStyle(node).display), "block");
+  assert.equal(await materialList.locator(".nuts-issue-file").evaluate(node => getComputedStyle(node).borderTopWidth), "0px");
+  const shapes = await reader.locator(".nuts-suggestion-actions button").evaluateAll(nodes =>
+    nodes.map(node => [node.offsetHeight, getComputedStyle(node).borderRadius]));
+  assert.equal(shapes.length, 2);
+  assert.deepEqual(shapes[0], shapes[1]);
+  assert.ok(parseFloat(shapes[0][1]) >= shapes[0][0] / 2);
+  await materialList.locator(".nuts-issue-note-open").dblclick();
+  await reader.getByRole("button", {name:"返回议题建议"}).click();
+  await materialList.waitFor();
+  assert.equal(await page.evaluate(() => window.issues.length), 0);
+  await reader.getByRole("button", { name:"确认建立议题" }).click();
+  await page.locator('.nuts-card[data-card-id="source-note"]').waitFor();
+  assert.equal(await page.evaluate(() => window.cards[0].issue_id), "adopted");
+  assert.equal(await page.evaluate(() => window.cards.length), 2);
+  await clickInbox();
+  assert.equal(await suggestion.count(), 0);
   console.log("Batch receipt UI passed: per-topic SVG actions, no pending label, tooltip hover/focus, transparent default/disabled, place, remove, restore, direct issue creation/cancel/failure, feedback send/cancel/retry/withdraw, revised candidate and layout");
 } finally {
   await browser.close();

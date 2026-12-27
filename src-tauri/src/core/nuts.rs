@@ -194,6 +194,9 @@ fn open(data_dir: &Path) -> Result<Connection> {
     db.execute_batch(candidates::SCHEMA).map_err(|error| error.to_string())?;
     db.execute_batch(agent::SCHEMA).map_err(|error| error.to_string())?;
     db.execute_batch(agent::scheduler::SCHEMA).map_err(|error| error.to_string())?;
+    if !db.query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('nuts_board_research') WHERE name='provider')", [], |row|row.get::<_,bool>(0)).map_err(|e| e.to_string())? {
+        db.execute_batch("ALTER TABLE nuts_board_research ADD COLUMN provider TEXT NOT NULL DEFAULT 'codex'").map_err(|e| e.to_string())?;
+    }
     db.execute_batch(retro::SCHEMA).map_err(|error| error.to_string())?;
     db.execute_batch("COMMIT").map_err(|error| error.to_string())?;
     Ok(db)

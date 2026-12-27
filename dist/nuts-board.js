@@ -1,4 +1,4 @@
-window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm, report, notify, refreshIssues, refreshInbox, deleteIssue, onBoardChange, onCardRemoved, onNoteSaved, imageUsageButton, systemMaterial, openMaterial, copyImage, sizeLimitNotice, skills }) {
+window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm, report, notify, refreshIssues, deriveIssue, dutyProviders, changeLocalSchedule, localScheduleError, refreshInbox, deleteIssue, onBoardChange, onCardRemoved, onNoteSaved, imageUsageButton, systemMaterial, openMaterial, copyImage, sizeLimitNotice, skills }) {
   const page = document.getElementById("nutsBoardPage");
   const visible = () => !page.hidden && !page.parentElement.hidden;
   const board = document.getElementById("nutsBoard");
@@ -117,7 +117,8 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
 
   const links = window.NutbookNutsLinks({
     invoke, copy, writeClipboardText, labelIcon, notify, report, readPreference, writePreference,
-    current: () => boardId, cards, visible, onNoteSaved,
+    current: () => boardId,
+    refreshWatch, cards, visible, onNoteSaved,
     reflow(target) {
       for (const card of target ? [target] : cards.values()) {
         if (card.kind !== "link") continue;
@@ -193,6 +194,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
       const percent = card.image_scale;
       if (percent === previous || cards.get(card.id) !== card) return;
       saving = true;
+      pendingMoves++;
       try {
         await invoke("nuts_image_usage", { boardId: destination, cardId: card.id, issueId: card.issue_id, scale: percent });
         const current = cards.get(card.id);
@@ -201,6 +203,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
         if (cards.get(card.id) === card) resize(card, previous);
         report(error);
       } finally {
+        pendingMoves--;
         saving = false;
       }
     }
@@ -208,7 +211,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     handle.addEventListener("pointerdown", event => {
       event.stopPropagation();
       const preview = thumbnails.get(card.id);
-      if (event.button !== 0 || saving || drag || gesture || !preview) return;
+      if (event.button !== 0 || savingGroup || saving || drag || gesture || !preview) return;
       event.preventDefault();
       handle.setPointerCapture(event.pointerId);
       drag = {
@@ -246,7 +249,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
       if (!(event.key in steps)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (saving || drag || !thumbnails.get(card.id)) return;
+      if (savingGroup || saving || drag || !thumbnails.get(card.id)) return;
       const previous = card.image_scale ?? 100;
       resize(card, Math.min(150, Math.max(25, previous + steps[event.key] * 5)));
       void save(previous);
@@ -422,30 +425,25 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     }
   }
 
-  function arrangeIssueCards(ids) {
-    if (ids.length < 2) return [];
-    const members = ids.map(id => cards.get(id));
-    if (members.some(card => !card || card.issue_id)) {
-      throw new Error(copy("选中的卡片已经变化，请重新选择。", "The selected cards have changed. Select them again."));
+  // Reserve enough room for images whose thumbnails have not finished loading.
+  function dimensions(card) {
+    if (imageKinds.has(card.kind) && !thumbnails.has(card.id)) {
+      const factor = (card.image_scale ?? 100) / 100;
+      return { width: Math.max(220, Math.round(440 * factor) + 12), height: Math.max(116, Math.round(480 * factor) + 42) };
     }
-    // Reserve enough room for images whose thumbnails have not finished loading.
-    const dimensions = card => {
-      if (imageKinds.has(card.kind) && !thumbnails.has(card.id)) {
-        const factor = (card.image_scale ?? 100) / 100;
-        return { width: Math.max(220, Math.round(440 * factor) + 12), height: Math.max(116, Math.round(480 * factor) + 42) };
-      }
-      return { width: cardWidth(card), height: cardHeight(card) };
-    };
-    const gap = 24;
+    return { width: cardWidth(card), height: cardHeight(card) };
+  }
+
+  function grid(members, measure = dimensions, { ordered = false, gap = 24 } = {}) {
     const columns = Math.min(3, Math.ceil(Math.sqrt(members.length)));
     const left = Math.min(...members.map(card => card.x));
     const top = Math.min(...members.map(card => card.y));
     // Use the board's reading order while keeping the issue material order intact.
-    members.sort((a, b) => a.y - b.y || a.x - b.x);
+    if (!ordered) members.sort((a, b) => a.y - b.y || a.x - b.x);
     const columnWidths = Array(columns).fill(0);
     const rowHeights = Array(Math.ceil(members.length / columns)).fill(0);
     for (const [index, card] of members.entries()) {
-      const { width, height } = dimensions(card);
+      const { width, height } = measure(card);
       const column = index % columns;
       const row = Math.floor(index / columns);
       columnWidths[column] = Math.max(columnWidths[column], width);
@@ -466,10 +464,26 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
       width: xOffsets.at(-1) + columnWidths.at(-1) + 20,
       height: yOffsets.at(-1) + rowHeights.at(-1) + groupHeaderSpace + 10,
     };
+    const positions = members.map((card, index) => ({
+      id: card.id, fromX: card.x, fromY: card.y,
+      x: left + xOffsets[index % columns], y: top + yOffsets[Math.floor(index / columns)],
+    }));
+    return { ...frame, positions };
+  }
+
+  function arrangeIssueCards(ids, issueId = null) {
+    if (ids.length < 2) return [];
+    const members = ids.map(id => cards.get(id));
+    if (members.some(card => !card || (card.issue_id ?? null) !== issueId)) {
+      throw new Error(copy("选中的卡片已经变化，请重新选择。", "The selected cards have changed. Select them again."));
+    }
+    const gap = 24;
+    const frame = grid(members);
     const selectedIds = new Set(ids);
     const obstacles = [...cards.values()].filter(card => !selectedIds.has(card.id))
       .map(card => ({ x: card.x, y: card.y, ...dimensions(card) }));
     for (const group of groupLayer.children) {
+      if (group.dataset.issueId === issueId) continue;
       obstacles.push({ x: group.offsetLeft, y: group.offsetTop, width: group.offsetWidth, height: group.offsetHeight });
     }
     // Move the whole folder to the nearer open space if its footprint intersects the board.
@@ -489,12 +503,560 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     const below = advance("y", "x", "height", "width");
     const dx = right < below ? right : 0;
     const dy = right < below ? 0 : below;
-    return members.map((card, index) => ({
-      id: card.id, fromX: card.x, fromY: card.y,
-      x: left + dx + xOffsets[index % columns],
-      y: top + dy + yOffsets[Math.floor(index / columns)],
-    }));
+    return frame.positions.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
   }
+
+  // Layout each folder as a single obstacle. Coordinates never determine membership.
+  // Lay out topics inside each existing issue (and separately on the loose board).
+  // Only the enclosing issue needs room for a header, never the individual topics.
+  function topicGrid(members, topics) {
+    if (!topics) return grid(members);
+    const remaining = new Map(members.map(card => [card.id, card]));
+    const blocks = [];
+    for (const topic of topics) {
+      const subset = topic.map(id => remaining.get(id)).filter(Boolean);
+      if (!subset.length) continue;
+      for (const card of subset) remaining.delete(card.id);
+      const block = grid(subset, dimensions, { ordered: true });
+      blocks.push({
+        x: block.x + 10, y: block.y + groupHeaderSpace,
+        width: block.width - 20, height: block.height - groupHeaderSpace - 10,
+        positions: block.positions,
+      });
+    }
+    const frame = grid(blocks, block => block, { ordered: true, gap: 64 });
+    frame.positions = frame.positions.flatMap((slot, index) =>
+      blocks[index].positions.map(p => ({
+        ...p, x: p.x + slot.x - slot.fromX, y: p.y + slot.y - slot.fromY,
+      })));
+    return frame;
+  }
+
+  function wholeBoard(entries, topics) {
+    const groups = new Map();
+    for (const card of entries) {
+      const key = card.issue_id || null;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(card);
+    }
+    const boxes = [...groups].map(([id, members]) => ({ id, ...topicGrid(members, topics) }));
+    const slots = grid(boxes, box => box).positions;
+    return boxes.flatMap((box, index) => box.positions.map(p => ({
+      ...p, x: p.x + slots[index].x - box.x, y: p.y + slots[index].y - box.y,
+    })));
+  }
+
+  let ordering = false, orderVersion = 0;
+  const orderedBoards = new Map();
+  const recentLayouts = new Map();
+  const dayMinutes = 1440;
+  const periods = [1, 2, 3, 7].map(days => days * dayMinutes);
+  const validDays = n => Number.isInteger(n / dayMinutes) && n >= dayMinutes && n <= 365 * dayMinutes;
+  const periodKey = () => "nutbook.nuts.arrangeMinutes:" + boardId;
+  function periodMinutes() {
+    const value = Number(readPreference(periodKey()));
+    return validDays(value) ? value : periods[0];
+  }
+  const deadlineKey = () => "nutbook.nuts.nextArrange:" + boardId;
+  function scheduleLayout(restore = false) {
+    const deadline = Date.now() + periodMinutes() * 60000;
+    const saved = restore && Number(readPreference(deadlineKey()));
+    nextLayout = saved > 0 && saved <= deadline ? saved : deadline;
+    if (autoEnabled() && nextLayout !== saved) writePreference(deadlineKey(), String(nextLayout));
+  }
+  let lastInteraction = Date.now(), pendingMoves = 0;
+  const autoKey = () => "nutbook.nuts.autoArrange:" + boardId;
+  const autoEnabled = () => readPreference(autoKey()) === "on";
+  for (const type of ["pointerdown", "wheel", "keydown", "pointerup"]) {
+    page.addEventListener(type, () => { lastInteraction = Date.now(); }, { capture: true, passive: true });
+  }
+
+  function boardIdle() {
+    return visible() && !document.hidden && !selected.size && !gesture && !editor && !savingGroup &&
+      !pendingMoves && !cardLayer.querySelector(".is-resizing") && Date.now() - lastInteraction >= 30000 &&
+      !document.querySelector("dialog[open]") && !workspace.querySelector("input:focus, textarea:focus, [contenteditable]:focus");
+  }
+  async function arrange(issueId = null, automatic = false, undo = false) {
+    if (!visible() || gesture || savingGroup || pendingMoves || editor || cardLayer.querySelector(".is-resizing")) return;
+    const entries = [...cards.values()];
+    if (!entries.length) return;
+    const destination = boardId, epoch = loading;
+    let topics;
+    const provider = layoutPicker.value;
+    if (!undo && !issueId && provider && provider !== "local" && entries.length > 1) {
+      if (ordering) return;
+      const version = orderVersion;
+      const content = () => JSON.stringify([provider, entries.map(c => [
+        c.id, c.title, c.issue_id, c.kind === "note" ? c.excerpt?.slice(0, 480) : c.link_note || c.description,
+      ])]);
+      const fingerprint = content();
+      const snapshot = JSON.stringify(entries.map(c => [c.x, c.y]));
+      let order = orderedBoards.get(boardId);
+      if (order?.fingerprint !== fingerprint) {
+        ordering = true;
+        if (!automatic) notify(copy("正在按主题整理卡片…", "Organizing cards by topic…"));
+        try {
+          const clusters = await invoke("nuts_card_order", {boardId, provider, ids: entries.map(c => c.id)});
+          if (!visible() || destination !== boardId || version !== orderVersion || epoch !== loading ||
+              gesture || editor || pendingMoves || savingGroup || (automatic && (!autoEnabled() || !boardIdle())) ||
+              fingerprint !== content() || cards.size !== entries.length || entries.some(c => cards.get(c.id) !== c) ||
+              snapshot !== JSON.stringify(entries.map(c => [c.x, c.y]))) return;
+          order = { fingerprint, topics: clusters.map(group => group.map(index => entries[index].id)) };
+          orderedBoards.set(boardId, order);
+        } catch (error) {
+          if (visible() && destination === boardId) notify(copy("Agent 整理失败，未移动卡片。请检查连接或选择程序整理。", "Agent layout failed. Nothing moved. Check the connection or use Auto-arrange."));
+          return;
+        } finally { ordering = false; }
+      }
+      topics = order.topics;
+    }
+    const targets = undo ? recentLayouts.get(boardId) : issueId
+      ? arrangeIssueCards(entries.filter(c => c.issue_id === issueId).map(c => c.id), issueId)
+      : wholeBoard(entries, topics);
+    if (!targets) return;
+    const byId = new Map(targets.map(p => [p.id, p]));
+    const positions = entries.map(c => {
+      const next = byId.get(c.id) || c;
+      return { id: c.id, issueId: c.issue_id ?? null, fromX: c.x, fromY: c.y, x: next.x, y: next.y };
+    });
+    if (undo && (targets.length !== positions.length || positions.some(p => {
+      const old = byId.get(p.id);
+      return !old || old.fromX !== p.fromX || old.fromY !== p.fromY || old.issueId !== p.issueId;
+    }))) {
+      recentLayouts.delete(boardId);
+      return notify(copy("卡片已变化，无法撤销排布。", "Cards changed. Cannot undo this layout."));
+    }
+    if (!positions.some(p => p.x !== p.fromX || p.y !== p.fromY)) {
+      if (!automatic) notify(copy("卡片已排整齐", "Cards are already arranged"));
+      return;
+    }
+    savingGroup = true;
+    try {
+      await invoke("nuts_board_arrange", { boardId: destination, positions });
+      if (boardId !== destination || !visible() || epoch !== loading) return;
+      if (undo) recentLayouts.delete(boardId);
+      else recentLayouts.set(boardId, positions.map(p => ({ ...p, x: p.fromX, y: p.fromY, fromX: p.x, fromY: p.y })));
+      for (const p of positions) position(cards.get(p.id), p.x, p.y);
+      renderGroups();
+      if (!issueId && !automatic && !undo) { fitContent(); rememberViewport(); }
+      if (undo) notify(copy("已撤销整理", "Layout restored"));
+      else {
+        const layout = recentLayouts.get(destination);
+        notify(copy("卡片已整理", "Cards arranged"), { action: {
+          label: copy("撤销", "Undo"),
+          run: () => {
+            if (visible() && boardId === destination && recentLayouts.get(destination) === layout) void arrange(null, false, true);
+          },
+        } });
+      }
+    } catch (error) {
+      if (boardId === destination && visible()) {
+        if (String(error).includes("NUTS_LAYOUT_CHANGED")) {
+          await reload();
+          notify(copy("白板已变化，请重新整理。", "Board changed. Try arranging again."));
+        } else report(error);
+      }
+    } finally { savingGroup = false; }
+  }
+
+  const organize = document.getElementById("nutsOrganize");
+  const panel = document.getElementById("nutsOrganizePanel");
+  const control = name => panel.querySelector(`[data-act="${name}"]`);
+  const dutyAvailable = /Mac/i.test(navigator.platform);
+  let assist, assistRequest = 0, changingAssist = false, nextLayout = 0;
+
+  const part = key => panel.querySelector(`[data-${key}]`);
+  const taskRow = key => panel.querySelector(`[data-task="${key}"]`);
+  const brief = panel.querySelector("#nutsResearchBrief");
+  const pref = key => "nutbook.nuts.watch." + boardId + "." + key;
+  let dispatch, research, watchRequest = 0, researchBusy = false, dispatchBusy = false;
+  let adviceMinutes = dayMinutes, periodBusy = false;
+  const timeLabel = minutes => minutes === 10080 ? copy("每周", "Weekly")
+    : minutes === 1440 ? copy("每天", "Daily")
+    : minutes % dayMinutes === 0 ? copy(`每 ${minutes / dayMinutes} 天`, `Every ${minutes / dayMinutes} days`)
+    : minutes === 60 ? copy("每小时", "Hourly")
+    : minutes < 60 ? copy(`每 ${minutes} 分钟`, `Every ${minutes} min`)
+    : copy(`每 ${minutes / 60} 小时`, `Every ${minutes / 60} hours`);
+  function periodControl(id, save, hourly = false) {
+    const root = document.getElementById(id);
+    const unit = hourly ? 1 : dayMinutes;
+    const max = hourly ? 8760 : 365;
+    const picker = window.NutbookNutsPicker(id, id + "Label", option => {
+      if (option.value !== "custom") return save(option.value);
+      // Keep the committed value available to other actions while editing.
+      paintOrganization();
+      const destination = boardId;
+      const original = picker.value;
+      const editor = document.createElement("label");
+      editor.className = "nuts-period-input";
+      const input = document.createElement("input");
+      const suffix = hourly ? copy("小时", "hours") : copy("天", "days");
+      Object.assign(input, { type: "text", inputMode: "numeric", required: true, pattern: "[0-9]+",
+        placeholder: "1–" + max, value: String(Number(picker.value) / unit) });
+      input.setAttribute("aria-label", document.getElementById(id + "Label").textContent + " · " + suffix);
+      editor.append(input, suffix);
+      root.hidden = true;
+      root.after(editor);
+      function finish(commit, focus) {
+        if (!editor.isConnected) return;
+        editor.remove();
+        root.hidden = false;
+        if (focus) root.querySelector("button").focus({ preventScroll: true });
+        const value = String(Number(input.value) * unit);
+        part("watch-error").textContent = "";
+        if (commit && destination === boardId && value !== original) save(value);
+      }
+      input.oninput = () => {
+        const n = Number(input.value);
+        input.setCustomValidity(n >= 1 && n <= max && Number.isInteger(n) ? "" : input.placeholder);
+        if (input.validity.valid) part("watch-error").textContent = "";
+      };
+      input.onkeydown = event => {
+        if (event.isComposing || !["Enter", "Escape"].includes(event.key)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === "Escape") return finish(false, true);
+        if (input.validity.valid) finish(true, true);
+        else part("watch-error").textContent = copy(`请输入 1 到 ${max} 之间的整数。`, `Enter a whole number from 1 to ${max}.`);
+      };
+      input.onblur = () => finish(input.validity.valid, false);
+      input.focus();
+      input.select();
+    });
+    return {
+      get value() { return picker.value; },
+      render(value) {
+        const presets = hourly ? [6, 12, 24, 168] : periods;
+        const values = presets.includes(value) ? presets : [...presets, value].sort((a, b) => a - b);
+        picker.setOptions([...values.map(n => ({value: String(n), label: timeLabel(hourly ? n * 60 : n)})),
+          {value: "custom", label: copy("自定义", "Custom")}], String(value));
+      },
+    };
+  }
+  const layoutPicker = window.NutbookNutsPicker("nutsLayoutProvider", "nutsLayoutProviderLabel", option => {
+    writePreference(pref("layout"), option.value);
+    orderVersion++;
+    paintOrganization();
+  });
+  const researchPicker = window.NutbookNutsPicker("nutsResearchProvider", "nutsResearchProviderLabel", option => {
+    writePreference(pref("research"), option.value);
+    paintOrganization();
+  });
+  const periodPicker = periodControl("nutsAutoPeriod", value => {
+    writePreference(periodKey(), value);
+    scheduleLayout();
+    paintOrganization();
+  });
+  const advicePeriod = periodControl("nutsAdvicePeriod", async value => {
+    const destination = boardId;
+    periodBusy = true;
+    paintOrganization();
+    try {
+      const result = await invoke("nuts_watch_periods", { boardId, task: "advice", minutes: Number(value) });
+      if (boardId === destination) adviceMinutes = result.advice;
+    } catch (error) {
+      if (boardId === destination) part("watch-error").textContent = localScheduleError(error);
+    } finally { periodBusy = false; paintOrganization(); }
+  });
+  const agentPicker = window.NutbookNutsPicker("nutsDutyProvider", "nutsDutyProviderLabel", option => {
+    writePreference(pref("advice"), option.value);
+    if (assist?.provider && option.value !== assist.provider) void updateAssist(option.value);
+    else paintOrganization();
+  });
+  const dispatchPicker = window.NutbookNutsPicker("nutsDispatchProvider", "nutsDispatchProviderLabel", option => {
+    if (dispatch?.enabled && option.value !== dispatch.provider) {
+      void setDispatch(option.value);
+    } else {
+      writePreference(pref("dispatch"), option.value);
+      paintOrganization();
+    }
+  });
+  const cadence = periodControl("nutsResearchPeriod", value => {
+    writePreference(pref("hours"), value);
+    paintOrganization();
+  }, true);
+  function expandTask(key, open) {
+    if (open) {
+      for (const other of panel.querySelectorAll(".nuts-watch-settings:not([hidden])")) {
+        const previous = other.closest("[data-task]").dataset.task;
+        if (previous === key) continue;
+
+        expandTask(previous, false);
+      }
+    }
+    const row = taskRow(key);
+    row.querySelector(".nuts-watch-settings").hidden = !open;
+    row.querySelector("[data-expand]")?.setAttribute("aria-expanded", String(open));
+  }
+  async function refreshWatch() {
+    if (!panel.open || !dutyAvailable || researchBusy) return;
+    const request = ++watchRequest, destination = boardId;
+    try {
+      const [schedule, task, timing] = await Promise.all([
+        invoke("nuts_local_schedule_status", { boardId }),
+        invoke("nuts_board_research", { boardId, action: "status" }),
+        invoke("nuts_watch_periods", { boardId }),
+      ]);
+      if (request !== watchRequest || boardId !== destination || !panel.open) return;
+      dispatch = schedule;
+      if (!periodBusy) adviceMinutes = validDays(timing?.advice) ? timing.advice : dayMinutes;
+      if (research === undefined && task?.generation) {
+        brief.value = task.brief;
+        writePreference(pref("hours"), String(task.hours));
+        writePreference(pref("research"), task.provider || "codex");
+      }
+      research = task?.generation ? task : null;
+      paintOrganization();
+    } catch (error) {
+      if (request === watchRequest) part("watch-error").textContent = localScheduleError(error);
+    }
+  }
+  async function setDispatch(provider) {
+    if (dispatchBusy || !dispatch || (provider !== null && !provider)) return;
+    const destination = boardId;
+    const current = () => visible() && destination === boardId && panel.open;
+    const expectedCount = provider ? dispatch.open_count : null;
+    dispatchBusy = true;
+    part("watch-error").textContent = "";
+    paintOrganization();
+    try {
+      // The watch switch is the user's decision. Retain the queue check in Rust.
+      await changeLocalSchedule(destination, provider, { expectedCount });
+      if (destination === boardId) {
+        if (provider) writePreference(pref("dispatch"), provider);
+        dispatch = { ...dispatch, enabled: Boolean(provider), provider: provider || dispatch?.provider, error: null };
+      }
+    } catch (error) {
+      if (current()) part("watch-error").textContent = localScheduleError(error);
+    } finally {
+      if (current()) await refreshWatch();
+      dispatchBusy = false;
+      paintOrganization();
+    }
+  }
+  let chatRequest = 0;
+  async function copyResearchPrompt() {
+    const request = ++chatRequest, destination = boardId;
+    const current = () => request === chatRequest && destination === boardId && panel.open;
+    const feedback = part("chat-message");
+    control("copy").disabled = true;
+    feedback.textContent = part("research-message").textContent = "";
+    try {
+      const code = await invoke("nuts_board_number", { boardId: destination });
+      if (!current()) return;
+      if (!/^BOARD-[0-9A-HJKMNP-TV-Z]{6}$/.test(code)) throw Error("INVALID_BOARD_CODE");
+      await writeClipboardText(copy(
+        `请用 nuts Skill 帮我设置定时议题推荐，把公开资料整理成候选议题，投递到白板 ${code} 的收件箱。先和我聊聊主题、来源、筛选标准、频率、执行时间和时区。核对目标白板和已有任务，等我确认后再创建，并告诉我下次执行时间。仅在本机用户主目录的 .nutbook 下读取 nuts-boards 中与白板码同名的 JSON，不要回显路径。无法核实时请停止，不要改用默认白板。用 nuts candidates 去重，nuts intake 投递。`,
+        `Use the nuts Skill to schedule recurring recommendations from public sources for the Inbox of board ${code}. First ask me about topics, sources, criteria, frequency, time and time zone. Verify the board and existing schedules, wait for my confirmation before creating the task, then report the next run. Resolve the code only from its matching JSON file in nuts-boards under .nutbook in the local user’s home directory. Do not echo paths. Stop if unverifiable, never fall back to a default board. Use nuts candidates to deduplicate and nuts intake to deliver.`));
+      if (current()) feedback.textContent = copy("已复制。请粘贴到 Agent 对话中，商定任务细节。", "Copied. Paste into your Agent chat to discuss the details.");
+    } catch (error) {
+      if (current()) feedback.textContent = localScheduleError(error);
+    } finally {
+      if (current()) control("copy").disabled = false;
+    }
+  }
+  async function configureResearch(action) {
+    const text = brief.value.trim(), hours = Number(cadence.value), destination = boardId;
+    const feedback = part("research-message");
+    if (researchBusy) return;
+    if (action !== "stop" && !text) {
+      feedback.textContent = copy("请先填写关注主题和来源。", "Enter topics and sources first.");
+      brief.focus();
+      return;
+    }
+    const request = ++watchRequest;
+    researchBusy = true;
+    paintOrganization();
+    try {
+      const result = await invoke("nuts_board_research", { boardId: destination, action: action === "stop" ? "off" : "start",
+        generation: research?.generation ?? null, brief: text, hours, provider: researchPicker.value });
+      if (request !== watchRequest || destination !== boardId) return;
+      research = result;
+      feedback.textContent = result ? copy("已开启定时检索。", "Scheduled search is on.") : copy("已停止定时检索。", "Scheduled search stopped.");
+    } catch (error) {
+      feedback.textContent = String(error).includes("NUTS_LAYOUT_CHANGED")
+        ? copy("设置已变化，请重新打开面板。", "Settings changed. Reopen this panel.") : localScheduleError(error);
+    } finally {
+      researchBusy = false;
+      paintOrganization();
+    }
+  }
+  function paintResearch() {
+    part("research-state").textContent = research ? ({
+      queued: copy("等待首次检索", "First search queued"), running: copy("正在检索…", "Searching…"),
+      delivered: copy("上次结果已投递收件箱", "Last results delivered to Inbox"), empty: copy("上次没有新候选", "No new items last time"),
+      failed: copy("上次检索失败，请检查 Agent 连接。", "Last search failed. Check the Agent connection."),
+    }[research.status] || "") : "";
+    part("local-hint").hidden = !dutyAvailable;
+    panel.querySelector("#nutsResearchProvider").parentElement.hidden = !dutyAvailable;
+    panel.querySelector("label[for=nutsResearchBrief]").textContent = copy("关注主题和来源", "Topics and sources");
+    brief.placeholder = copy("例如，跟踪开源社区和产品博客中的 AI 工具更新。", "For example, track AI tool updates in open-source communities and product blogs.");
+    panel.querySelector("#nutsResearchPeriodLabel").textContent = copy("检索周期", "Frequency");
+    part("local-hint").textContent = copy("检索公开资料，结果发到收件箱。", "Public search results go to your Inbox.");
+    part("chat-hint").textContent = copy("也可和 Agent 聊天设置任务，无需填写或开启此项。", "Or plan in Agent chat. No form or switch needed.");
+    control("update").hidden = !research || (brief.value.trim() === research.brief && Number(cadence.value) === research.hours && researchPicker.value === research.provider);
+    control("update").disabled = researchBusy;
+    if (research?.due && research.status !== "running") {
+      const due = new Date(research.due * 1000).toLocaleString(copy("zh-CN", "en-US"), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+      part("research-state").textContent += copy(` · 下次检索 ${due}`, ` · Next search ${due}`);
+    }
+  }
+  function paintOrganization() {
+    const title = copy("Agent 值守", "Agent watch");
+    labelIcon(organize, title);
+    panel.querySelector("h2").textContent = title;
+    part("layout-hint").textContent = copy("Agent 整理会在程序整理基础上根据内容相关性进行排布。", "Agent arrangement also groups cards by related content.");
+    part("duty-hint").textContent = copy("向 Agent 发送最近 24 张散卡的标题和摘要，建议送至收件箱。", "Shares titles and excerpts of up to 24 ungrouped cards. Suggestions go to your Inbox.");
+    const titles = {
+      auto: copy("自动整理白板", "Auto-arrange board"),
+      advice: copy("根据白板推荐议题", "Suggest issues from cards"),
+      research: copy("从外部资料推荐议题", "Suggest issues from the web"),
+      dispatch: copy("自动派发议题", "Automatic issue dispatch"),
+    };
+    for (const [id, label] of Object.entries({
+      AutoPeriod: copy("整理周期", "Frequency"), AdvicePeriod: copy("推荐周期", "Frequency"),
+      DutyProvider: "Agent", DispatchProvider: "Agent", ResearchProvider: "Agent", LayoutProvider: copy("整理方式", "Arrange with"),
+    })) panel.querySelector("#nuts" + id + "Label").textContent = label;
+    const hours = Number(readPreference(pref("hours"))) || research?.hours || 24;
+    if (!panel.querySelector(".nuts-picker-menu:popover-open")) {
+      layoutPicker.setOptions([{ value:"local", label:copy("程序整理", "Auto-arrange") }, ...(dutyAvailable ? dutyProviders : [])], readPreference(pref("layout")) || "local");
+      researchPicker.setOptions(dutyProviders, readPreference(pref("research")) || "codex");
+      periodPicker.render(periodMinutes());
+      advicePeriod.render(adviceMinutes);
+      cadence.render(hours);
+      agentPicker.setOptions(dutyProviders, assist?.provider || readPreference(pref("advice")));
+      dispatchPicker.setOptions(dutyProviders, dispatch?.enabled
+        ? dispatch.provider
+        : readPreference(pref("dispatch")) || dispatch?.provider);
+    }
+    const enabled = { auto: autoEnabled(), advice: !!assist?.provider, research: !!research, dispatch: !!dispatch?.enabled };
+    const summaries = {
+      auto: [layoutPicker.selected?.label, timeLabel(periodMinutes())].join(" · "),
+      advice: [agentPicker.selected?.label, timeLabel(adviceMinutes), copy("分享散卡标题和摘要", "Shares card titles and excerpts")].join(" · "),
+      research: [dutyProviders.find(p => p.value === research?.provider)?.label || researchPicker.selected?.label, timeLabel((research?.hours || hours) * 60), copy("也可直接和 Agent 聊天设定", "Or schedule in Agent chat")].join(" · "),
+      dispatch: dispatch?.error ? copy("已暂停，关闭后可重新开启。", "Paused. Turn off and on to resume.")
+        : [dispatch?.enabled ? dutyProviders.find(p => p.value === dispatch.provider)?.label : dispatchPicker.selected?.label, copy("有开放议题即领取，与「全部议题」同步", "Shared with All issues. Claims open issues as available.")].filter(Boolean).join(" · "),
+    };
+    for (const [key, name] of Object.entries(titles)) {
+      const row = taskRow(key), toggle = control(key);
+      row.hidden = !dutyAvailable && ["advice", "dispatch"].includes(key);
+      row.querySelector("strong").textContent = name;
+      row.querySelector("small").textContent = summaries[key];
+      toggle.hidden = !dutyAvailable && key === "research";
+      toggle.setAttribute("aria-checked", String(enabled[key]));
+      toggle.classList.toggle("active", enabled[key]);
+      toggle.setAttribute("aria-label", name);
+    }
+    control("advice").disabled = changingAssist || periodBusy || assist === undefined;
+    panel.querySelector("#nutsResearchProvider button").disabled = researchBusy || (dutyAvailable && research === undefined);
+    panel.querySelector("#nutsDutyProvider button").disabled = control("advice").disabled;
+    panel.querySelector("#nutsAdvicePeriod button").disabled = periodBusy;
+    control("research").disabled = researchBusy || research === undefined;
+    control("dispatch").disabled = dispatchBusy || !dispatch || (!dispatch.enabled && !Number.isInteger(dispatch.open_count));
+    panel.querySelector("#nutsDispatchProvider button").disabled = dispatchBusy || !dispatch;
+    part("dispatch-hint").textContent = copy(
+      "开启后，已有和新开放的议题都会派给所选 Agent。",
+      "When on, this Agent receives existing and newly opened issues.");
+    const labels = {
+      now: copy("立即整理", "Arrange now"),
+      update: copy("更新检索任务", "Update search"), copy: copy("复制 Agent 任务提示词", "Copy Agent prompt"),
+    };
+    labelIcon(control("close"), copy("关闭", "Close"));
+    for (const [name, label] of Object.entries(labels)) {
+      const button = control(name);
+      button.textContent = label;
+      button.setAttribute("aria-label", label);
+    }
+    control("now").disabled = cards.size < 2 || savingGroup;
+    paintResearch();
+    panel.querySelector('[role="status"]').textContent = changingAssist ? copy("正在更新…", "Updating…")
+      : assist?.failed ? copy("建议生成失败，请检查 Agent 连接。下个周期会重试。", "Suggestion failed. Check the Agent connection. Will retry next cycle.")
+      : "";
+  }
+
+  async function updateAssist(action = "status") {
+    if (!dutyAvailable || changingAssist || !visible()) return;
+    const request = ++assistRequest, destination = boardId;
+    changingAssist = action !== "status";
+    if (changingAssist) paintOrganization();
+    try {
+      const state = await invoke("nuts_board_assist", { boardId, action, generation: assist?.generation ?? null });
+      if (request !== assistRequest || boardId !== destination) return;
+      assist = state;
+      changingAssist = false;
+      paintOrganization();
+    } catch (error) {
+      if (request !== assistRequest) return;
+      changingAssist = false;
+      paintOrganization();
+      panel.querySelector('[role="status"]').textContent = String(error).includes("NUTS_SCHEDULE_AGENT_UNAVAILABLE")
+        ? copy("请先在设置中连接这个 Agent。", "Connect this Agent in Settings first.") : String(error);
+    }
+  }
+  brief.oninput = () => {
+    part("research-message").textContent = "";
+    control("update").hidden = !research || (brief.value.trim() === research.brief && Number(cadence.value) === research.hours && researchPicker.value === research.provider);
+  };
+  organize.onclick = () => {
+    dispatch = research = undefined;
+    brief.value = "";
+    part("research-message").textContent = part("watch-error").textContent = "";
+    chatRequest++;
+    control("copy").disabled = false;
+    part("chat-message").textContent = "";
+    panel.scrollTop = 0;
+    for (const key of ["auto","advice","research","dispatch"]) expandTask(key, false);
+    paintOrganization();
+    panel.showModal();
+    void refreshWatch();
+    void updateAssist();
+  };
+  panel.onclick = async event => {
+    const expand = event.target.closest("[data-expand]");
+    if (expand) return expandTask(expand.dataset.expand, expand.getAttribute("aria-expanded") !== "true");
+    const action = event.target.closest("[data-act]")?.dataset.act;
+    if (!action) return;
+    if (action === "close") return panel.close();
+    if (action === "auto") {
+      orderVersion++;
+      writePreference(autoKey(), autoEnabled() ? "off" : "on");
+      scheduleLayout();
+      return paintOrganization();
+    }
+    if (action === "advice") {
+      expandTask("advice", true);
+      return updateAssist(assist?.provider ? "off" : agentPicker.value);
+    }
+    if (action === "research") {
+      expandTask("research", true);
+      return configureResearch(research ? "stop" : "start");
+    }
+    if (action === "copy") return copyResearchPrompt();
+    if (action === "update") return configureResearch(action);
+    if (action === "dispatch") return setDispatch(dispatch?.enabled ? null : dispatchPicker.value);
+    if (action === "now") {
+      panel.close();
+      await arrange();
+    }
+  };
+  function resetOrganization() {
+    orderVersion++;
+    assist = undefined;
+    changingAssist = false;
+    assistRequest++;
+    adviceMinutes = dayMinutes;
+    scheduleLayout(true);
+    paintOrganization();
+    void updateAssist();
+  }
+  setInterval(() => {
+    if (!visible() || document.hidden) return;
+    if (autoEnabled() && Date.now() >= nextLayout && boardIdle()) {
+      scheduleLayout();
+      arrange(null, true).catch(report);
+    }
+    if (panel.open && assist?.provider && !changingAssist) void updateAssist();
+  }, 15000);
 
   function position(card, x, y) {
     card.x = Math.round(x);
@@ -611,6 +1173,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     void loadThumbnails().catch(report);
     links.scan();
     renderGroups();
+    paintOrganization();
     if (restoreViewportOnLoad && viewport.clientWidth && viewport.clientHeight) {
       restoreViewportOnLoad = false;
       restoreViewport();
@@ -679,10 +1242,10 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
       ? copy("随手记", "Quick notes") : choice.name;
   }
 
-  function openForm(kind, point = origin(), destination = boardId, candidate = null, noteCard = null) {
+  function openForm(kind, point = origin(), destination = boardId, candidate = null, noteCard = null, ids = selected) {
     if (editor) return;
     const note = kind === "note" || kind === "edit-note";
-    editor = { kind, point, boardId: destination, ids: [...selected], candidate, noteCard, ready: note };
+    editor = { kind, point, boardId: destination, ids: [...ids], candidate, noteCard, ready: note };
     issueFields.hidden = kind !== "issue";
     captureDestination.hidden = kind !== "note";
     if (kind === "note") {
@@ -1269,6 +1832,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     hideGestureHint();
     flushViewport();
     boardId = id;
+    resetOrganization();
     writePreference(lastBoardKey, id);
     restoreViewportOnLoad = true;
     focusIssue(null);
@@ -1695,6 +2259,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
       } finally { savingGroup = false; }
     } else if (current.card && !current.panning) {
       const card = current.card;
+      pendingMoves++;
       try {
         if (current.detaching) {
           if (canDetachAt(event, card)) await detach(card, card.x, card.y);
@@ -1705,6 +2270,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
         } else await invoke("nuts_board_move", { id: card.id, x: card.x, y: card.y });
       }
       catch (error) { position(card, current.x, current.y); renderGroups(); report(error); }
+      finally { pendingMoves--; }
     } else if (!current.panning && current.bounds) {
       const box = current.bounds;
       if (!current.additive) selected.clear();
@@ -1752,12 +2318,22 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
           if (action === "nuts-detach-card" && card) await moveBackToBoard(card);
           if (action === "nuts-remove-card" && card) await confirmRemoval(destination, [card.id], card.issue_id);
           if (action === "nuts-open-issue" && issueId) await refreshIssues(issueId);
+          if (action === "nuts-arrange-issue" && issueId && !card) await arrange(issueId);
+          if (action === "nuts-derive-issue" && issueId) await deriveIssue(issueId);
           if (action === "nuts-delete-issue" && issueId) await deleteIssue(issueId);
         },
       };
     },
     confirmRemoval,
+    dismissNoteTooltip,
     editNote,
+    suggestionPositions(ids, destination) {
+      return destination === boardId && ids.every(id => cards.has(id)) ? arrangeIssueCards(ids) : [];
+    },
+    locateCreated(issueId) {
+      const first = [...cards.values()].find(card => card.issue_id === issueId);
+      if (first && visible()) { focusCard(first.id); focusIssue(issueId); }
+    },
     createCandidateIssue(candidate, destination) {
       if (editor) return Promise.resolve(null);
       return new Promise(resolve => {
@@ -1767,6 +2343,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     },
     reload,
     current: () => boardId,
+    refreshWatch,
     switchBoard,
     nameFor: id => {
       const choice = boardChoices.find(choice => choice.id === id);
@@ -1820,6 +2397,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
       if (!visible()) return;
       if (boardChoices.some(choice => choice.id === boardId)) {
         writePreference(lastBoardKey, boardId);
+        resetOrganization();
         await reload();
       } else if (boardChoices.length) await switchBoard(boardChoices[0].id);
     },
@@ -1841,6 +2419,12 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
   };
 
   function localize() {
+      paintOrganization();
+      for (const frame of groupLayer.children) {
+        const title = frame.querySelector(".nuts-group-title");
+        title.setAttribute("aria-label", copy(`打开议题「${title.textContent}」`, `Open issue: ${title.textContent}`));
+        labelIcon(frame.querySelector(".nuts-group-delete"), copy("删除议题", "Delete issue"));
+      }
       links.toolbar();
       document.getElementById("nutsTagline").textContent = copy("随手记下，慢慢长成。", "Capture ideas. Let them grow.");
       for (const [id, label] of Object.entries({
