@@ -159,6 +159,10 @@ pub fn remove_empty_board(data_dir: &Path, board_id: &str, check_only: bool) -> 
         tx.execute("DELETE FROM nuts_board_locales WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_scenes WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_board_file_initialized WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
+        tx.execute("DELETE FROM nuts_watch_periods WHERE board_id = ?1", [board_id]).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM nuts_board_research WHERE board_id = ?1", [board_id]).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM nuts_board_suggestions WHERE board_id = ?1", [board_id]).map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM nuts_board_assist WHERE board_id = ?1", [board_id]).map_err(|e| e.to_string())?;
         tx.execute("DELETE FROM nuts_agent_schedules WHERE board_id = ?1", [board_id]).map_err(|error| error.to_string())?;
         tx.execute("DELETE FROM nuts_boards WHERE id = ?1", [board_id]).map_err(|error| error.to_string())?;
     }
@@ -252,8 +256,8 @@ pub fn search_cards(data_dir: &Path, query: &str) -> Result<Vec<SearchCard>> {
 
 #[derive(Serialize)]
 pub struct Card {
-    id: String,
-    title: String,
+    pub(super) id: String,
+    pub(super) title: String,
     excerpt: String,
     kind: String,
     x: i64,
@@ -269,6 +273,19 @@ pub struct Card {
     page_title: Option<String>,
     library_format: Option<String>,
     image_scale: Option<u16>,
+}
+
+impl Card {
+    pub(super) fn layout_excerpt(&self) -> String {
+        // Other card kinds can store a path or a raw URL in markdown.
+        let text = match self.kind.as_str() {
+            "note" => self.excerpt.as_str(),
+            "link" => self.link_note.as_deref().filter(|s| !s.trim().is_empty())
+                .or(self.description.as_deref()).unwrap_or_default(),
+            _ => "",
+        };
+        text.trim().chars().take(240).collect()
+    }
 }
 
 pub fn list(data_dir: &Path, board_id: &str) -> Result<Vec<Card>> {
@@ -553,6 +570,89 @@ pub struct IssueCardPosition {
     y: i64,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BoardPlacement {
+    #[serde(flatten)]
+    point: IssueCardPosition,
+    issue_id: Option<String>,
+}
+
+// Check the entire visible snapshot, including stationary obstacles. A stale
+// board must never commit only part of a layout or move a newly attached card.
+pub fn arrange(dir: &Path, board: &str, positions: &[BoardPlacement]) -> Result<()> {
+    let mut db = open(dir)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    ensure_board(&tx, board)?;
+    let mut expected = positions.iter().map(|p| (p.point.id.as_str(), p)).collect::<std::collections::HashMap<_, _>>();
+    let changed = "NUTS_LAYOUT_CHANGED";
+    if expected.len() != positions.len() { return Err(changed.into()); }
+    {
+        let mut query = tx.prepare("SELECT c.id,c.x,c.y,c.issue_id FROM board_cards c
+            LEFT JOIN nuts_card_boards b ON b.card_id=c.id
+            WHERE COALESCE(b.board_id,'default')=?1 AND NOT EXISTS
+            (SELECT 1 FROM nuts_archived_issues a WHERE a.issue_id=c.issue_id)").map_err(|e| e.to_string())?;
+        let rows = query.query_map([board], |row| Ok((row.get::<_,String>(0)?, row.get::<_,i64>(1)?,
+            row.get::<_,i64>(2)?,row.get::<_,Option<String>>(3)?))).map_err(|e| e.to_string())?;
+        for row in rows {
+            let (id,x,y,issue) = row.map_err(|e| e.to_string())?;
+            let p = expected.remove(id.as_str()).ok_or(changed)?;
+            if (x,y) != (p.point.from_x,p.point.from_y) || issue != p.issue_id { return Err(changed.into()); }
+        }
+    }
+    if !expected.is_empty() { return Err(changed.into()); }
+    for p in positions.iter().map(|item| &item.point) {
+        if (p.x,p.y) != (p.from_x,p.from_y) {
+            tx.execute("UPDATE board_cards SET x=?1,y=?2 WHERE id=?3", params![p.x,p.y,p.id]).map_err(|e| e.to_string())?;
+        }
+    }
+    tx.commit().map_err(|e| e.to_string())
+}
+
+#[test]
+fn topic_excerpts_bound_notes_and_exclude_paths_and_raw_urls() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    add(dir, "default", "Note", &"笔".repeat(300), "note", 0, 0).unwrap();
+    let mut card = list(dir, "default").unwrap().remove(0);
+    assert_eq!(card.layout_excerpt(), "笔".repeat(240));
+    card.kind = "library".into();
+    card.excerpt = "/private/document.md".into();
+    assert!(card.layout_excerpt().is_empty());
+    card.kind = "link".into();
+    card.excerpt = "https://example.org/private".into();
+    assert!(card.layout_excerpt().is_empty());
+    card.description = Some("Summary".into());
+    assert_eq!(card.layout_excerpt(), "Summary");
+    card.link_note = Some("My note".into());
+    assert_eq!(card.layout_excerpt(), "My note");
+}
+
+#[test]
+fn board_layout_rejects_stale_moves_and_membership() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let first = add(dir,"default","A","first","note",0,0).unwrap();
+    let last = add(dir,"default","B","second","note",1,1).unwrap();
+    let mut rows: Vec<BoardPlacement> = serde_json::from_value(serde_json::json!([
+        {"id":first,"fromX":0,"fromY":0,"x":32,"y":52},
+        {"id":last,"fromX":1,"fromY":1,"x":276,"y":52}
+    ])).unwrap();
+    assert!(arrange(dir,"default",&rows[..1]).is_err());
+    move_card(dir,&last,9,9).unwrap();
+    assert!(arrange(dir,"default",&rows).is_err());
+    assert_eq!(list(dir,"default").unwrap()[0].x,0);
+    move_card(dir,&last,1,1).unwrap();
+    let issue = create_issue_on_board(dir,"default","Test",&[last],None,"",&[],Default::default()).unwrap();
+    assert!(arrange(dir,"default",&rows).is_err());
+    rows[1].issue_id = Some(issue.clone());
+    arrange(dir,"default",&rows).unwrap();
+    let saved = list(dir,"default").unwrap();
+    assert_eq!((saved[0].x,saved[1].x),(32,276));
+    assert_eq!(saved[1].issue_id.as_ref(),Some(&issue));
+    assert_eq!(saved[1].excerpt,"second");
+}
+
 pub fn create_issue_on_board(
     data_dir: &Path,
     board_id: &str,
@@ -563,16 +663,22 @@ pub fn create_issue_on_board(
     positions: &[IssueCardPosition],
     format: super::settings::OutputFormat,
 ) -> Result<String> {
+    let mut db = open(data_dir)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let id = create_issue_in(&tx, board_id, title, card_ids, template, goal)?;
+    super::html::set_format(&tx,&id,format)?;
+    position_issue(&tx, &id, card_ids, positions)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(id)
+}
+
+pub(super) fn position_issue(tx: &rusqlite::Transaction<'_>, id: &str, card_ids: &[String], positions: &[IssueCardPosition]) -> Result<()> {
     if !positions.is_empty()
         && (positions.len() != card_ids.len()
             || positions.iter().map(|position| &position.id).collect::<HashSet<_>>().len() != positions.len())
     {
         return Err("The layout must include each selected card once".into());
     }
-    let mut db = open(data_dir)?;
-    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
-    let id = create_issue_in(&tx, board_id, title, card_ids, template, goal)?;
-    super::html::set_format(&tx,&id,format)?;
     for position in positions {
         let changed = tx.execute(
             "UPDATE board_cards SET x=?1, y=?2 WHERE id=?3 AND issue_id=?4 AND x=?5 AND y=?6",
@@ -582,8 +688,7 @@ pub fn create_issue_on_board(
             return Err("A selected card moved or changed. Review the selection and try again.".into());
         }
     }
-    tx.commit().map_err(|e| e.to_string())?;
-    Ok(id)
+    Ok(())
 }
 
 pub(super) fn create_issue_in(

@@ -85,6 +85,8 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
             }
             add("nuts-fit", label("适应内容", "Fit Content"), true)?;
             if kind == "nuts-issue-group" {
+                add("nuts-arrange-issue", label("整理卡片", "Arrange Cards"), true)?;
+                add("nuts-derive-issue", label("衍生议题", "Create a related issue"), true)?;
                 add("nuts-delete-issue", label("删除议题", "Delete Issue"), true)?;
             }
         }
@@ -99,6 +101,7 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
         }
         "nuts-issue-list-card" => {
             add("nuts-open-issue", label("打开议题", "Open Issue"), true)?;
+            add("nuts-derive-issue", label("衍生议题", "Create a related issue"), true)?;
             add("nuts-copy-issue-id", label("复制议题 ID", "Copy Issue ID"), true)?;
             add("nuts-delete-issue", label("删除议题", "Delete Issue"), true)?;
         }
@@ -107,6 +110,7 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
                 menu.append(&PredefinedMenuItem::copy(&app, Some(label("复制", "Copy"))).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             }
             add("nuts-add-issue-material", label("添加素材", "Add Materials"), true)?;
+            add("nuts-derive-issue", label("衍生议题", "Create a related issue"), true)?;
             add("nuts-copy-issue-id", label("复制议题 ID", "Copy Issue ID"), true)?;
             add("nuts-delete-issue", label("删除议题", "Delete Issue"), true)?;
         }

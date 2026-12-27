@@ -9206,6 +9206,7 @@
           <button type="button" id="nutsNewBoard" class="nuts-tool-icon" aria-label="新建白板" data-tooltip="新建白板"><svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M10 5v10M5 10h10"/></svg></button>
         </div>
         <div class="nuts-board-actions">
+          <button type="button" id="nutsOrganize" class="nuts-tool-icon" aria-haspopup="dialog"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="3" width="5" height="5" rx="1"/><rect x="12" y="3" width="5" height="5" rx="1"/><rect x="3" y="12" width="5" height="5" rx="1"/><rect x="12" y="12" width="5" height="5" rx="1"/></svg></button>
           <button type="button" id="nutsOpenBoardFolder" class="nuts-tool-icon" aria-label="打开白板文件夹" data-tooltip="打开白板文件夹"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5h5l1.5 2h8.5v8.5h-15z"/></svg></button>
           <button type="button" id="nutsBoardRules" class="nuts-tool-icon" aria-label="工作规则" title="工作规则"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3h10v14H5zM8 7h4m-4 3h4m-4 3h3"/></svg></button>
           <button type="button" id="nutsBoardSkills" class="nuts-tool-icon" aria-label="白板 Skill" data-tooltip="白板 Skill" aria-haspopup="dialog"><svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m10 3 7 4-7 4-7-4 7-4ZM3 10.5l7 4 7-4M3 14l7 4 7-4"/></svg></button>
@@ -9214,6 +9215,87 @@
           <button type="button" id="nutsNewNote" class="nuts-tool-icon nuts-capture-tool" aria-label="记 NUT"><img class="nuts-mascot" src="./assets/nuts/nut-icon-v7.png" alt="" draggable="false"></button>
         </div>
       </div>
+      <dialog id="nutsOrganizePanel" aria-labelledby="nutsOrganizeTitle">
+        <header><h2 id="nutsOrganizeTitle" tabindex="-1" autofocus></h2>
+          <button type="button" data-act="close" class="nuts-tool-icon"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 5l10 10M15 5L5 15"/></svg></button>
+        </header>
+        <section data-task="auto">
+          <div class="nuts-duty-row">
+            <button type="button" class="nuts-watch-expand" data-expand="auto" aria-expanded="false" aria-controls="nutsWatch-auto">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+              <span><strong></strong><small></small></span>
+            </button>
+            <button type="button" class="preference-toggle" role="switch" aria-checked="false" data-act="auto"></button>
+          </div>
+          <div id="nutsWatch-auto" class="nuts-watch-settings" hidden>
+            <div class="nuts-watch-options">
+              <div class="nuts-duty-row"><span id="nutsLayoutProviderLabel"></span><div class="nuts-picker" id="nutsLayoutProvider"></div></div>
+              <div class="nuts-duty-row"><span id="nutsAutoPeriodLabel"></span><div class="nuts-picker" id="nutsAutoPeriod"></div></div>
+            </div>
+            <div class="nuts-watch-info">
+              <p data-layout-hint></p>
+              <button type="button" class="nuts-skills-action-button" data-act="now"></button>
+            </div>
+          </div>
+        </section>
+        <section data-task="advice">
+          <div class="nuts-duty-row">
+            <button type="button" class="nuts-watch-expand" data-expand="advice" aria-expanded="false" aria-controls="nutsWatch-advice">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+              <span><strong></strong><small></small></span>
+            </button>
+            <button type="button" class="preference-toggle" role="switch" aria-checked="false" data-act="advice"></button>
+          </div>
+          <div id="nutsWatch-advice" class="nuts-watch-settings" hidden>
+            <div class="nuts-watch-options">
+              <div class="nuts-duty-row"><span id="nutsDutyProviderLabel"></span><div class="nuts-picker" id="nutsDutyProvider"></div></div>
+              <div class="nuts-duty-row"><span id="nutsAdvicePeriodLabel"></span><div class="nuts-picker" id="nutsAdvicePeriod"></div></div>
+            </div>
+            <p data-duty-hint></p><p data-duty-status role="status"></p>
+          </div>
+        </section>
+        <section data-task="research">
+          <div class="nuts-duty-row">
+            <button type="button" class="nuts-watch-expand" data-expand="research" aria-expanded="false" aria-controls="nutsWatch-research">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+              <span><strong></strong><small></small></span>
+            </button>
+            <button type="button" class="preference-toggle" role="switch" aria-checked="false" data-act="research"></button>
+          </div>
+          <div id="nutsWatch-research" class="nuts-watch-settings" hidden>
+            <div class="nuts-watch-options">
+              <div class="nuts-duty-row"><span id="nutsResearchProviderLabel"></span><div class="nuts-picker" id="nutsResearchProvider"></div></div>
+              <div class="nuts-duty-row"><span id="nutsResearchPeriodLabel"></span><div class="nuts-picker" id="nutsResearchPeriod"></div></div>
+            </div>
+            <label for="nutsResearchBrief"></label>
+            <textarea id="nutsResearchBrief" data-i18n-skip rows="2" maxlength="800"></textarea>
+            <div class="nuts-watch-info">
+              <p><span data-local-hint></span> <span data-research-message role="status"></span></p>
+              <button type="button" class="nuts-skills-action-button" data-act="update"></button>
+            </div>
+            <p data-research-state></p>
+            <div class="nuts-watch-info nuts-watch-chat">
+              <p data-chat-hint></p>
+              <button type="button" class="nuts-skills-action-button" data-act="copy"></button>
+            </div>
+            <p data-chat-message role="status"></p>
+          </div>
+        </section>
+        <section data-task="dispatch">
+          <div class="nuts-duty-row">
+            <button type="button" class="nuts-watch-expand" data-expand="dispatch" aria-expanded="false" aria-controls="nutsWatch-dispatch">
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg>
+              <span><strong></strong><small></small></span>
+            </button>
+            <button type="button" class="preference-toggle" role="switch" aria-checked="false" data-act="dispatch"></button>
+          </div>
+          <div id="nutsWatch-dispatch" class="nuts-watch-settings" hidden>
+            <div class="nuts-duty-row"><span id="nutsDispatchProviderLabel"></span><div class="nuts-picker" id="nutsDispatchProvider"></div></div>
+            <p data-dispatch-hint></p>
+          </div>
+        </section>
+        <p data-watch-error role="status"></p>
+      </dialog>
       <dialog id="nutsNewBoardDialog" aria-labelledby="nutsNewBoardTitle">
         <form id="nutsNewBoardForm">
           <h2 id="nutsNewBoardTitle">新建白板</h2>
@@ -9282,6 +9364,7 @@
       <div id="nutsCabinet">
         <button id="nutsCabinetHandle" class="nuts-tool-icon" type="button" aria-controls="nutsDrawerButtons" aria-expanded="false" hidden>
           <svg width="20" height="6" viewBox="0 0 20 6" fill="none" aria-hidden="true"><path d="M3 3h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <i class="nuts-dock-update" aria-hidden="true" hidden></i>
         </button>
         <section id="nutsDrawer" aria-labelledby="nutsDrawerHeading" hidden>
           <header><h2 id="nutsDrawerHeading"></h2><button id="nutsDrawerClose" type="button">×</button></header>
@@ -9673,6 +9756,7 @@
       <form>
         <h2 id="nutsDesignTitle"></h2>
         <label><span></span><input name="workTitle" required maxlength="160"></label>
+        <div class="nuts-picker-field" hidden><span id="nutsDesignFormatLabel"></span><div class="nuts-picker" id="nutsDesignFormat"></div></div>
         <div class="nuts-picker-field"><span id="nutsDesignSourceLabel"></span><div class="nuts-picker" id="nutsDesignSource"></div></div>
         <label><span></span><textarea name="goal" autofocus rows="4"></textarea></label>
         <p class="nuts-issue-muted"></p>
@@ -14321,6 +14405,9 @@
 
       async function confirmAppExitIfNeeded() {
         if (!nutsBoard.prepareCaptureExit()) return false;
+        for (const tab of appState.tabs) {
+          if (tab.noteEditor && !(await tab.noteEditor.canClose())) return false;
+        }
         if (appState.htmlExport) await closeHtmlExportCenter();
         if (globalThis.NutbookFormatting && !(await globalThis.NutbookFormatting.leave())) return false;
         const session = appState.htmlEditSession;
@@ -15287,11 +15374,20 @@
         return `${appState.localServerOrigin}/fs/${encodedPath}${query}`;
       }
 
-      function markdownToHtml(raw) {
-        const escaped = raw
+      function markdownToHtml(raw, inlineNodes = []) {
+        const escapeText = text => text
           .replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")
           .replace(/>/g, "&gt;");
+        // Insert only numeric slots. Draft text and URLs never become HTML.
+        let cursor = 0;
+        let escaped = "";
+        inlineNodes.forEach(({ position }, index) => {
+          escaped += escapeText(raw.slice(cursor, position.start.offset));
+          escaped += `<span data-review-inline="${index}"></span>`;
+          cursor = position.end.offset;
+        });
+        escaped += escapeText(raw.slice(cursor));
         return escaped
           .replace(/^### (.*)$/gm, "<h3>$1</h3>")
           .replace(/^## (.*)$/gm, "<h2>$1</h2>")
@@ -18969,16 +19065,26 @@
       }
 
       const designDialog = document.getElementById("nutsDesign");
-      const designPicker = window.NutbookNutsPicker("nutsDesignSource", "nutsDesignSourceLabel");
+      const designPicker = window.NutbookNutsPicker("nutsDesignSource", "nutsDesignSourceLabel", () => designSession?.refreshSource());
+      const designFormat = window.NutbookNutsPicker("nutsDesignFormat", "nutsDesignFormatLabel", () => designSession?.refreshFormat());
       let designSession;
       designDialog.addEventListener("cancel", event => {
         if (designSession?.saving) event.preventDefault();
       });
       designDialog.addEventListener("close", () => { if (!designDialog.open) designSession = null; });
 
+      async function deriveNutsIssue(id) {
+        const tab = getActiveTab(), board = nutsBoard.current();
+        const [issues, drafts] = await Promise.all([invoke("nuts_list"), invoke("nuts_drafts", { issueId: id })]);
+        if (tab !== getActiveTab() || board !== nutsBoard.current()) return;
+        const issue = issues.find(entry => entry.id === id);
+        if (!issue) throw new Error(nutsCopy("找不到该议题", "Issue not found"));
+        await openDesign(issue, drafts);
+      }
+
       async function openDesign(issue = null, drafts = []) {
         const tab = getActiveTab();
-        if (!tab || designDialog.open || (issue ? tab.nutsIssueId !== issue.id : tab.preview?.fileType !== "markdown")) return;
+        if (!tab || designDialog.open || (issue ? ![nutsBoardId, nutsManagementId].includes(tab.id) && tab.nutsIssueId !== issue.id : tab.preview?.fileType !== "markdown")) return;
         const session = designSession = { saving: false };
         const form = designDialog.querySelector("form");
         const [cancel, submit] = form.querySelectorAll("footer button");
@@ -18986,17 +19092,50 @@
         const title = form.elements.workTitle;
         const goal = form.elements.goal;
         const source = issue?.title || tab.item.fileName.replace(/\.(md|markdown)$/i, "");
-        const headline = issue ? nutsCopy("衍生 HTML 作品", "Create another HTML work") : nutsCopy("在 NUTS 中定制", "Design in NUTS");
+        const headline = issue ? nutsCopy("衍生议题", "Create a related issue") : nutsCopy("在 NUTS 中定制", "Design in NUTS");
         designDialog.querySelector("h2").textContent = headline;
-        form.querySelector("label span").textContent = nutsCopy("作品名称", "Title");
-        title.value = source.slice(0, 140) + (issue ? nutsCopy(" · 新作品", " · New work") : " · HTML");
+        form.querySelector("label span").textContent = nutsCopy("议题名称", "Issue title");
+        const formatLabel = document.getElementById("nutsDesignFormatLabel");
+        formatLabel.parentElement.hidden = !issue;
+        formatLabel.textContent = nutsCopy("输出格式", "Output format");
+        designFormat.setOptions([
+          { value: "markdown", label: "Markdown" }, { value: "html", label: "HTML" },
+        ], issue?.output_format === "html" ? "markdown" : "html");
         document.getElementById("nutsDesignSourceLabel").textContent = issue ? nutsCopy("使用素材", "Source") : nutsCopy("使用白板的规则和 Skill", "Board rules and Skills");
-        form.querySelector("label:last-of-type span").textContent = nutsCopy("想做成什么样？", "How should it look and work?");
+        form.querySelector("label:last-of-type span").textContent = nutsCopy("创作要求", "Instructions");
         goal.value = "";
-        goal.placeholder = nutsCopy("例如，做成可以切换参数的模型介绍，配色参考截图。", "For example, make the model interactive and use the screenshot’s palette.");
-        form.querySelector("p").textContent = nutsCopy("默认保留原文。需要改写时，请在目标里说明。下一步可粘贴截图和链接、拖入文件或引用资料库，再派给 Agent。", "The original wording is kept unless you request a rewrite. Add screenshots, links, files or library references in the new issue before assigning an Agent.");
-        cancel.title = cancel.textContent = t("actions.cancel");
-        submit.title = submit.textContent = nutsCopy("创建 HTML 议题", "Create HTML issue");
+        let suggestedTitle;
+        session.refreshFormat = () => {
+          const format = designFormat.selected.label;
+          const suffix = issue && / · (HTML|Markdown)(?: (\d{1,9}))?$/.exec(source);
+          if (suggestedTitle === undefined || title.value === suggestedTitle) {
+            const number = suffix && suffix[1] === format ? " " + (Number(suffix[2] || 1) + 1) : "";
+            suggestedTitle = source.slice(0, suffix ? Math.min(140, suffix.index) : 140) + " · " + format + number;
+            title.value = suggestedTitle;
+          }
+          const html = designFormat.value === "html";
+          goal.placeholder = html
+            ? nutsCopy("例如，做成交互演示，调整参数时实时更新图表。", "For example, create an interactive demo where charts update as parameters change.")
+            : nutsCopy("例如，改写成一篇面向新手的教程，按步骤说明。", "For example, rewrite this as a step-by-step tutorial for beginners.");
+          submit.textContent = nutsCopy(`创建 ${format} 议题`, `Create ${format} issue`);
+        };
+        session.refreshFormat();
+        function sourceText() {
+          if (!issue) return nutsCopy("当前 Markdown 文档的正文", "the current Markdown document");
+          if (designPicker.value === "materials") return nutsCopy("原议题的素材", "the original issue’s materials");
+          return designPicker.selected.label;
+        }
+        session.refreshSource = () => {
+          const source = sourceText();
+          const hint = issue && designPicker.value === "materials"
+            ? nutsCopy("沿用原议题的素材，不带入已有稿件。", "Use the original issue’s materials without its drafts.")
+            : nutsCopy(`只使用${source}。`, `Use only ${source}.`);
+          form.querySelector("p").textContent = hint + nutsCopy(
+            "如需改写，请在上方说明。创建议题后可粘贴截图和链接、拖入文件或引用资料库。",
+            " Request any rewrites above. After creating the issue, paste screenshots or links, drop files or add library references.");
+        };
+        form.querySelector("p").textContent = "";
+        cancel.textContent = t("actions.cancel");
         cancel.onclick = () => { if (!session.saving) designDialog.close(); };
         submit.disabled = true;
         status.textContent = "";
@@ -19007,12 +19146,15 @@
         try {
           const choices = issue ? [
             { value: "materials", label: nutsCopy("沿用议题素材", "Reuse issue materials") },
-            ...drafts.filter(d => !d.runtime_id).map(d => ({ value: String(d.version), label: nutsCopy(`第 ${d.version} 版 Markdown 正文`, `Markdown text · v${d.version}`) })),
+            ...drafts.map(d => ({ value: String(d.version), label: d.runtime_id
+              ? nutsCopy(`第 ${d.version} 版 HTML 静态正文`, `Static HTML text · v${d.version}`)
+              : nutsCopy(`第 ${d.version} 版 Markdown 正文`, `Markdown text · v${d.version}`) })),
           ] : (await invoke("nuts_boards", { language: nutsCopy("zh-CN", "en-US") })).map(b => ({ value: b.id, label: b.name }));
           if (!active()) return;
           if (!choices.length) throw new Error(nutsCopy("请先在 NUTS 创建白板。", "Create a board in NUTS first."));
           const initial = issue ? "materials" : nutsBoard.current();
           designPicker.setOptions(choices, choices.some(c => c.value === initial) ? initial : choices[0].value, document.getElementById("nutsDesignSourceLabel").textContent);
+          session.refreshSource();
           submit.disabled = false;
         } catch (error) {
           if (active()) status.textContent = normalizeError(error);
@@ -19023,9 +19165,17 @@
           if (!active()) { designDialog.close(); return; }
           if (!title.value.trim()) { title.focus(); return; }
           const choice = designPicker.value;
-          const instruction = nutsCopy("制作离线 HTML。保留原文措辞、顺序和全部段落，除非用户明确要求改写或重组。", "Create offline HTML. Keep all original wording, order and paragraphs unless the user explicitly requests rewriting or restructuring.");
+          const outputFormat = designFormat.value;
+          const format = designFormat.selected.label;
+          const createdMessage = nutsCopy(`已创建 ${format} 议题，可在 NUTS 查看。`, `${format} issue created. Open NUTS to view it.`);
+          const source = sourceText();
+          const instruction = (outputFormat === "markdown"
+            ? nutsCopy("撰写 Markdown。", "Write Markdown. ")
+            : nutsCopy("制作离线 HTML。", "Create offline HTML. ")) + nutsCopy(
+              `以${source}为基础，除非用户明确要求改写或重组，否则保留其中的措辞、顺序和全部段落。`,
+              `Use ${source} as the basis. Keep its wording, order and paragraphs unless explicitly asked to rewrite or reorganize.`);
           const args = {
-            title: title.value.trim(), boardId: issue ? issue.board_id || "default" : choice,
+            outputFormat, title: title.value.trim(), boardId: issue ? issue.board_id || "default" : choice,
             goal: [instruction, goal.value.trim()].filter(Boolean).join("\n"),
             ...(issue ? { issueId: issue.id, version: choice === "materials" ? null : Number(choice) } : { itemId: tab.id }),
           };
@@ -19038,19 +19188,21 @@
             const id = await invoke("nuts_create_design", args);
             if (!active()) {
               if (designSession === session) designDialog.close();
-              showToast(nutsCopy("已创建 HTML 议题，可在 NUTS 查看。", "HTML issue created. Open NUTS to view it."));
+              showToast(createdMessage);
               return;
             }
             designDialog.close();
             if (!issue) closeMarkdownExportDialog();
             const created = (await invoke("nuts_list")).find(entry => entry.id === id);
             if (tab === getActiveTab() && created) await activateNutsTab(created);
-            else showToast(nutsCopy("已创建 HTML 议题，可在 NUTS 查看。", "HTML issue created. Open NUTS to view it."));
+            else showToast(createdMessage);
           } catch (error) {
             const message = normalizeError(error).includes("NUTS_SOURCE_CHANGED")
               ? nutsCopy("原文已变化，请重新打开文档后再试。", "The source changed. Reopen the document and try again.")
               : normalizeError(error).includes("NUTS_EMPTY_MATERIALS")
-                ? nutsCopy("请先添加议题素材，或选择一版 Markdown 正文。", "Add materials or choose a Markdown version first.")
+                ? nutsCopy("请先添加议题素材，或选择已有版本的正文。", "Add materials or choose an existing version first.")
+              : normalizeError(error).includes("NUTS_EMPTY_HTML_TEXT")
+                ? nutsCopy("该版本没有静态正文，请改用议题素材。", "This version has no static text. Choose issue materials instead.")
                 : normalizeError(error);
             if (active()) status.textContent = message;
             else showToast(message);
@@ -21734,6 +21886,7 @@
           }
         }
         if (closingTab?.closed) return true;
+        if (closingTab?.noteEditor && !(await closingTab.noteEditor.canClose())) return false;
         if (closingTab?.sourceMode === "external" && closingTab?.preview?.fileType === "markdown") {
           return closeExternalMarkdownTab(tabId, closingTab);
         }
@@ -21834,6 +21987,8 @@
             }
           }
         } else {
+          closingTab?.noteReader?.editor?.destroy();
+          if (closingTab) delete closingTab.noteReader;
           appState.tabs = appState.tabs.filter((tab) => tab.id !== tabId);
         }
         appState.markdownScrollByTab.delete(tabId);
@@ -24186,7 +24341,7 @@
                       <div class="content-meta">修改时间：${escapeHtml(formatTimestamp(detail.modifiedAt || tab.item.modifiedAt || ""))} · 修改后按 ⌘S 保存</div>`}
                     </div>
                   </div>
-                  ${review ? `<article class="markdown-preview nuts-review-document" tabindex="0">${markdownToHtml(markdownContent)}</article>` : !sourceMode
+                  ${review ? `<article class="markdown-preview nuts-review-document" tabindex="0"></article>` : !sourceMode
                     ? `<article class="markdown-preview">${tab.preview.html}</article><div id="milkdownEditorRoot" class="milkdown-editor-root"></div>`
                     : `<article class="markdown-preview">${tab.preview.html}</article>`}
                   ${sourceMode && appState.markdownEditorError
@@ -24202,16 +24357,16 @@
           `;
           const markdownCard = els.viewerBody.querySelector(".content-card");
           if (review) {
-            setupMarkdownOutline(markdownCard);
-            setupMarkdownCodeCopyButton(markdownCard);
             const { issue, draft } = review;
             void window.openNutbookNutsReview({
-              invoke, copy: nutsCopy, markdownToHtml, issueId: issue.id, version: draft.version,
+              invoke, copy: nutsCopy, markdownToHtml, openExternalMarkdownLink, issueId: issue.id, version: draft.version,
               markdown: draft.markdown, canEdit: issue.status === "review", issueState: issue,
               openVersion: next => openNutsReviewVersion(issue.id, next), onQueued: loadNutsIssues,
               documentView: { article: markdownCard.querySelector("article"), parent: els.viewerBody.parentElement,
                 cleanup: fn => { nutsDocumentReviewCleanup = fn; } }
             });
+            setupMarkdownOutline(markdownCard);
+            setupMarkdownCodeCopyButton(markdownCard);
             renderDocumentMoreMenu();
             scheduleRuntimeHostSync();
             return;
@@ -27961,12 +28116,11 @@
       nutsScheduleCopy.onclick = async () => {
         nutsScheduleCopy.disabled = true;
         try {
-          const [cli, directory] = await invoke("nuts_claim_setup");
-          const boardId = nutsManagementBoard;
-          const settings = JSON.stringify({ cli, NUTBOOK_APP_DATA_DIR: directory, boardId });
+          const code = await invoke("nuts_board_number", { boardId: nutsManagementBoard });
+          if (!/^BOARD-[0-9A-HJKMNP-TV-Z]{6}$/.test(code)) throw Error("INVALID_BOARD_CODE");
           await writeClipboardText(nutsCopy(
-            `请创建本地定时任务，按我指定的频率检查这块 NUTS 白板。每次用下方 CLI 与数据目录执行 nuts claim-task --board <boardId> --json，返回 null 即结束。kind 为 issue 时，按 task.output_format 交付 Markdown（默认）或完整离线 HTML（CSS 和普通 JS 可内联或与图片放在同目录 assets/，修订时参考 previous_files），保留素材和批注要求，用 nuts submit <issueId> <token> <稿件路径> --json 交稿。kind 为 retrospective 时，有 prepared_proposal 就原样重试；否则只依据已采纳稿件与实际批注，提炼一条可复用改进。提案 JSON 用 {"reason":"依据","change":{"target":"skill","skill_id":"实际 Skill ID","instruction":"一条规则"}}，白板偏好用 target "rules" 且省略 skill_id，缺少依据或改动已覆盖时用 "change":null。用 nuts finish-retro <id> <token> <提案路径> --json 完成。每次最多处理一条，只有已更新、写回冲突或真实失败需要汇报。设置：${settings}`,
-            `Create a local automation to check this NUTS board at my specified frequency. Run nuts claim-task --board <boardId> --json using the CLI and data directory below. Stop on null. For kind issue, follow task.output_format (default markdown, or html for complete offline HTML with inline or local CSS and classic JS, local files under assets/, prior code in previous_files), use the supplied materials and feedback and run nuts submit <issueId> <token> <draft path> --json. For kind retrospective, retry prepared_proposal unchanged if present. Otherwise derive one reusable improvement from the accepted draft and explicit feedback. Write JSON {"reason":"evidence","change":{"target":"skill","skill_id":"captured Skill ID","instruction":"one rule"}}. For a board preference use target "rules" and omit skill_id. Use "change":null when evidence is missing or the rule already exists. Run nuts finish-retro <id> <token> <proposal path> --json. Process at most one task per run and report applied changes, conflicts, or failures. Settings: ${settings}`));
+            `请用 nuts Skill 解析白板码 ${code}，无法核实时请停止。创建本地定时任务，按我指定的频率执行 nuts claim-task --board <boardId> --json，返回 null 即结束。kind 为 issue 时，按 task.output_format 交付 Markdown（默认）或完整离线 HTML（CSS 和普通 JS 可内联或与图片放在同目录 assets/，修订时参考 previous_files），保留素材和批注要求，用 nuts submit <issueId> <token> <稿件路径> --json 交稿。kind 为 retrospective 时，有 prepared_proposal 就原样重试；否则只依据已采纳稿件与实际批注，提炼一条可复用改进。提案 JSON 用 {"reason":"依据","change":{"target":"skill","skill_id":"实际 Skill ID","instruction":"一条规则"}}，白板偏好用 target "rules" 且省略 skill_id，缺少依据或改动已覆盖时用 "change":null。用 nuts finish-retro <id> <token> <提案路径> --json 完成。每次最多处理一条，只有已更新、写回冲突或真实失败需要汇报。`,
+            `Use the nuts Skill to resolve board ${code}. Stop if unavailable. Create a local automation to check this board at my specified frequency. Run nuts claim-task --board <boardId> --json. Stop on null. For kind issue, follow task.output_format (default markdown, or html for complete offline HTML with inline or local CSS and classic JS, local files under assets/, prior code in previous_files), use the supplied materials and feedback and run nuts submit <issueId> <token> <draft path> --json. For kind retrospective, retry prepared_proposal unchanged if present. Otherwise derive one reusable improvement from the accepted draft and explicit feedback. Write JSON {"reason":"evidence","change":{"target":"skill","skill_id":"captured Skill ID","instruction":"one rule"}}. For a board preference use target "rules" and omit skill_id. Use "change":null when evidence is missing or the rule already exists. Run nuts finish-retro <id> <token> <proposal path> --json. Process at most one task per run and report applied changes, conflicts, or failures.`));
           nutsManagementMessage.textContent = nutsCopy("已复制。粘贴到 Codex 并指定检查频率。", "Copied. Paste into Codex and specify the frequency.");
         } catch (error) { nutsManagementMessage.textContent = normalizeError(error); }
         finally { nutsScheduleCopy.disabled = false; }
@@ -27977,7 +28131,7 @@
       const nutsLocalSchedule = nutsManagement.querySelector(".nuts-local-schedule");
       const nutsLocalScheduleStatus = nutsManagement.querySelector("[data-local-schedule-status]");
       let nutsLocalScheduleState, nutsLocalScheduleRequest = 0, nutsLocalScheduleEventCount = 0;
-      const scheduleProviderName = provider => provider === "codex" ? "Codex" : "WorkBuddy";
+      const scheduleProviderName = provider => nutsAgent.providers.find(entry => entry.value === provider)?.label || provider;
       const showLocalSchedule = () => appState.isTauri && /Mac/i.test(navigator.platform)
         && nutsManagementScope.getAttribute("aria-pressed") !== "true"
         && nutsManagementArchive.getAttribute("aria-pressed") !== "true";
@@ -28010,33 +28164,38 @@
         paintLocalSchedule();
         return state;
       }
-      function reportLocalScheduleError(error) {
+      function localScheduleError(error) {
         const text = normalizeError(error);
-        nutsManagementMessage.textContent = text.includes("NUTS_SCHEDULE_QUEUE_CHANGED")
+        return text.includes("NUTS_SCHEDULE_QUEUE_CHANGED")
           ? nutsCopy("待领取数量已变化，请重新确认。", "The number of open issues changed. Confirm again.")
           : text.includes("NUTS_SCHEDULE_AGENT_UNAVAILABLE") ? nutsCopy("请先连接这个 Agent。", "Connect this Agent first.")
             : text.includes("NUTS_SCHEDULE_RUNNING") ? nutsCopy("请等当前任务结束再启用。", "Wait for the current task to finish before enabling.")
               : text;
       }
+      function reportLocalScheduleError(error) {
+        nutsManagementMessage.textContent = localScheduleError(error);
+      }
+      async function changeLocalSchedule(boardId, provider, { confirmForBoard, expectedCount = null }) {
+        if (provider && confirmForBoard) {
+          const current = await invoke("nuts_local_schedule_status", { boardId });
+          if (!confirmForBoard()) return;
+          expectedCount = current.open_count;
+          const confirmed = await appConfirm({
+            title: nutsCopy("启用自动派发？", "Turn on automatic dispatch?"),
+            message: nutsCopy(
+              `当前白板有 ${expectedCount} 个开放议题。NUTBOOK 运行时，已有和之后开放的议题都会派给 ${scheduleProviderName(provider)}。`,
+              `This board has ${expectedCount} open issues. While NUTBOOK is running, current and future open issues will be assigned to ${scheduleProviderName(provider)}.`),
+            confirmText: nutsCopy("启用", "Turn on"),
+          });
+          if (!confirmed || !confirmForBoard()) return;
+        }
+        await invoke("nuts_set_local_schedule", { boardId, provider, expectedCount });
+      }
       async function setLocalSchedule(boardId, provider) {
         nutsLocalSchedule.disabled = true;
         nutsManagementMessage.textContent = "";
         try {
-          let expectedCount = null;
-          if (provider) {
-            const current = await invoke("nuts_local_schedule_status", { boardId });
-            if (boardId !== nutsManagementBoard || !showLocalSchedule()) return;
-            expectedCount = current.open_count;
-            const confirmed = await appConfirm({
-              title: nutsCopy("启用自动派发？", "Turn on automatic dispatch?"),
-              message: nutsCopy(
-                `当前白板有 ${expectedCount} 个开放议题。NUTBOOK 运行时，已有和之后开放的议题都会派给 ${scheduleProviderName(provider)}。`,
-                `This board has ${expectedCount} open issues. While NUTBOOK is running, current and future open issues will be assigned to ${scheduleProviderName(provider)}.`),
-              confirmText: nutsCopy("启用", "Turn on"),
-            });
-            if (!confirmed) return;
-          }
-          await invoke("nuts_set_local_schedule", { boardId, provider, expectedCount });
+          await changeLocalSchedule(boardId, provider, { confirmForBoard: () => boardId === nutsManagementBoard && showLocalSchedule() });
         } catch (error) { reportLocalScheduleError(error); }
         finally {
           nutsLocalSchedule.disabled = false;
@@ -28057,6 +28216,14 @@
         } catch (error) { reportLocalScheduleError(error); }
       };
       function onLocalScheduleEvent({ payload }) {
+        if (payload.type === "research") {
+          if (nutsBoard.current() === payload.board_id && appState.activeTabId === nutsBoardId) {
+            nutsBoard.refreshWatch();
+            void loadNutsIssues();
+          }
+          return;
+        }
+        if (payload.board_id === nutsBoard.current() && appState.activeTabId === nutsBoardId) nutsBoard.refreshWatch();
         nutsLocalScheduleEventCount += 1;
         if (!nutsAgent.updateScheduled(payload)) return;
         if (payload.board_id === nutsManagementBoard && appState.activeTabId === nutsManagementId) {
@@ -28452,6 +28619,8 @@
         send: '<path d="m3 3 14 7-14 7 3-7zM6 10h11"/>',
         close: '<path d="m5 5 10 10M15 5 5 15"/>',
         reopen: '<path d="M17 8a7 7 0 1 0 .3 4"/><path d="M17 3v5h-5"/>',
+        saveNote: '<path d="m3 10 4 4L17 4"/>',
+        derive: '<path d="M5 7v6m0 0c0-4 10-2 10-6M7 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM7 15a2 2 0 1 1-4 0 2 2 0 1 1 4 0ZM17 5a2 2 0 1 1-4 0 2 2 0 1 1 4 0Z"/>',
         revise: '<path d="m4 13 9-9a1.4 1.4 0 0 1 2 0l1 1a1.4 1.4 0 0 1 0 2l-9 9-4 1 1-4ZM11.8 5.2l3 3"/>',
         reassign: '<path d="M13.5 9V7.5a2 2 0 0 0-2-2h-7a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2H8M8.5 2.5v3M.5 9v3M4.5 17.5v-2"/><circle cx="6" cy="9.5" r=".65"/><circle cx="10.5" cy="9.5" r=".65"/><path d="m14.7 10.8.5 1 1.2.3.9-.4.9 1.5-.7.8v1.1l.7.8-.9 1.5-.9-.4-1.2.3-.5 1h-1.7l-.5-1-1.1-.3-.9.4-.9-1.5.7-.8v-1.1l-.7-.8.9-1.5.9.4 1.1-.3.5-1z"/><circle cx="13.9" cy="14.5" r="1.2"/>',
         review: '<path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5Z"/><circle cx="10" cy="10" r="2"/>',
@@ -28617,7 +28786,7 @@
           row.append(button);
         }
         if (extra) row.append(extra);
-        row.append(nutsMaterialRemoveButton(onRemove));
+        if (onRemove) row.append(nutsMaterialRemoveButton(onRemove));
         return row;
       }
 
@@ -28635,7 +28804,8 @@
       async function openNutsMaterial(card, boardId, issueId = null) {
         if (card.kind === "note") {
           const returnIssueId = issueId && getActiveTab()?.nutsIssueId === issueId ? issueId : null;
-          return activateNutsTab(null, false, null, { ...card, boardId, returnIssueId });
+          const returnCandidateId = getActiveTab()?.nutsCandidateId;
+          return activateNutsTab(null, false, null, { ...card, boardId, returnIssueId, returnCandidateId });
         }
         const epoch = nutsEpoch;
         const command = card.kind === "markdown" ? "nuts_open_markdown_material" : "nuts_open_system_material";
@@ -28660,20 +28830,22 @@
         }
       }
 
-      function renderNutsInputs(container, entries, issueId, boardId, canEditNotes) {
+      function renderNutsInputs(container, entries, issueId, boardId, canEditNotes, preview = false) {
         for (const card of entries) {
-          const remove = () => nutsBoard.confirmRemoval(boardId, [card.id], issueId);
+          const remove = preview ? null : () => nutsBoard.confirmRemoval(boardId, [card.id], issueId);
           if (card.kind === "note") {
             const note = document.createElement("div");
             note.className = "nuts-issue-note";
-            note.dataset.nutsNoteId = card.id;
-            const open = document.createElement("button");
-            open.type = "button";
+            if (card.id) note.dataset.nutsNoteId = card.id;
+            const readable = !preview || (card.id && !card.unavailable);
+            const open = document.createElement(readable ? "button" : "div");
             open.className = "nuts-issue-note-open";
-            open.dataset.nutsMaterialAction = "open";
-            const openLabel = nutsCopy(`打开灵感全文 · ${card.title}`, `Read full idea · ${card.title}`);
-            open.setAttribute("aria-label", openLabel);
-            wireNutsMaterialOpen(open, () => openNutsMaterial(card, boardId, issueId));
+            if (readable) {
+              open.type = "button";
+              open.dataset.nutsMaterialAction = "open";
+              open.setAttribute("aria-label", nutsCopy(`打开灵感全文 · ${card.title}`, `Read full idea · ${card.title}`));
+              wireNutsMaterialOpen(open, () => openNutsMaterial(card, boardId, issueId));
+            }
             const label = document.createElement("span");
             label.className = "nuts-note-label";
             label.textContent = nutsCopy("灵感", "NUT");
@@ -28696,23 +28868,23 @@
               edit.onclick = event => nutsBoard.editNote({ ...card, excerpt: card.body }, boardId, edit, event.detail === 0);
               note.append(edit);
             }
-            note.append(nutsMaterialRemoveButton(remove));
+            if (remove) note.append(nutsMaterialRemoveButton(remove));
             container.append(note);
             continue;
           }
           const link = card.kind === "link";
           const image = ["png", "jpg", "jpeg", "gif", "webp"].includes(card.kind);
           const systemFile = isNutsSystemMaterial(card);
-          const action = link ? () => invoke("open_external_url_command", { payload: { url: card.body } })
+          const action = card.unavailable ? undefined : link ? () => invoke("open_external_url_command", { payload: { url: card.body } })
             .catch(error => { nutsMessage.textContent = normalizeError(error); })
             : card.kind === "markdown" || systemFile || image ? () => openNutsMaterial(card, boardId, issueId) : undefined;
           const file = nutsIssueFile(card.title, link ? nutsCopy("链接", "Link") : card.kind.toUpperCase(), card.kind, action, card.body);
-          const usage = link ? nutsBoard.links.issueButton(card, boardId, issueId, file, setNutsIssueIcon)
+          const usage = preview ? null : link ? nutsBoard.links.issueButton(card, boardId, issueId, file, setNutsIssueIcon)
             : image ? nutsImageUsageButton(card, boardId, issueId) : null;
           const openLabel = image ? nutsCopy("打开图片", "Open image")
             : systemFile ? nutsCopy("用系统默认应用打开", "Open in the default app")
               : card.kind === "markdown" ? nutsCopy("打开 Markdown", "Open Markdown") : undefined;
-          const copyImage = image ? () => copyNutsMaterialImage(card, boardId, issueId) : null;
+          const copyImage = image && !preview ? () => copyNutsMaterialImage(card, boardId, issueId) : null;
           container.append(nutsMaterialRow(file, remove, usage, action, openLabel, copyImage));
         }
       }
@@ -29086,7 +29258,9 @@
       const nutsBoard = window.NutbookNutsBoard({
         invoke, copy: nutsCopy, writeClipboardText, confirm: appConfirm, notify: showToast,
         report: error => { (nutsBoardPage.hidden ? nutsMessage : nutsBoardMessage).textContent = normalizeError(error); },
-        refreshIssues: openNutsIssue,
+        refreshIssues: openNutsIssue, deriveIssue: deriveNutsIssue,
+        changeLocalSchedule, localScheduleError,
+        dutyProviders: nutsAgent.providers.map(({ value, label }) => ({ value, label, icon: NBSKILL_AGENT_ICONS[value] })),
         refreshInbox: loadNutsIssues,
         deleteIssue: async id => {
           const issue = (await invoke("nuts_list")).find(entry => entry.id === id);
@@ -29144,8 +29318,9 @@
       const nutsCandidateReader = window.createNutsCandidateReader({
         invoke, copy: nutsCopy,
         isActive: tab => getActiveTab()?.id === tab.id,
-        async back(tab) {
+        async back(tab, consumed = false) {
           await activateNutsTab();
+          if (consumed && appState.activeTabId === nutsBoardId) await closeOpenTab(tab.id);
           await nutsBoard.switchBoard(tab.nutsCandidateBoard);
           await loadNutsIssues();
           nutsDrawers.openInbox();
@@ -29157,14 +29332,35 @@
         },
         renderMarkdown: markdownToHtml,
         setIcon: setNutsIssueIcon,
+        renderMaterials(section, cards, boardId) {
+          const list = document.createElement("div");
+          list.className = "nuts-material-list";
+          renderNutsInputs(list, cards, null, boardId, false, true);
+          section.append(list);
+        },
         createIssue: (entry, destination) => nutsBoard.createCandidateIssue(entry, destination),
+        async decideSuggestion(tab, delivery, accept) {
+          const boardId = tab.nutsCandidateBoard;
+          const ids = delivery.materials.map(card => card.id);
+          const positions = accept ? nutsBoard.suggestionPositions(ids, boardId) : [];
+          return invoke("nuts_decide_board_suggestion", { boardId, id: delivery.id, accept, positions });
+        },
+        async showCreated(tab, issueId, consumed) {
+          await activateNutsTab();
+          if (appState.activeTabId !== nutsBoardId) return;
+          await nutsBoard.switchBoard(tab.nutsCandidateBoard);
+          if (consumed) await closeOpenTab(tab.id);
+          await nutsBoard.reload();
+          await loadNutsIssues();
+          nutsBoard.locateCreated(issueId);
+        },
         openIssue: openNutsIssue,
         async copyClaim(tab, candidateId) {
-          const [cli, directory] = await invoke("nuts_claim_setup");
-          const settings = JSON.stringify({ cli, NUTBOOK_APP_DATA_DIR: directory, boardId: tab.nutsCandidateBoard, candidateId });
+          const code = await invoke("nuts_board_number", { boardId: tab.nutsCandidateBoard });
+          if (!/^BOARD-[0-9A-HJKMNP-TV-Z]{6}$/.test(code)) throw Error("INVALID_BOARD_CODE");
           await writeClipboardText(nutsCopy(
-            `请用 nuts Skill 领取这条候选的补充反馈并交回原候选。使用下方 CLI 和数据目录，执行 nuts claim-candidate <boardId> <candidateId> --json，按反馈修订后用 nuts submit-candidate 补交。设置：${settings}`,
-            `Use the nuts Skill to claim feedback and revise this candidate in place. Use the CLI and data directory below. Run nuts claim-candidate <boardId> <candidateId> --json and return the revision with nuts submit-candidate. Settings: ${settings}`));
+            `请用 nuts Skill 解析白板码 ${code}，领取候选 ${candidateId} 的补充反馈。执行 nuts claim-candidate，按反馈修订后用 nuts submit-candidate 补交。无法解析白板码时请停止。`,
+            `Use the nuts Skill to resolve board ${code}. Use nuts claim-candidate for candidate ${candidateId}, revise it and submit with nuts submit-candidate. Stop if the board code cannot be resolved.`));
           showToast(nutsCopy("已复制候选领取指令。", "Candidate claim instructions copied."));
         },
       });
@@ -29340,6 +29536,145 @@
         }
       }
 
+      // A note owns one Markdown view. Switching modes changes editability only.
+      async function mountNutsNote(tab, root, markdown) {
+        const reader = { root };
+        tab.noteReader = reader;
+        try {
+          const api = await loadMarkdownEditorApi();
+          if (tab.noteReader !== reader) return;
+          const editor = await api.create({
+            root, markdown, language: appState.language, isolateImages: true,
+            onChange: value => reader.changed?.(value),
+          });
+          if (tab.noteReader !== reader) { editor.destroy(); return; }
+          reader.editor = editor;
+          await editor.lockEditing();
+          reader.input = root.querySelector(".ProseMirror");
+          reader.read = () => editor.getMarkdown();
+          reader.lock = () => editor.lockEditing();
+          reader.unlock = () => editor.unlockEditing();
+        } catch (error) {
+          if (tab.noteReader !== reader) return;
+          console.warn("Note Markdown editor unavailable", error);
+          reader.editor?.destroy();
+          delete reader.editor;
+          const source = document.createElement("textarea");
+          source.value = markdown;
+          source.readOnly = true;
+          source.className = "nuts-note-source";
+          root.replaceChildren(source);
+          reader.input = source;
+          reader.read = () => source.value;
+          reader.lock = () => source.readOnly = true;
+          reader.unlock = () => { source.readOnly = false; };
+        }
+      }
+
+      function editNutsReader(tab, card, boardId, keyboard) {
+        if (tab.noteEditor || tab !== getActiveTab()) return;
+        const page = document.getElementById("nutsCandidatePage");
+        const reader = tab.noteReader;
+        if (!reader?.input || !page.contains(reader.root)) return;
+        const { root, input, read } = reader;
+        const article = root.closest("article");
+        const toolbar = article.querySelector(".nuts-issue-toolbar");
+        toolbar.innerHTML = `<button type="button"></button><span class="nuts-note-action-message" role="status"></span><button type="button"></button>`;
+        const [cancel, save] = toolbar.querySelectorAll("button"), message = toolbar.querySelector("span");
+        const baseline = read();
+        const dirty = () => read() !== baseline;
+        let composing = false, pending = false, confirming = false, error = "";
+        function sync(value = read()) {
+          save.disabled = pending || composing || (value !== baseline && !value.trim());
+          cancel.disabled = pending || composing;
+        }
+        reader.changed = sync;
+        reader.unlock();
+        root.dataset.editing = "";
+        delete page.dataset.noteSnapshot;
+        function show() {
+          cancel.classList.add("nuts-issue-back");
+          setNutsIssueIcon(cancel, "back", t("actions.cancel"));
+          setNutsIssueIcon(save, "saveNote", nutsCopy("完成编辑", "Done editing"));
+          input.setAttribute("aria-label", nutsCopy("编辑灵感", "Edit idea"));
+          message.textContent = pending ? nutsCopy("正在保存…", "Saving…")
+            : error.includes("NUT_NOTE_CHANGED") ? nutsCopy("灵感已在别处更改或移走。请保留这次输入，再重新打开灵感。", "This idea changed or moved elsewhere. Keep your text and reopen the idea.")
+            : error.includes("NUT_NOTE_ISSUE_SOURCE_CHANGED") ? nutsCopy("无法定位议题里的原素材。你的修改仍在编辑框里。", "The original issue material could not be located. Your changes are still in the editor.")
+            : error;
+          sync();
+          if (page.firstChild !== article) {
+            delete page.dataset.noteSnapshot;
+            page.replaceChildren(article);
+            input.focus({ preventScroll: true });
+          }
+        }
+        async function finish() {
+          delete tab.noteEditor;
+          reader.editor?.destroy();
+          delete tab.noteReader;
+          if (getActiveTab() !== tab) return;
+          nutsEpoch++;
+          await loadNutsIssues();
+          if (getActiveTab() !== tab || tab.noteEditor) return;
+          if (keyboard) page.querySelector("[data-nuts-note-edit]")?.focus({ preventScroll: true });
+          else nutsBoard.dismissNoteTooltip();
+        }
+        async function persist() {
+          if (pending || composing) return false;
+          const value = read();
+          if (value === baseline) {
+            await finish();
+            return true;
+          }
+          if (!value.trim()) return false;
+          pending = true;
+          if (!await reader.lock()) { pending = false; sync(); return false; }
+          error = "";
+          if (getActiveTab() === tab) show();
+          try {
+            await invoke("nuts_update_note", { id: card.id, boardId, expected: card.excerpt, markdown: read() });
+          } catch (e) {
+            pending = false;
+            reader.unlock();
+            error = normalizeError(e);
+            if (getActiveTab() === tab) { show(); input.focus(); }
+            else showToast(error);
+            return false;
+          }
+          await finish();
+          return true;
+        }
+        async function canClose() {
+          if (pending || composing || confirming) return false;
+          if (!dirty()) return true;
+          confirming = true;
+          try {
+            const choice = await confirmMarkdownUnsavedClose(tab.item.fileName);
+            if (choice === "continue") { if (getActiveTab() === tab) input.focus(); return false; }
+            if (choice === "save" && !read().trim()) {
+              showToast(nutsCopy("灵感不能为空。请填写内容或取消修改。", "Enter an idea or cancel your changes."));
+              return false;
+            }
+            return choice === "save" ? persist() : true;
+          } finally { confirming = false; }
+        }
+        input.addEventListener("compositionstart", () => { composing = true; save.disabled = cancel.disabled = true; });
+        input.addEventListener("compositionend", () => { composing = false; sync(); });
+        if (!reader.editor) input.oninput = () => sync();
+        input.addEventListener("keydown", event => {
+          if (event.defaultPrevented || composing || event.isComposing || event.keyCode === 229) return;
+          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); cancel.click(); }
+          if ((event.metaKey || event.ctrlKey) && (event.key === "Enter" || event.key.toLowerCase() === "s")) {
+            event.preventDefault(); event.stopPropagation(); void persist();
+          }
+        }, true);
+        cancel.onclick = finish;
+        save.onclick = persist;
+        tab.noteEditor = { show, canClose };
+        show();
+        input.focus({ preventScroll: true });
+      }
+
       async function loadNutsIssues() {
         const epoch = nutsEpoch;
         if (nutsRefreshRequest === epoch) return;
@@ -29365,8 +29700,10 @@
             return;
           }
           if (active.preview?.fileType === "nuts-note") {
+            if (active.noteEditor) return active.noteEditor.show();
             const note = active.nutsNote;
             const returnIssue = issues.find(issue => issue.id === note.returnIssueId);
+            const returnCandidate = note.returnCandidateId && getOpenTab("nuts:candidate:" + note.returnCandidateId);
             let card;
             if (returnIssue) {
               const context = await invoke("nuts_issue_context", { issueId: returnIssue.id, language: nutsCopy("zh-CN", "en-US") });
@@ -29377,10 +29714,10 @@
               card = cards.find(entry => entry.id === note.id);
             }
             if (epoch !== nutsEpoch || getActiveTab()?.id !== active.id) return;
+            if (active.noteEditor) return;
             const page = document.getElementById("nutsCandidatePage");
             const snapshot = JSON.stringify([note.id, note.capture, note.boardId, returnIssue?.id, returnIssue?.archived_at, card?.title, card?.excerpt, nutsCopy("zh", "en")]);
-            if (page.dataset.noteSnapshot === snapshot && page.firstChild) return;
-            page.dataset.noteSnapshot = snapshot;
+            if (page.dataset.noteSnapshot === snapshot && page.firstChild && (!active.noteReader || page.contains(active.noteReader.root))) return;
             if (card && active.item.fileName !== card.title) {
               active.item.fileName = card.title;
               renderTabs();
@@ -29393,9 +29730,10 @@
             const back = document.createElement("button");
             back.type = "button";
             back.className = "nuts-issue-back";
-            setNutsIssueIcon(back, "back", returnIssue ? nutsCopy("返回议题", "Back to issue")
+            setNutsIssueIcon(back, "back", returnCandidate ? nutsCopy("返回议题建议", "Back to suggestion") : returnIssue ? nutsCopy("返回议题", "Back to issue")
               : note.capture ? nutsCopy("返回收件箱", "Back to inbox") : nutsCopy("返回白板", "Back to board"));
             back.onclick = async () => {
+              if (returnCandidate) return activateNutsTab(null, false, { id: note.returnCandidateId, title: returnCandidate.item.fileName });
               if (returnIssue) {
                 await activateNutsTab(returnIssue);
                 if (getActiveTab()?.nutsIssueId === returnIssue.id) {
@@ -29415,7 +29753,7 @@
               edit.type = "button";
               edit.dataset.nutsNoteEdit = "";
               setNutsIssueIcon(edit, "revise", nutsCopy("编辑灵感", "Edit idea"));
-              edit.onclick = event => nutsBoard.editNote(card, note.capture ? null : note.boardId, edit, event.detail === 0);
+              edit.onclick = event => editNutsReader(active, card, note.capture ? null : note.boardId, event.detail === 0);
               toolbar.append(edit);
             }
             if (note.capture && card) {
@@ -29442,9 +29780,17 @@
             }
             const body = document.createElement("div");
             body.className = "nuts-issue-section nuts-candidate-body";
-            if (card) body.innerHTML = markdownToHtml(card.excerpt);
+            active.noteReader?.editor?.destroy();
+            delete active.noteReader;
+            if (edit) {
+              body.className = "milkdown-editor-root nuts-note-markdown";
+              body.dataset.i18nSkip = "";
+              await mountNutsNote(active, body, card.excerpt);
+              if (active.noteReader?.root !== body || getActiveTab() !== active) return;
+            } else if (card) body.innerHTML = markdownToHtml(card.excerpt);
             else body.textContent = nutsCopy("这条 NUT 已被移除。", "This NUT has been removed.");
             article.append(toolbar, body);
+            page.dataset.noteSnapshot = snapshot;
             page.replaceChildren(article);
             if (restoreEditFocus) edit?.focus({ preventScroll: true });
             return;
@@ -29613,15 +29959,14 @@
               invoke("nuts_issue_context", { issueId: issue.id, language: nutsCopy("zh-CN", "en-US") }),
             ]);
             if (epoch !== nutsEpoch) return;
-            let derive = header.querySelector("[data-derive-html]");
+            let derive = actions.querySelector("[data-derive-issue]");
             if (!derive) {
               derive = document.createElement("button");
               derive.type = "button";
-              derive.dataset.deriveHtml = "";
-              derive.className = "button button-secondary";
-              header.append(derive);
+              derive.dataset.deriveIssue = "";
+              actions.append(derive);
             }
-            derive.textContent = derive.title = nutsCopy("衍生 HTML 作品", "Create another HTML work");
+            setNutsIssueIcon(derive, "derive", nutsCopy("衍生议题", "Create a related issue"));
             derive.onclick = () => openDesign(issue, drafts);
             agentPane.hidden = drafts.length === 0;
             if (issue.status === "open" && drafts.length) {
@@ -30093,6 +30438,9 @@
         const tag = active?.tagName;
         const isFormField = tag === "INPUT" || tag === "TEXTAREA" || active?.isContentEditable;
         const tab = getActiveTab();
+        if (tab?.noteEditor && tab.noteReader?.editor && active === tab.noteReader.input) {
+          return tab.noteReader.editor[action]();
+        }
         const markdownEditor = appState.activeMarkdownEditor;
         const isMarkdownTab =
           tab?.preview?.fileType === "markdown" &&
@@ -30226,6 +30574,7 @@
                 const issue = nutsManagementIssues.find(entry => entry.id === issueId);
                 if (issue) await activateNutsTab(issue);
               }
+              if (action === "nuts-derive-issue" && issueId) await deriveNutsIssue(issueId);
               if (action === "nuts-search-issues") nutsManagementSearch.focus();
               if (action === "nuts-toggle-issue-archive" && archive === (nutsManagementArchive.getAttribute("aria-pressed") === "true")) {
                 nutsManagementArchive.click();

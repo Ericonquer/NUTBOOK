@@ -20,6 +20,7 @@ var NutbookDocumentTitle = (() => {
   // src/markdown-document-title.js
   var markdown_document_title_exports = {};
   __export(markdown_document_title_exports, {
+    fromMarkdown: () => fromMarkdown,
     headingDisplayText: () => headingDisplayText,
     inlineDisplayText: () => inlineDisplayText,
     parseDocumentTitle: () => parseDocumentTitle,

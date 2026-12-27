@@ -1,4 +1,4 @@
-window.createNutsCandidateReader = function ({ invoke, copy, isActive, back, locate, renderMarkdown, setIcon, createIssue, openIssue, copyClaim }) {
+window.createNutsCandidateReader = function ({ invoke, copy, isActive, back, locate, renderMarkdown, renderMaterials, setIcon, createIssue, openIssue, copyClaim, decideSuggestion, showCreated }) {
   const page = document.getElementById("nutsCandidatePage");
   let generation = 0;
   let readSequence = 0;
@@ -203,6 +203,13 @@ window.createNutsCandidateReader = function ({ invoke, copy, isActive, back, loc
       }
       const next = JSON.stringify([copy("zh-CN", "en-US"), delivery]);
       if (signature === next) return;
+      // Only hydrate previews when the delivery changes, not on every status poll.
+      const cards = new Map();
+      if (delivery.materials && !delivery.stale) {
+        const rows = await invoke("nuts_board_cards", { boardId: tab.nutsCandidateBoard });
+        if (!active() || read !== readSequence || busy) return;
+        for (const card of rows) if (!card.issue_id) cards.set(card.id, card);
+      }
       const previousScroll = currentId === delivery.id ? page.scrollTop : scroll.get(delivery.id) || 0;
       currentId = delivery.id;
       signature = next;
@@ -217,7 +224,11 @@ window.createNutsCandidateReader = function ({ invoke, copy, isActive, back, loc
         const node = document.createElement("button");
         node.type = "button";
         node.dataset.candidateAction = action;
-        setIcon(node, icon, label);
+        if (icon) setIcon(node, icon, label);
+        else {
+          node.className = "nuts-skills-action-button";
+          node.textContent = label;
+        }
         node.onclick = async () => {
           if (busy) return;
           const topicId = node.closest("[data-candidate-id]")?.dataset.candidateId;
@@ -225,7 +236,11 @@ window.createNutsCandidateReader = function ({ invoke, copy, isActive, back, loc
           busy = true;
           for (const control of page.querySelectorAll("button")) control.disabled = true;
           try { await run(); }
-          catch (error) { if (active()) message.textContent = String(error); }
+          catch (error) {
+            if (active()) message.textContent = String(error).includes("NUTS_SUGGESTION_CHANGED")
+              ? copy("关联卡片已变化，请返回收件箱查看。", "Linked cards changed. Return to the Inbox.")
+              : String(error);
+          }
           finally {
             if (active()) {
               busy = false;
@@ -255,8 +270,57 @@ window.createNutsCandidateReader = function ({ invoke, copy, isActive, back, loc
       header.append(title, provenance);
       const summary = document.createElement("div");
       summary.className = "nuts-issue-section nuts-candidate-body";
-      summary.innerHTML = renderMarkdown(delivery.summary);
+      if (!delivery.materials) summary.innerHTML = renderMarkdown(delivery.summary);
       content.append(toolbar, header, summary);
+      function confirmIssue(container, create) {
+        const footer = document.createElement("div");
+        footer.className = "nuts-suggestion-actions";
+        button(footer, null, copy("确认建立议题", "Confirm and create issue"), "confirm-issue", async () => {
+          const id = await create();
+          if (id && active()) await showCreated(tab, id, Boolean(delivery.materials));
+        });
+        container.append(footer);
+        return footer;
+      }
+      if (delivery.materials) {
+        provenance.textContent = copy("来自白板 · 议题提案", "From this board · Issue proposal");
+        function proposalPart(heading, text) {
+          const h = document.createElement("h2");
+          h.textContent = heading;
+          const body = document.createElement("p");
+          body.textContent = text;
+          summary.append(h, body);
+        }
+        if (delivery.rationale) proposalPart(copy("为什么放在一起", "Why these materials belong together"), delivery.rationale);
+        proposalPart(copy("准备讨论什么", "What to discuss"), delivery.summary);
+        const section = document.createElement("section");
+        section.className = "nuts-issue-section";
+        const label = document.createElement("h2");
+        label.textContent = copy("将归入议题的素材", "Materials to include");
+        section.append(label);
+        const materials = delivery.materials.map(item => {
+          const card = cards.get(item.id);
+          return card ? { ...card, body: card.url || card.excerpt } : { ...item, unavailable: true };
+        });
+        renderMaterials(section, materials, tab.nutsCandidateBoard);
+        content.append(section);
+        let footer;
+        if (delivery.stale || materials.some(card => card.unavailable)) {
+          const warning = document.createElement("p");
+          warning.textContent = copy("关联卡片已变化，此建议无法直接创建。", "Linked cards changed. This suggestion is out of date.");
+          footer = document.createElement("div");
+          footer.className = "nuts-suggestion-actions";
+          section.append(warning, footer);
+        } else footer = confirmIssue(section, () => decideSuggestion(tab, delivery, true));
+        const ignore = button(footer, null, copy("忽略", "Dismiss"), "dismiss", async () => {
+          await decideSuggestion(tab, delivery, false);
+          if (active()) await back(tab, true);
+        });
+        footer.prepend(ignore);
+        page.replaceChildren(content);
+        page.scrollTop = previousScroll;
+        return;
+      }
       const openSections = new Map();
       for (const details of page.querySelectorAll("[data-review-section][open]")) {
         const id = details.closest("[data-candidate-id]").dataset.candidateId;
@@ -318,6 +382,24 @@ window.createNutsCandidateReader = function ({ invoke, copy, isActive, back, loc
           renderReview(section, entry, version, revisions, pending, openSections.get(entry.id) ?? new Set());
         } else {
           appendDraft(section, entry.item);
+        }
+        if (!entry.issue_id && !pending && entry.state !== "removed") {
+          const label = document.createElement("h3");
+          label.textContent = copy("将归入议题的素材", "Materials to include");
+          section.append(label);
+          renderMaterials(section, [{
+            id: entry.card_id, kind: "note", title: entry.item.title,
+            body: [entry.item.title, entry.item.reason].filter(Boolean).join("\n"),
+          }], tab.nutsCandidateBoard);
+          confirmIssue(section, async () => {
+            const config = await invoke("nuts_board_config", { boardId: target.boardId });
+            if (!active()) return;
+            return invoke("nuts_candidate_create_issue", {
+              ...target, expectedCardId: entry.card_id, expectedVersion: version,
+              title: Array.from(entry.item.title).slice(0,160).join(""), goal: entry.item.reason,
+              template: null, outputFormat: config.default_format || "markdown",
+            });
+          });
         }
         content.append(section);
       }

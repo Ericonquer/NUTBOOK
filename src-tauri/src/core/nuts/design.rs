@@ -1,4 +1,4 @@
-//! Create independent HTML issues. Read the original once, before the transaction.
+//! Create independent issues. Read the original once, before the transaction.
 //! A design never owns the source file or another issue's cards and review state.
 use super::{board, html, open, read_markdown, settings::OutputFormat, Result};
 use rusqlite::{params, Transaction, TransactionBehavior};
@@ -43,6 +43,7 @@ pub fn create(
     title: &str,
     goal: &str,
     source: Source<'_>,
+    format: OutputFormat,
 ) -> Result<String> {
     let document = match source {
         Source::Document(path, hash) => {
@@ -86,9 +87,6 @@ pub fn create(
             )
             .map_err(|_| "Source issue is no longer available")?;
         if let Source::Draft(_, version) = source {
-            if html::enabled(&tx, parent)? {
-                return Err("Choose a Markdown draft".into());
-            }
             let text: String = tx
                 .query_row(
                     "SELECT markdown FROM drafts WHERE issue_id=?1 AND version=?2",
@@ -96,6 +94,15 @@ pub fn create(
                     |r| r.get(0),
                 )
                 .map_err(err)?;
+            let text = if html::enabled(&tx, parent)? {
+                let body = crate::core::html_text::extract_indexable_html_text(&text);
+                if body.is_empty() {
+                    return Err("NUTS_EMPTY_HTML_TEXT".into());
+                }
+                body
+            } else {
+                text
+            };
             cards.push(card(
                 &tx,
                 board_id,
@@ -147,7 +154,7 @@ pub fn create(
         }
     }
     let id = board::group_issue_cards(&tx, board_id, title, &cards, None, goal)?;
-    html::set_format(&tx, &id, OutputFormat::Html)?;
+    html::set_format(&tx, &id, format)?;
     if let Source::Materials(parent) = source {
         tx.execute("INSERT INTO nuts_library_refs SELECT ?1,path,title,format FROM nuts_library_refs WHERE issue_id=?2",params![id,parent]).map_err(err)?;
         super::references::sync_library_cards(&tx, board_id)?;
@@ -176,6 +183,7 @@ mod tests {
                 name,
                 "Preserve wording",
                 Source::Document(&path, expected),
+                OutputFormat::Html,
             )
         };
         assert_eq!(
@@ -202,6 +210,23 @@ mod tests {
             )
             .unwrap();
             nuts::submit_file(dir, id, &claim.token, &draft).unwrap();
+        }
+        for format in [OutputFormat::Markdown, OutputFormat::Html] {
+            let derived = create(
+                dir,
+                "default",
+                "From HTML",
+                "",
+                Source::Draft(&first, 1),
+                format,
+            )
+            .unwrap();
+            board::open_issue(dir, &derived).unwrap();
+            let claim = nuts::claim(dir, &derived, None).unwrap();
+            assert_eq!(claim.task.output_format, format);
+            assert!(claim.source.contains(&first));
+            assert!(!claim.source.contains("<body>"));
+            assert!(claim.previous.is_none());
         }
         let results: Vec<_> = [&first, &second]
             .into_iter()
@@ -231,6 +256,7 @@ mod tests {
                 "Copy",
                 "Use these materials",
                 Source::Materials(&parent),
+                OutputFormat::Html,
             )
         };
         assert_eq!(derive().unwrap_err(), "NUTS_EMPTY_MATERIALS");
@@ -299,8 +325,31 @@ mod tests {
         nuts::submit(dir, &parent, &first.token, "First version").unwrap();
         let next = nuts::claim(dir, &parent, Some("Revise".into())).unwrap();
         nuts::submit(dir, &parent, &next.token, "Second version").unwrap();
-        let design = |source| create(dir, "default", "New work", "Use a timeline", source);
+        let design = |source| {
+            create(
+                dir,
+                "default",
+                "New work",
+                "Use a timeline",
+                source,
+                OutputFormat::Html,
+            )
+        };
         assert!(design(Source::Draft(&parent, 3)).is_err());
+        let sibling = create(
+            dir,
+            "default",
+            "Sibling",
+            "",
+            Source::Materials(&parent),
+            OutputFormat::Markdown,
+        )
+        .unwrap();
+        board::open_issue(dir, &sibling).unwrap();
+        assert_eq!(
+            nuts::claim(dir, &sibling, None).unwrap().task.output_format,
+            OutputFormat::Markdown
+        );
         let older = design(Source::Draft(&parent, 1)).unwrap();
         let materials = design(Source::Materials(&parent)).unwrap();
         nuts::delete_issue(dir, &parent, true).unwrap();

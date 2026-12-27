@@ -48,6 +48,30 @@ fn publish_in(registry: &Path, data_dir: &Path, cli: &Path, issue_id: &str) -> R
         issue_id,
     })
     .map_err(|error| error.to_string())?;
+    store_record(registry, "NUT-", record)
+}
+
+pub fn board_number(data_dir: &Path, cli: &Path, board_id: &str) -> Result<String> {
+    let home = crate::core::cli::home_dir().map_err(|error| error.message)?;
+    board_number_in(&home.join(".nutbook").join("nuts-boards"), data_dir, cli, board_id)
+}
+
+fn board_number_in(registry: &Path, data_dir: &Path, cli: &Path, board_id: &str) -> Result<String> {
+    let exists: bool = open(data_dir)?
+        .query_row("SELECT EXISTS(SELECT 1 FROM nuts_boards WHERE id=?1)", [board_id], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    if !exists {
+        return Err("NUTS_BOARD_NOT_FOUND".into());
+    }
+    let record = serde_json::to_vec(&serde_json::json!({
+        "cli": cli.canonicalize().map_err(|e| e.to_string())?,
+        "app_data_dir": data_dir.canonicalize().map_err(|e| e.to_string())?,
+        "board_id": board_id
+    })).map_err(|e| e.to_string())?;
+    store_record(registry, "BOARD-", record)
+}
+
+fn store_record(registry: &Path, prefix: &str, record: Vec<u8>) -> Result<String> {
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
@@ -62,7 +86,7 @@ fn publish_in(registry: &Path, data_dir: &Path, cli: &Path, issue_id: &str) -> R
     let hash = Sha256::digest(&record);
     for part in hash.chunks_exact(4) {
         let value = u32::from_be_bytes(part.try_into().expect("four digest bytes"));
-        let mut code = String::from("NUT-");
+        let mut code = String::from(prefix);
         for shift in [25, 20, 15, 10, 5, 0] {
             code.push(char::from(CLAIM_ALPHABET[((value >> shift) & 31) as usize]));
         }
@@ -92,6 +116,24 @@ fn publish_in(registry: &Path, data_dir: &Path, cli: &Path, issue_id: &str) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_numbers_are_local_and_distinguish_default_boards() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = root.path().join("boards");
+        let cli = std::env::current_exe().unwrap();
+        let data = root.path().join("preview");
+        let code = board_number_in(&registry, &data, &cli, "default").unwrap();
+        assert!(code.starts_with("BOARD-") && code.len() == 12);
+        assert_eq!(board_number_in(&registry, &data, &cli, "default").unwrap(), code);
+        assert_ne!(board_number_in(&registry, &root.path().join("other"), &cli, "default").unwrap(), code);
+        assert!(board_number_in(&registry, &data, &cli, "missing").is_err());
+        let record: serde_json::Value = serde_json::from_slice(
+            &fs::read(registry.join(format!("{code}.json"))).unwrap()
+        ).unwrap();
+        assert_eq!(record["board_id"], "default");
+        assert_eq!(record["app_data_dir"], data.canonicalize().unwrap().to_str().unwrap());
+    }
 
     #[test]
     fn short_number_identifies_the_correct_local_library() {

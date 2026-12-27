@@ -8,7 +8,26 @@ window.NutbookNutsDrawers = function ({ copy, isFullscreen, openIssue, locateCar
   const heading = document.getElementById("nutsDrawerHeading");
   const shade = document.getElementById("nutsDrawerShade");
   const closeButton = document.getElementById("nutsDrawerClose");
-  const acknowledged = new Set();
+  const indicator = handle.querySelector(".nuts-dock-update");
+  const readKey = "nutbook.nuts.drawer.read";
+  const acknowledged = new Map();
+  try {
+    const stored = JSON.parse(localStorage.getItem(readKey));
+    if (Array.isArray(stored)) for (const [id, progress] of stored) acknowledged.set(id, progress);
+  } catch {}
+  // A revised delivery or a new draft may keep the same id and status.
+  const progressKey = entry => JSON.stringify([entry.status, entry.latest_version, entry.result_version,
+    entry.candidate?.items.map(item => [item.id, item.version])]);
+  const isNew = entry => acknowledged.get(entry.id) !== progressKey(entry);
+  let updates = [];
+  function acknowledge(entries) {
+    if (!entries.some(isNew)) return;
+    for (const entry of entries) {
+      acknowledged.delete(entry.id);
+      acknowledged.set(entry.id, progressKey(entry));
+    }
+    try { localStorage.setItem(readKey, JSON.stringify([...acknowledged].slice(-2000))); } catch {}
+  }
   let current = -1;
   let labels = [];
   let groups = [[], [], [], []];
@@ -31,7 +50,9 @@ window.NutbookNutsDrawers = function ({ copy, isFullscreen, openIssue, locateCar
     buttons.hidden = !expanded;
     handle.hidden = !compact || current >= 0;
     handle.setAttribute("aria-expanded", String(expanded));
-    const label = copy("白板底栏", "Board bottom bar");
+    indicator.hidden = expanded || !updates.length;
+    const label = copy("白板底栏", "Board bottom bar") + (updates.length
+      ? copy(" · 有新进展：" + updates.join("、"), " · Updates in " + updates.join(", ")) : "");
     handle.setAttribute("aria-label", label);
     handle.dataset.tooltip = label;
   }
@@ -182,13 +203,15 @@ window.NutbookNutsDrawers = function ({ copy, isFullscreen, openIssue, locateCar
 
   function render() {
     if (drag) return;
+    if (current >= 0) acknowledge(groups[current]);
+    updates = labels.filter((_, index) => groups[index].some(isNew));
     paintDock();
     for (const [index, button] of [...buttons.children].entries()) {
       const entries = groups[index];
       const [label, count, dot] = button.querySelector(".nuts-drawer-caption").children;
       label.textContent = labels[index];
       count.textContent = entries.length;
-      dot.hidden = !entries.some(entry => entry.status === "claimed" || !acknowledged.has(entry.id + ":" + entry.status));
+      dot.hidden = !entries.some(isNew);
       button.setAttribute("aria-expanded", String(index === current));
       button.title = labels[index];
     }
@@ -222,7 +245,13 @@ window.NutbookNutsDrawers = function ({ copy, isFullscreen, openIssue, locateCar
         done: copy("已入库", "In library"),
       }[entry.status] || entry.status.toUpperCase();
       if (entry.capture) state.textContent = copy("快记", "Quick NUT");
-      if (entry.candidate) state.textContent = copy("Agent 投递", "From agent") + copy(` · ${entry.candidate.items.length} 个选题`, ` · ${entry.candidate.items.length} topics`);
+      if (entry.candidate?.materials) {
+        row.classList.add("nuts-suggestion");
+        state.textContent = copy("白板提案", "Board proposal");
+      } else if (entry.candidate) {
+        row.classList.toggle("nuts-suggestion", entry.candidate.items.some(item => !item.issue_id && item.state !== "removed"));
+        state.textContent = copy("Agent 投递", "From agent") + copy(` · ${entry.candidate.items.length} 个选题`, ` · ${entry.candidate.items.length} topics`);
+      }
       row.append(title, state);
       row.title = entry.title;
       let ignoreClick;
@@ -287,7 +316,6 @@ window.NutbookNutsDrawers = function ({ copy, isFullscreen, openIssue, locateCar
     button.onclick = () => {
       if (current === index) { close(); return; }
       current = index;
-      for (const entry of groups[index]) acknowledged.add(entry.id + ":" + entry.status);
       render();
       closeButton.focus();
     };

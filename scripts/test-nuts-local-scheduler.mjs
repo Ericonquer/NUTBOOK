@@ -48,8 +48,46 @@ try {
   await page.keyboard.press("Control+n");
   await page.locator("#nutsBoardInput").waitFor();
   await page.locator("#nutsBoardCancel").click();
+  await page.locator("#nutsOrganize").click();
+  const toggle = page.locator('#nutsOrganizePanel [data-act="dispatch"]');
+  await page.locator('#nutsOrganizePanel [data-expand="dispatch"]').click();
+  await page.locator("#nutsDispatchProvider .nuts-picker-trigger").click();
+  await page.getByRole("option", { name: "WorkBuddy" }).click();
+  assert.equal(await page.locator("#nutsDispatchProviderValue").textContent(), "WorkBuddy");
+  assert.equal(await page.evaluate(() => window.scheduleCalls.length), 0);
+  const picker = page.locator("#nutsDispatchProvider .nuts-picker-trigger");
+  const expand = page.locator('[data-expand="dispatch"]');
+  await expand.click();
+  await toggle.click();
+  await page.locator('#nutsOrganizePanel [data-act=dispatch][aria-checked=true]').waitFor();
+  assert.equal(await picker.isVisible(), false);
+  assert.equal(await page.locator("[data-dispatch-confirm]").count(), 0);
+  assert.equal(await page.locator("dialog[open]").count(), 1);
+  await expand.click();
+  await picker.click();
+  await page.getByRole("option", { name: "Codex" }).click();
+  await page.waitForFunction(() => window.scheduleCalls.length === 2);
+  assert.equal(await page.locator("#nutsDispatchProviderValue").textContent(), "Codex");
+  await toggle.click();
+  await page.locator('#nutsOrganizePanel [data-act=dispatch][aria-checked=false]').waitFor();
+  assert.deepEqual(await page.evaluate(() => window.scheduleCalls.splice(0)), [
+    {boardId:"default",provider:"workbuddy",expectedCount:1},
+    {boardId:"default",provider:"codex",expectedCount:1},
+    {boardId:"default",provider:null,expectedCount:null},
+  ]);
+  await toggle.click();
+  await page.locator('#nutsOrganizePanel [data-act=dispatch][aria-checked=true]').waitFor();
+  assert.equal(await picker.isVisible(), true);
+  assert.equal(await page.locator("#nutsDispatchProviderValue").textContent(), "Codex");
+  await page.locator("#nutsOrganizePanel [data-act=close]").click();
   await page.locator("#nutsManageIssues").click();
   await page.getByRole("button", { name: "切到当前白板" }).click();
+  await page.getByText("自动派发已启用 · Codex", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "关闭自动派发" }).click();
+  await page.waitForFunction(() => window.scheduleCalls.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.scheduleCalls.splice(0)), [
+    { boardId: "default", provider: "codex", expectedCount: 1 }, { boardId: "default", provider: null, expectedCount: null }
+  ]);
   const enabled = page.getByRole("button", { name: "启用自动派发" });
   const external = page.getByRole("button", { name: "复制定时领取指令" });
   assert.equal(await external.isVisible(), true);
@@ -62,7 +100,7 @@ try {
 
   await enabled.click();
   await page.getByRole("menuitem", { name: "自动派给 Codex" }).click();
-  await page.getByText(/当前白板有 1 个开放议题/).waitFor();
+  await page.locator("#appConfirmMessage").filter({ hasText: /当前白板有 1 个开放议题/ }).waitFor();
   assert.equal(await page.evaluate(() => window.scheduleCalls.length), 0);
   await page.getByRole("button", { name: "启用", exact: true }).click();
   await page.getByText("自动派发已启用 · Codex", { exact: true }).waitFor();

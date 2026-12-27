@@ -1,4 +1,4 @@
-window.openNutbookNutsReview = async function ({ invoke, copy, markdownToHtml, wireExport, issueId, version, markdown, canEdit, pointerOpened, onQueued, openVersion, issueState, documentView }) {
+window.openNutbookNutsReview = async function ({ invoke, copy, markdownToHtml, openExternalMarkdownLink, wireExport, issueId, version, markdown, canEdit, pointerOpened, onQueued, openVersion, issueState, documentView }) {
   const dialog = document.getElementById("nutsReviewDialog");
   if (!documentView && dialog.open) return;
   if (!documentView) dialog.nutsReviewCleanup?.();
@@ -334,7 +334,7 @@ window.openNutbookNutsReview = async function ({ invoke, copy, markdownToHtml, w
     }
   } catch {}
   title.textContent = copy(`审阅 · 第 ${version} 版`, `Review · Version ${version}`);
-  if (!documentView) article.innerHTML = markdownToHtml(markdown);
+  const images = renderReviewMarkdown();
   for (const paragraph of article.querySelectorAll("p")) {
     if (/^<!-- \/?nuts-review-references -->$/.test(paragraph.textContent.trim())) paragraph.hidden = true;
   }
@@ -487,26 +487,68 @@ window.openNutbookNutsReview = async function ({ invoke, copy, markdownToHtml, w
     }
   };
 
+  function renderReviewMarkdown() {
+    const images = [];
+    const nodes = [];
+    const parse = window.NutbookDocumentTitle?.fromMarkdown;
+    if (parse && markdown.includes("](")) {
+      // Parse once before the simple block renderer escapes angle brackets.
+      // Only replace actual inline nodes, never examples inside code blocks.
+      const collect = node => {
+        if (node.type === "image" || node.type === "link") {
+          const { start, end } = node.position;
+          if (start.line !== end.line) return;
+          if (node.type === "image") {
+            if (!/^(?:\.\/)?assets?\/[^/\\:\x00-\x1f]+\.(?:png|jpe?g|gif|webp)$/i.test(node.url)) return;
+          } else if (!/^https?:\/\//i.test(node.url) || node.children.length !== 1 || node.children[0].type !== "text") return;
+          nodes.push(node);
+        } else node.children?.forEach(collect);
+      };
+      collect(parse(markdown));
+    }
+    article.innerHTML = markdownToHtml(markdown, nodes);
+    for (const slot of article.querySelectorAll("[data-review-inline]")) {
+      const node = nodes[Number(slot.dataset.reviewInline)];
+      const raw = markdown.slice(node.position.start.offset, node.position.end.offset);
+      slot.textContent = raw;
+      if (node.type === "image") {
+        images.push({ slot, url: node.url, alt: node.alt || "" });
+        continue;
+      }
+      // Keep the exact original textContent for stored Range offsets.
+      const label = node.children[0].value;
+      if (!raw.startsWith("[" + label + "](")) continue;
+      const before = document.createElement("span");
+      const after = document.createElement("span");
+      before.hidden = after.hidden = true;
+      before.textContent = "[";
+      after.textContent = raw.slice(label.length + 1);
+      const link = document.createElement("a");
+      link.href = node.url;
+      link.textContent = label;
+      link.addEventListener("click", event => {
+        event.preventDefault();
+        openExternalMarkdownLink(node.url).catch(error => { if (active) status.textContent = String(error); });
+      });
+      slot.replaceChildren(before, link, after);
+    }
+    return images;
+  }
+
   async function renderImages() {
-    for (const paragraph of article.querySelectorAll("p")) {
-      if (paragraph.childElementCount) continue;
-      const match = /^!\[([^\]]*)\]\(((?:\.\/)?assets?\/[^/\\()]+)\)$/.exec(paragraph.textContent.trim());
-      if (!match) continue;
-      const [, alt, url] = match;
+    for (const {slot, alt, url} of images) {
       let source;
       try {
         source = await invoke("nuts_draft_image", { ...data, url });
       } catch {}
       if (!active) return;
       if (!source) continue;
-      const original = document.createElement("span");
-      original.hidden = true;
-      original.textContent = paragraph.textContent;
       const image = document.createElement("img");
       image.alt = alt;
       image.addEventListener("load", positionMarkers, { once: true });
       image.src = source;
-      paragraph.replaceChildren(original, image);
+      slot.hidden = true;
+      slot.after(image);
     }
   }
 

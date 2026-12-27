@@ -10,6 +10,7 @@ import { createInterface } from "node:readline";
 const input = createInterface({ input: process.stdin });
 const config = JSON.parse(await new Promise(done => input.once("line", done)));
 input.close();
+const allowSearch = config.mode === "dispatch" && (!config.revisionInstructions || config.research === true);
 const emit = event => process.stdout.write(`${JSON.stringify(event)}\n`);
 let server;
 let headers;
@@ -37,9 +38,9 @@ async function permission(frame) {
   const tool = request?.toolCall;
   const name = tool?._meta?.["codebuddy.ai/toolName"];
   const path = tool?.rawInput?.file_path || tool?.rawInput?.path;
-  let allowed = config.mode === "dispatch" && !config.revisionInstructions && name === "WebSearch"
+  let allowed = allowSearch && name === "WebSearch"
     && typeof tool?.rawInput?.query === "string" && tool.rawInput.query.trim().length > 0;
-  if (config.mode === "dispatch" && !config.revisionInstructions && name === "WebFetch" && typeof tool?.rawInput?.url === "string") {
+  if (allowSearch && name === "WebFetch" && typeof tool?.rawInput?.url === "string") {
     const url = URL.parse(tool.rawInput.url);
     allowed = url !== null && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password;
   }
@@ -213,7 +214,7 @@ try {
   base = `http://127.0.0.1:${port}`;
   emit({ type: "stage", stage: "starting" });
   server = spawn(process.execPath, [config.module, "--serve", "--port", String(port),
-    "--tools", config.mode === "dispatch" && !config.revisionInstructions ? "Read,Write,WebSearch,WebFetch" : "Read,Write", "--permission-mode", "default",
+    "--tools", allowSearch ? "Read,Write,WebSearch,WebFetch" : "Read,Write", "--permission-mode", "default",
     "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}'], {
     cwd: config.workspace, stdio: ["ignore", "pipe", "pipe"],
     env: { ...process.env, HOME: config.home, WORKBUDDY_CONFIG_DIR: config.profile,

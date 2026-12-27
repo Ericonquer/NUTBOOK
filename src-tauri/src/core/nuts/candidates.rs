@@ -216,7 +216,16 @@ fn validate_item(item: &Item) -> Result<()> {
     Ok(())
 }
 
-pub fn intake(data_dir: &Path, board_id: &str, mut batch: Batch) -> Result<Vec<Candidate>> {
+pub fn intake(data_dir: &Path, board_id: &str, batch: Batch) -> Result<Vec<Candidate>> {
+    let mut db = open(data_dir)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    let result = intake_in(&tx, board_id, batch)?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
+// A scheduled search must check the current subscription and deliver atomically.
+pub(super) fn intake_in(tx: &rusqlite::Connection, board_id: &str, mut batch: Batch) -> Result<Vec<Candidate>> {
     if batch.batch_id.trim().is_empty()
         || batch.batch_id.len() > 200
         || batch.title.chars().count() > 200
@@ -233,11 +242,7 @@ pub fn intake(data_dir: &Path, board_id: &str, mut batch: Batch) -> Result<Vec<C
             return Err("Each candidate needs a unique key".into());
         }
     }
-    let mut db = open(data_dir)?;
-    let tx = db
-        .transaction_with_behavior(TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    board::ensure_board(&tx, board_id)?;
+    board::ensure_board(tx, board_id)?;
     batch.items.sort_by(|a, b| a.key.cmp(&b.key));
     let request = serde_json::to_string(&batch).map_err(|e| e.to_string())?;
     let existing: Option<Option<String>> = tx
@@ -285,7 +290,6 @@ pub fn intake(data_dir: &Path, board_id: &str, mut batch: Batch) -> Result<Vec<C
         .into_iter()
         .filter(|c| c.batch_id == batch.batch_id)
         .collect();
-    tx.commit().map_err(|e| e.to_string())?;
     Ok(result)
 }
 

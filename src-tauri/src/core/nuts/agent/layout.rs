@@ -41,33 +41,39 @@ pub fn paginate(dir: &Path, provider: &str, key: &str, packet: Value) -> Result<
     if data.len() > 180_000 {
         return Err("LAYOUT_TOO_LARGE".into());
     }
+    validate(&one_shot(dir, provider, key, PROMPT, &data)?, blocks)
+}
+
+pub(super) fn one_shot(dir: &Path, provider: &str, key: &str, instructions: &str, data: &str) -> Result<Vec<u8>> {
+    validate_provider(provider)?;
     if !available_and_connected(dir, provider) {
         return Err("AGENT_NOT_CONNECTED".into());
     }
+    let research = key == "board-research";
     let _reservation = reserve(key)?;
     let workspace = tempfile::Builder::new()
-        .prefix("nutbook-layout-")
+        .prefix("nutbook-advice-")
         .tempdir()
         .map_err(|e| e.to_string())?;
-    let output = workspace.path().join("pagination.json");
+    let output = workspace.path().join("response.json");
     if provider == "codex" {
-        codex::paginate(dir, workspace.path(), &output, &format!("{PROMPT}\n{data}"))?;
+        codex::one_shot(dir, workspace.path(), &output, &format!("{instructions}\n{data}"), research)?;
     } else {
-        let context = workspace.path().join("blocks.json");
+        let context = workspace.path().join("input.json");
         fs::write(&context, data).map_err(|e| e.to_string())?;
         bridge(
             dir,
             key,
             json!({"mode":"dispatch","workspace":workspace.path(),"context":context,
-            "output":output,"revisionInstructions":PROMPT,"model":model(dir,provider)?}),
+            "output":output,"research":research,"revisionInstructions":instructions,"model":model(dir,provider)?}),
             |_| Ok(()),
         )?;
     }
     let metadata = fs::symlink_metadata(&output).map_err(|_| "INVALID_LAYOUT")?;
-    if !metadata.is_file() || metadata.len() > 8192 {
+    if !metadata.is_file() || metadata.len() > if research { 65536 } else { 8192 } {
         return Err("INVALID_LAYOUT".into());
     }
-    validate(&fs::read(output).map_err(|e| e.to_string())?, blocks)
+    fs::read(output).map_err(|e| e.to_string())
 }
 
 #[test]

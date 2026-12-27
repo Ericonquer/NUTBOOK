@@ -9,6 +9,8 @@ mod codex_images;
 mod documents;
 pub mod layout;
 pub mod scheduler;
+pub mod assist;
+pub mod research;
 
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS nuts_agent_sessions(issue_id TEXT PRIMARY KEY,session_id TEXT NOT NULL);

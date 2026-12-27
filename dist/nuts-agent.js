@@ -492,6 +492,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     });
   }
   return {
+    providers: providers.map(value => ({ value, label: names[value] })),
     refresh,
     async connectedProviders() {
       const entries = await Promise.all(providers.map(async value => {

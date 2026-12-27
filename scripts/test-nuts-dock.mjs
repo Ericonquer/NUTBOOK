@@ -16,6 +16,7 @@ try {
         case "external_default_app_guide_status": return { done: true };
         case "list_items": return { items: [], total: 0 };
         case "nuts_boards": return [{ id: "default", name: "随手记" }];
+        case "nuts_candidate_batches": return window.newDelivery || [];
         case "nuts_board_cards":
           return [{ id: "note", kind: "note", title: "白板验收", excerpt: "白板验收", x: 30, y: 52 }];
         default: return [];
@@ -35,6 +36,19 @@ try {
   const card = page.locator('.nuts-card[data-card-id="note"]');
   await toolbar.waitFor({ state: "hidden" });
   await handle.waitFor();
+  const indicator = handle.locator(".nuts-dock-update");
+  await indicator.waitFor();
+  assert.match(await handle.getAttribute("aria-label"), /收件箱/);
+  await handle.hover();
+  await toolbar.locator(".nuts-drawer-toggle").first().click();
+  await page.keyboard.press("Escape");
+  await page.mouse.move(20, 20);
+  await page.evaluate(() => document.activeElement.blur());
+  await toolbar.waitFor({ state: "hidden" });
+  assert.equal(await indicator.isVisible(), false);
+  await page.evaluate(() => { window.newDelivery = [{id:"new", title:"提案", items:[], materials:[]}]; });
+  await indicator.waitFor();
+  assert.equal(await toolbar.isVisible(), false);
   await page.evaluate(() => { window.testFullscreen = true; window.dispatchEvent(new Event("resize")); });
   await toolbar.waitFor();
   await checkNestedCorner(toolbar.locator(".nuts-drawer-toggle").first(), "#nutsDrawerButtons");
