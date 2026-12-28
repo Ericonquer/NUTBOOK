@@ -4,6 +4,12 @@ fn main() {
         println!("cargo:rustc-link-lib=framework=Carbon");
         println!("cargo:rerun-if-changed=src/core/desktop_notifications.m");
         println!("cargo:rustc-link-lib=framework=UserNotifications");
+        println!("cargo:rerun-if-changed=src/core/nuts/agent/screenshot_text.m");
+        println!("cargo:rustc-link-lib=framework=Vision");
+        cc::Build::new()
+            .file("src/core/nuts/agent/screenshot_text.m")
+            .flag("-fobjc-arc")
+            .compile("nutbook_screenshot_text");
         cc::Build::new()
             .file("src/core/desktop_notifications.m")
             .flag("-fobjc-arc")

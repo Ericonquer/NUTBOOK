@@ -276,6 +276,10 @@ pub struct Card {
 }
 
 impl Card {
+    pub(super) fn layout_context(&self) -> (i64, i64, bool, &str) {
+        (self.x, self.y, self.issue_id.is_some(), &self.kind)
+    }
+
     pub(super) fn layout_excerpt(&self) -> String {
         // Other card kinds can store a path or a raw URL in markdown.
         let text = match self.kind.as_str() {

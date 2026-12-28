@@ -150,14 +150,20 @@ async function resolvedProductPath() {
         return info?.isFile() ? { path, modified: info.mtimeMs } : null;
       }));
     for (const candidate of candidates.filter(Boolean).sort((a, b) => b.modified - a.modified).slice(0, 8)) {
-      if (Date.now() - candidate.modified > 24 * 60 * 60_000) break;
       const entry = await readLocalJson(candidate.path).catch(() => null);
-      if (entry?.productName === product.productName && entry.authentication?.id === authId
-        && (entry.enterpriseId || "") === (desktop.enterpriseId || "")
-        && defaultAgent(entry)?.models?.some(id => !agent.models?.includes(id))) {
-        snapshot = entry;
-        break;
-      }
+      if (!entry || entry.productName !== product.productName || entry.authentication?.id !== authId
+        || (entry.enterpriseId || "") !== (desktop.enterpriseId || "")) continue;
+      // WorkBuddy may leave its catalog unchanged for days. A matching release
+      // remains usable. Keep the age guard for unversioned legacy snapshots.
+      if (product.genieVersion && entry.genieVersion) {
+        if (entry.genieVersion !== product.genieVersion) continue;
+      } else if (Date.now() - candidate.modified > 24 * 60 * 60_000) continue;
+      const models = defaultAgent(entry)?.models;
+      if (!Array.isArray(models) || !Array.isArray(entry.models)) continue;
+      // Never resurrect a larger list from before a catalog reduction.
+      if (!models.some(id => !agent.models?.includes(id))) return config.product;
+      snapshot = entry;
+      break;
     }
   } catch {
     return config.product;

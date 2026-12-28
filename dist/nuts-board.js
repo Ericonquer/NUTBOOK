@@ -434,41 +434,48 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     return { width: cardWidth(card), height: cardHeight(card) };
   }
 
-  function grid(members, measure = dimensions, { ordered = false, gap = 24 } = {}) {
-    const columns = Math.min(3, Math.ceil(Math.sqrt(members.length)));
-    const left = Math.min(...members.map(card => card.x));
-    const top = Math.min(...members.map(card => card.y));
-    // Use the board's reading order while keeping the issue material order intact.
-    if (!ordered) members.sort((a, b) => a.y - b.y || a.x - b.x);
-    const columnWidths = Array(columns).fill(0);
-    const rowHeights = Array(Math.ceil(members.length / columns)).fill(0);
-    for (const [index, card] of members.entries()) {
-      const { width, height } = measure(card);
-      const column = index % columns;
-      const row = Math.floor(index / columns);
-      columnWidths[column] = Math.max(columnWidths[column], width);
-      rowHeights[row] = Math.max(rowHeights[row], height);
+  // Sweep down once. At each bottom edge, fill the free spans from left to right.
+  // Replaying this visual order makes a second arrange a no-op.
+  function compactCards(members) {
+    const gap = 12;
+    const left = Math.min(...members.map(c => c.x));
+    const top = Math.min(...members.map(c => c.y));
+    const pending = members.map(card => ({ card, ...dimensions(card) }));
+    pending.sort((a, b) => a.card.y - b.card.y || a.card.x - b.card.x);
+    const area = pending.reduce((sum, c) => sum + (c.width + gap) * (c.height + gap), 0);
+    // Snap the target width to standard cards. A 452px image spans two 220px cards.
+    const pitch = 220 + gap;
+    const columns = Math.max(2, Math.round(Math.sqrt(area) / pitch));
+    const minWidth = Math.min(...pending.map(c => c.width));
+    const width = Math.max(columns * pitch - gap,
+      ...pending.map(c => c.width));
+    const positions = [];
+    let active = [], y = top, right = left, bottom = top;
+    while (pending.length) {
+      let x = left;
+      const next = [];
+      for (const edge of [...active, { x: left + width + gap }]) {
+        while (pending.length && x + minWidth + gap <= edge.x) {
+          const available = edge.x - x - gap;
+          const index = pending.findIndex(c => c.width <= available);
+          if (index < 0) break;
+          const [{ card, width, height }] = pending.splice(index, 1);
+          positions.push({ id: card.id, fromX: card.x, fromY: card.y, x, y });
+          right = Math.max(right, x + width);
+          bottom = Math.max(bottom, y + height);
+          next.push({ x, end: x + width + gap, until: y + height + gap });
+          x += width + gap;
+        }
+        if (edge.end !== undefined) {
+          next.push(edge);
+          x = edge.end;
+        }
+      }
+      y = Math.min(...next.map(r => r.until));
+      active = next.filter(r => r.until > y);
     }
-    const offsets = sizes => {
-      let offset = 0;
-      return sizes.map(size => {
-        const start = offset;
-        offset += size + gap;
-        return start;
-      });
-    };
-    const xOffsets = offsets(columnWidths);
-    const yOffsets = offsets(rowHeights);
-    const frame = {
-      x: left - 10, y: top - groupHeaderSpace,
-      width: xOffsets.at(-1) + columnWidths.at(-1) + 20,
-      height: yOffsets.at(-1) + rowHeights.at(-1) + groupHeaderSpace + 10,
-    };
-    const positions = members.map((card, index) => ({
-      id: card.id, fromX: card.x, fromY: card.y,
-      x: left + xOffsets[index % columns], y: top + yOffsets[Math.floor(index / columns)],
-    }));
-    return { ...frame, positions };
+    return { x: left - 10, y: top - groupHeaderSpace, width: right - left + 20,
+      height: bottom - top + groupHeaderSpace + 10, positions };
   }
 
   function arrangeIssueCards(ids, issueId = null) {
@@ -478,7 +485,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
       throw new Error(copy("选中的卡片已经变化，请重新选择。", "The selected cards have changed. Select them again."));
     }
     const gap = 24;
-    const frame = grid(members);
+    const frame = compactCards(members);
     const selectedIds = new Set(ids);
     const obstacles = [...cards.values()].filter(card => !selectedIds.has(card.id))
       .map(card => ({ x: card.x, y: card.y, ...dimensions(card) }));
@@ -506,44 +513,130 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     return frame.positions.map(p => ({ ...p, x: p.x + dx, y: p.y + dy }));
   }
 
-  // Layout each folder as a single obstacle. Coordinates never determine membership.
-  // Lay out topics inside each existing issue (and separately on the loose board).
-  // Only the enclosing issue needs room for a header, never the individual topics.
-  function topicGrid(members, topics) {
-    if (!topics) return grid(members);
-    const remaining = new Map(members.map(card => [card.id, card]));
-    const blocks = [];
-    for (const topic of topics) {
-      const subset = topic.map(id => remaining.get(id)).filter(Boolean);
-      if (!subset.length) continue;
-      for (const card of subset) remaining.delete(card.id);
-      const block = grid(subset, dimensions, { ordered: true });
-      blocks.push({
-        x: block.x + 10, y: block.y + groupHeaderSpace,
-        width: block.width - 20, height: block.height - groupHeaderSpace - 10,
-        positions: block.positions,
-      });
+  // Piles are temporary. Only the explicit issue action may change an issue's internal layout.
+  const pileDistance = 48, groupGap = 88;
+  function boardGroups(entries) {
+    const issues = new Map(), loose = [];
+    const geometry = entries.map(card => {
+      const rect = { id: card.id, x: card.x, y: card.y, ...dimensions(card) };
+      if (card.issue_id) {
+        if (!issues.has(card.issue_id)) issues.set(card.issue_id, []);
+        issues.get(card.issue_id).push(rect);
+      } else loose.push(rect);
+      return rect;
+    });
+    const groups = [...issues.values()].map(members => ({ issue: true, members }));
+    // Grow connected components from actual edges, using the shortest distance between rectangles.
+    const unseen = new Set(loose);
+    for (const seed of unseen) {
+      const members = [seed];
+      unseen.delete(seed);
+      for (const a of members) {
+        for (const b of unseen) {
+          const dx = Math.max(a.x - b.x - b.width, b.x - a.x - a.width);
+          const dy = Math.max(a.y - b.y - b.height, b.y - a.y - a.height);
+          if (Math.hypot(Math.max(0, dx), Math.max(0, dy)) > pileDistance) continue;
+          unseen.delete(b);
+          members.push(b);
+        }
+      }
+      groups.push({ issue: false, members });
     }
-    const frame = grid(blocks, block => block, { ordered: true, gap: 64 });
-    frame.positions = frame.positions.flatMap((slot, index) =>
-      blocks[index].positions.map(p => ({
-        ...p, x: p.x + slot.x - slot.fromX, y: p.y + slot.y - slot.fromY,
-      })));
-    return frame;
+    groups.forEach(({ members }, group) => members.forEach(r => { r.group = group; }));
+    return { groups, geometry };
   }
 
-  function wholeBoard(entries, topics) {
-    const groups = new Map();
-    for (const card of entries) {
-      const key = card.issue_id || null;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(card);
+  function groupBounds(members, issue) {
+    const x = Math.min(...members.map(c => c.x)) - (issue ? 10 : 0);
+    const y = Math.min(...members.map(c => c.y)) - (issue ? groupHeaderSpace : 0);
+    return { x, y,
+      width: Math.max(...members.map(c => c.x + c.width)) - x + (issue ? 10 : 0),
+      height: Math.max(...members.map(c => c.y + c.height)) - y + (issue ? 10 : 0) };
+  }
+
+  // Keep a pile in reading order with generous gutters. A new row only needs
+  // clearance above its own span, so even a short final row stays connected.
+  function alignPile(members, ranks, aspect) {
+    const gap = 24;
+    const area = members.reduce((sum, c) => sum + (c.width + gap) * (c.height + gap), 0);
+    const limit = Math.max(...members.map(c => c.width), Math.sqrt(area * aspect));
+    // Keep four similarly sized ideas in two balanced rows.
+    const square = members.length === 4 && members.every(c => c.width === members[0].width);
+    const placed = [];
+    let row = [], width = 0;
+    const finishRow = () => {
+      let y = 0;
+      for (const c of placed) if (c.x < width + gap) y = Math.max(y, c.y + c.height + gap);
+      for (const c of row) placed.push({ ...c, y });
+      row = [];
+      width = 0;
+    };
+    for (const card of members) {
+      const prev = row.at(-1);
+      const space = prev && ranks?.get(prev.id).topic !== ranks?.get(card.id).topic ? 40 : gap;
+      if (prev && (square ? row.length === 2 : width + space + card.width / 2 > limit)) finishRow();
+      const x = row.length ? width + space : 0;
+      row.push({ ...card, x });
+      width = x + card.width;
     }
-    const boxes = [...groups].map(([id, members]) => ({ id, ...topicGrid(members, topics) }));
-    const slots = grid(boxes, box => box).positions;
-    return boxes.flatMap((box, index) => box.positions.map(p => ({
-      ...p, x: p.x + slots[index].x - box.x, y: p.y + slots[index].y - box.y,
-    })));
+    finishRow();
+    return placed;
+  }
+
+  // A topic is a reading order by default. Only an explicit, corroborated
+  // match can pull loose cards out of their original piles.
+  function regroupLooseCards(groups, topics) {
+    const loose = new Map();
+    for (const group of groups) {
+      if (!group.issue) for (const card of group.members) loose.set(card.id, card);
+    }
+    const result = [];
+    for (const { ids, regroup } of topics) {
+      if (!regroup || ids.length < 2 || !ids.every(id => loose.has(id))) continue;
+      result.push({ issue: false, members: ids.map(id => loose.get(id)) });
+      for (const id of ids) loose.delete(id);
+    }
+    for (const group of groups) {
+      if (group.issue) result.push(group);
+      else {
+        const members = group.members.filter(card => loose.has(card.id));
+        if (members.length) result.push({ issue: false, members });
+      }
+    }
+    return result;
+  }
+
+  function wholeBoard(groups, topics) {
+    const aspect = Math.max(1, Math.min(2.4, viewport.clientWidth / Math.max(1, viewport.clientHeight)));
+    const ranks = topics && new Map();
+    if (topics) groups = regroupLooseCards(groups, topics);
+    topics?.forEach(({ ids }, topic) => ids.forEach(id => ranks.set(id, { topic, index: ranks.size })));
+    const blocks = groups.map(({ issue, members }) => {
+      const original = groupBounds(members, issue);
+      const sorted = members.slice().sort((a, b) => ranks
+        ? ranks.get(a.id).index - ranks.get(b.id).index : a.y - b.y || a.x - b.x);
+      const placed = issue ? members : alignPile(sorted, ranks, aspect);
+      return { original, placed, ...groupBounds(placed, issue), rank: ranks?.get(sorted[0].id).index };
+    });
+    // The first ranked member determines the position of each intact block.
+    blocks.sort((a, b) => ranks ? a.rank - b.rank : a.original.x - b.original.x || a.original.y - b.original.y);
+    const left = Math.min(...blocks.map(b => b.original.x));
+    const top = Math.min(...blocks.map(b => b.original.y));
+    const area = blocks.reduce((sum, b) => sum + (b.width + groupGap) * (b.height + groupGap), 0);
+    const height = Math.max(Math.sqrt(area / aspect), ...blocks.map(b => b.height));
+    let x = left, y = top, columnWidth = 0;
+    const positions = [];
+    for (const block of blocks) {
+      if (y > top && y + block.height > top + height) {
+        x += columnWidth + groupGap;
+        columnWidth = 0;
+        y = top;
+      }
+      for (const c of block.placed) positions.push({ id: c.id, x: x + c.x - block.x, y: y + c.y - block.y });
+      columnWidth = Math.max(columnWidth, block.width);
+      y += block.height + groupGap;
+    }
+    return positions;
   }
 
   let ordering = false, orderVersion = 0;
@@ -576,43 +669,88 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
       !pendingMoves && !cardLayer.querySelector(".is-resizing") && Date.now() - lastInteraction >= 30000 &&
       !document.querySelector("dialog[open]") && !workspace.querySelector("input:focus, textarea:focus, [contenteditable]:focus");
   }
+  // Follow the nearest point on the card being read. Only explicit Fit shows the whole board.
+  function followReadingPoint(entries, byId, automatic) {
+    const nextScale = automatic ? scale : Math.max(scale, 0.75);
+    const cx = (viewport.clientWidth / 2 - cameraX) / scale;
+    const cy = (viewport.clientHeight / 2 - cameraY) / scale;
+    let best = Infinity, anchor;
+    for (const card of entries) {
+      const x = Math.max(card.x, Math.min(cx, card.x + cardWidth(card)));
+      const y = Math.max(card.y, Math.min(cy, card.y + cardHeight(card)));
+      const distance = (cx - x) ** 2 + (cy - y) ** 2;
+      if (distance >= best) continue;
+      best = distance;
+      anchor = { x, y, card };
+    }
+    const { x, y, card } = anchor;
+    const next = byId.get(card.id);
+    cameraX += x * scale - (x + next.x - card.x) * nextScale;
+    cameraY += y * scale - (y + next.y - card.y) * nextScale;
+    if (!automatic) {
+      // Preserve the reading point where possible, but avoid a screenful of
+      // empty canvas when a card has moved to the outer edge of the board.
+      const constrain = (offset, size, start, end) => {
+        const near = 24 - start * nextScale;
+        const far = size - 24 - end * nextScale;
+        return Math.max(Math.min(near, far), Math.min(Math.max(near, far), offset));
+      };
+      const left = Math.min(...entries.map(c => byId.get(c.id).x - (c.issue_id ? 10 : 0)));
+      const top = Math.min(...entries.map(c => byId.get(c.id).y - (c.issue_id ? groupHeaderSpace : 0)));
+      const right = Math.max(...entries.map(c => byId.get(c.id).x + cardWidth(c) + (c.issue_id ? 10 : 0)));
+      const bottom = Math.max(...entries.map(c => byId.get(c.id).y + cardHeight(c) + (c.issue_id ? 10 : 0)));
+      cameraX = constrain(cameraX, viewport.clientWidth, left, right);
+      cameraY = constrain(cameraY, viewport.clientHeight, top, bottom);
+    }
+    setZoom(nextScale);
+    rememberViewport();
+  }
+
   async function arrange(issueId = null, automatic = false, undo = false) {
     if (!visible() || gesture || savingGroup || pendingMoves || editor || cardLayer.querySelector(".is-resizing")) return;
     const entries = [...cards.values()];
     if (!entries.length) return;
     const destination = boardId, epoch = loading;
+    const layout = !issueId && !undo ? boardGroups(entries) : null;
     let topics;
     const provider = layoutPicker.value;
-    if (!undo && !issueId && provider && provider !== "local" && entries.length > 1) {
+    const content = () => JSON.stringify([provider, entries.map(c => [
+      c.id, c.title, c.issue_id, c.kind, c.kind === "note" ? c.excerpt?.slice(0, 480) : c.link_note || c.description,
+      c.x, c.y, dimensions(c),
+    ])]);
+    if (layout && provider && provider !== "local" && entries.length > 1) {
       if (ordering) return;
       const version = orderVersion;
-      const content = () => JSON.stringify([provider, entries.map(c => [
-        c.id, c.title, c.issue_id, c.kind === "note" ? c.excerpt?.slice(0, 480) : c.link_note || c.description,
-      ])]);
       const fingerprint = content();
-      const snapshot = JSON.stringify(entries.map(c => [c.x, c.y]));
       let order = orderedBoards.get(boardId);
       if (order?.fingerprint !== fingerprint) {
         ordering = true;
         if (!automatic) notify(copy("正在按主题整理卡片…", "Organizing cards by topic…"));
         try {
-          const clusters = await invoke("nuts_card_order", {boardId, provider, ids: entries.map(c => c.id)});
+          const clusters = await invoke("nuts_card_order", {boardId, provider, geometry: layout.geometry});
           if (!visible() || destination !== boardId || version !== orderVersion || epoch !== loading ||
               gesture || editor || pendingMoves || savingGroup || (automatic && (!autoEnabled() || !boardIdle())) ||
-              fingerprint !== content() || cards.size !== entries.length || entries.some(c => cards.get(c.id) !== c) ||
-              snapshot !== JSON.stringify(entries.map(c => [c.x, c.y]))) return;
-          order = { fingerprint, topics: clusters.map(group => group.map(index => entries[index].id)) };
+              fingerprint !== content() || cards.size !== entries.length || entries.some(c => cards.get(c.id) !== c)) return;
+          order = { fingerprint, topics: clusters.map(({ cards, regroup }) => ({
+            ids: cards.map(index => entries[index].id), regroup,
+          })) };
           orderedBoards.set(boardId, order);
         } catch (error) {
-          if (visible() && destination === boardId) notify(copy("Agent 整理失败，未移动卡片。请检查连接或选择程序整理。", "Agent layout failed. Nothing moved. Check the connection or use Auto-arrange."));
+          if (visible() && destination === boardId && String(error).includes("NUTS_LAYOUT_CHANGED")) {
+            if (epoch === loading && !gesture && !pendingMoves && !savingGroup && !editor) await reload();
+            notify(copy("白板已变化，请重新整理。", "Board changed. Try arranging again."));
+          } else if (visible() && destination === boardId && String(error).includes("WORKBUDDY_MODEL_UNAVAILABLE")) {
+            notify(copy("所选 WorkBuddy 模型已不可用。请到 Agent 接入重新选择模型。", "The selected WorkBuddy model is unavailable. Choose another in Agent settings."));
+          } else if (visible() && destination === boardId) notify(copy("Agent 整理失败，未移动卡片。请检查连接或选择程序整理。", "Agent layout failed. Nothing moved. Check the connection or use Auto-arrange."));
           return;
         } finally { ordering = false; }
       }
       topics = order.topics;
     }
-    const targets = undo ? recentLayouts.get(boardId) : issueId
+    const previous = undo && recentLayouts.get(boardId);
+    const targets = undo ? previous?.positions : issueId
       ? arrangeIssueCards(entries.filter(c => c.issue_id === issueId).map(c => c.id), issueId)
-      : wholeBoard(entries, topics);
+      : wholeBoard(layout.groups, topics);
     if (!targets) return;
     const byId = new Map(targets.map(p => [p.id, p]));
     const positions = entries.map(c => {
@@ -627,6 +765,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
       return notify(copy("卡片已变化，无法撤销排布。", "Cards changed. Cannot undo this layout."));
     }
     if (!positions.some(p => p.x !== p.fromX || p.y !== p.fromY)) {
+      if (layout && !automatic && scale < 0.75) followReadingPoint(entries, byId, false);
       if (!automatic) notify(copy("卡片已排整齐", "Cards are already arranged"));
       return;
     }
@@ -634,18 +773,37 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     try {
       await invoke("nuts_board_arrange", { boardId: destination, positions });
       if (boardId !== destination || !visible() || epoch !== loading) return;
-      if (undo) recentLayouts.delete(boardId);
-      else recentLayouts.set(boardId, positions.map(p => ({ ...p, x: p.fromX, y: p.fromY, fromX: p.x, fromY: p.y })));
+      if (undo) {
+        recentLayouts.delete(boardId);
+        if (previous.view) {
+          if (scale === previous.after.scale && cameraX === previous.after.cameraX && cameraY === previous.after.cameraY) {
+            ({ cameraX, cameraY } = previous.view);
+            setZoom(previous.view.scale);
+            rememberViewport();
+          } else followReadingPoint(entries, byId, true);
+        }
+      } else {
+        const view = layout && { cameraX, cameraY, scale };
+        if (layout) followReadingPoint(entries, byId, automatic);
+        recentLayouts.set(boardId, {
+          positions: positions.map(p => ({ ...p, x: p.fromX, y: p.fromY, fromX: p.x, fromY: p.y })),
+          view, after: { cameraX, cameraY, scale },
+          order: topics && orderedBoards.get(boardId),
+        });
+      }
+      const reuseOrder = topics && orderedBoards.get(boardId)?.fingerprint === content();
       for (const p of positions) position(cards.get(p.id), p.x, p.y);
+      if (reuseOrder) orderedBoards.set(boardId, { fingerprint: content(), topics });
+      // Undo restores the exact prior request. Never reuse it after an edit or a manual move.
+      if (previous?.order && previous.order.fingerprint === content()) orderedBoards.set(boardId, previous.order);
       renderGroups();
-      if (!issueId && !automatic && !undo) { fitContent(); rememberViewport(); }
       if (undo) notify(copy("已撤销整理", "Layout restored"));
       else {
-        const layout = recentLayouts.get(destination);
+        const savedLayout = recentLayouts.get(destination);
         notify(copy("卡片已整理", "Cards arranged"), { action: {
           label: copy("撤销", "Undo"),
           run: () => {
-            if (visible() && boardId === destination && recentLayouts.get(destination) === layout) void arrange(null, false, true);
+            if (visible() && boardId === destination && recentLayouts.get(destination) === savedLayout) void arrange(null, false, true);
           },
         } });
       }
@@ -905,7 +1063,7 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     const title = copy("Agent 值守", "Agent watch");
     labelIcon(organize, title);
     panel.querySelector("h2").textContent = title;
-    part("layout-hint").textContent = copy("Agent 整理会在程序整理基础上根据内容相关性进行排布。", "Agent arrangement also groups cards by related content.");
+    part("layout-hint").textContent = copy("议题内部布局不变。Agent 会收到摘要和本机识别的图片文字，可跨堆整理相关散卡。", "Issues stay intact. Agents receive excerpts and locally recognized image text to group related loose cards.");
     part("duty-hint").textContent = copy("向 Agent 发送最近 24 张散卡的标题和摘要，建议送至收件箱。", "Shares titles and excerpts of up to 24 ungrouped cards. Suggestions go to your Inbox.");
     const titles = {
       auto: copy("自动整理白板", "Auto-arrange board"),
@@ -1506,6 +1664,19 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     }
   });
   window.addEventListener("keyup", event => { if (event.code === "Space") { spaceDown = false; paintPan(); } });
+  // Opening the board animates the sidebar. The saved reading point belongs
+  // at the viewport centre even when the width changes after the first render.
+  let paintedWidth = 0, paintedHeight = 0;
+  new ResizeObserver(() => {
+    if (!visible() || restoreViewportOnLoad || gesture || !cards.size || !paintedWidth || !paintedHeight ||
+        !viewport.clientWidth || !viewport.clientHeight) return;
+    cameraX += (viewport.clientWidth - paintedWidth) / 2;
+    cameraY += (viewport.clientHeight - paintedHeight) / 2;
+    paintedWidth = viewport.clientWidth;
+    paintedHeight = viewport.clientHeight;
+    paintCamera();
+  }).observe(viewport);
+
   function paintCamera() {
     board.style.transform = `translate(${cameraX}px, ${cameraY}px) scale(${scale})`;
     const spacing = 20 * scale;
@@ -1537,6 +1708,8 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
   window.addEventListener("pagehide", flushViewport);
 
   function restoreViewport() {
+    paintedWidth = viewport.clientWidth;
+    paintedHeight = viewport.clientHeight;
     let saved;
     try { saved = JSON.parse(readPreference(viewportKey(boardId))); } catch {}
     if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)

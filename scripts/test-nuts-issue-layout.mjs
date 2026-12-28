@@ -25,10 +25,24 @@ try {
         case "nuts_watch_periods":
           if (args.task) window.adviceTime = args.minutes;
           return {advice: window.adviceTime || 1440};
+        case "nuts_board_move":
+          Object.assign(window.layoutRows.find(c => c.id === args.id), {x: args.x, y: args.y});
+          return;
         case "nuts_card_order":
+          if (window.missingModel) throw new Error("WORKBUDDY_MODEL_UNAVAILABLE");
           window.orderedBy = args.provider;
+          window.orderInput = args.geometry;
+          window.orderCalls = (window.orderCalls || 0) + 1;
+          if (window.delayOrder) {
+            window.delayOrder = false;
+            await new Promise(resolve => { window.finishOrder = resolve; });
+          }
+          if (args.geometry?.length === 5) return [{cards:[1,3,0,4,2], regroup:false}];
+          if (args.geometry?.length === 6) return [
+            {cards:[0,1,2], regroup:true}, {cards:[3,4,5], regroup:false},
+          ];
           // Related cards 1 and 3 share a topic with a loose card, never an issue.
-          return [[1, 0, 3], [2]];
+          return [{cards:[1,0,3], regroup:false}, {cards:[2], regroup:false}];
         case "nuts_board_research":
           if (args.action === "start") window.research = { generation: "r1", status: "queued", provider: args.provider, hours: args.hours, brief: args.brief };
           if (args.action === "off") window.research = null;
@@ -38,7 +52,11 @@ try {
         case "nuts_save_rules": window.defaultFormat = args.defaultFormat; return {};
         case "nuts_board_config": return { scene: "quick", default_format: window.defaultFormat, rules: { name: "随手记", text: "Use sources", version: 1 },
           issue_templates: { version: 1, items: [{ key: "compare-teaching", name: "比较两种教法", goal: "比较适用条件与评估方式" }] } };
-        case "nuts_board_cards": return window.layoutRows;
+        case "nuts_image_thumbnail": {
+          const [w, h] = window.layoutRows.find(c => c.id === args.cardId).size;
+          return `data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'/>`;
+        }
+        case "nuts_board_cards": return structuredClone(window.layoutRows);
         case "nuts_choose_materials": return files;
         case "nuts_board_file": {
           const index = files.indexOf(args.path);
@@ -145,9 +163,9 @@ try {
   assert.equal(second.template, "custom:compare-teaching");
   const [a, b, c] = second.positions;
   assert.equal(a.y, b.y);
-  assert.equal(b.x - a.x, 244);
+  assert.equal(b.x - a.x, 232);
   assert.equal(c.x, a.x);
-  assert.equal(c.y - a.y, 140);
+  assert.equal(c.y - a.y, 128);
   assert.ok(a.y - 40 >= before[0].y + 116);
 
   const icon = page.locator(".nuts-agent-actions [data-derive-issue]");
@@ -264,7 +282,7 @@ try {
   const rightEdge = el => el.getBoundingClientRect().right;
   assert.ok(Math.abs(await act("now").evaluate(rightEdge) - await page.locator("#nutsAutoPeriod").evaluate(rightEdge)) < 1);
   assert.equal(await page.locator("#nutsLayoutProviderValue").textContent(), "程序整理");
-  assert.equal(await watch.locator("[data-layout-hint]").textContent(), "Agent 整理会在程序整理基础上根据内容相关性进行排布。");
+  assert.equal(await watch.locator("[data-layout-hint]").textContent(), "议题内部布局不变。Agent 会收到摘要和本机识别的图片文字，可跨堆整理相关散卡。");
   await choose("nutsLayoutProvider", "WorkBuddy");
   await choose("nutsAutoPeriod", "每 2 天");
   assert.equal(await state("auto"), "false");
@@ -325,10 +343,11 @@ try {
   await page.waitForFunction(() => window.arranges === 3);
   const grouped = await snapshot();
   assert.deepEqual(grouped.map(c => c.issue_id), scattered.map(c => c.issue_id));
-  const widthOf = card => page.locator(`.nuts-card[data-card-id="${card.id}"]`).evaluate(node => node.offsetWidth);
-  assert.equal(grouped[1].y, grouped[3].y);
-  assert.equal(grouped[3].x - grouped[1].x - await widthOf(grouped[1]), 24);
-  assert.equal(grouped[2].x - grouped[3].x - await widthOf(grouped[3]), 64);
+  const relative = rows => rows.slice(1).map(c => [c.x - rows[1].x, c.y - rows[1].y]);
+  assert.deepEqual(relative(grouped), relative(scattered), "Scheduled Agent layout must only translate an issue");
+  assert.deepEqual(await page.evaluate(() => window.orderInput.map(c => [c.x, c.y])),
+    scattered.map(c => [c.x, c.y]));
+  assert.equal(await page.evaluate(() => window.orderInput.every(c => c.width > 0 && c.height > 0)), true);
   await organize.click();
   assert.equal(await details.count(), 0);
   await expand("advice");
@@ -370,8 +389,214 @@ try {
   assert.equal(await deadline(), savedDeadline);
   await act("auto").click();
   await act("close").click();
+  // Same mix as the cat cursor board. The normal renderer measures notes, links and images.
+  await page.setViewportSize({ width: 1440, height: 1450 });
+  await page.evaluate(() => {
+    const key = "nuts-issue-layout-fixture";
+    const { issues } = JSON.parse(localStorage.getItem(key));
+    const cards = ["背景", "打字猫", "Clack", "Cat cursor", [440,318], "作者原帖", "预览",
+      "Mona", "cat-cursor", [308,278], [286,284], "罗小黑", "衍生"].map((item, i) => {
+      const card = { id: "cat-" + i, issue_id: "grouped", issue_title: issues[0].title,
+        x: 40 + i % 3 * 240, y: 80 + Math.floor(i / 3) * 150 };
+      if (Array.isArray(item)) return { ...card, title: "Image.png", kind: "png", size: item };
+      if (!i) return { ...card, kind: "note", title: item, excerpt: "猫咪光标创意被快速复制。".repeat(10) };
+      const preview = [1, 2, 3, 7, 8].includes(i);
+      return { ...card, title: preview && i !== 1 ? item + " 猫咪光标创意项目介绍和社区作品展示" : item,
+        kind: "link", url: "https://example.org/" + i, preview_ready: true,
+        description: preview ? "可爱的猫咪光标项目介绍和社区作品展示。" : "",
+        preview_image: preview ? "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='220' height='100'/>" : null };
+    });
+    localStorage.setItem(key, JSON.stringify({ cards, issues }));
+    localStorage.setItem("nutbook.nuts.linkLayout:default", "large");
+    localStorage.setItem("nutbook.nuts.watch.default.layout", "local");
+  });
+  const openCats = async () => {
+    await page.reload();
+    await page.locator("#nutsEntry").click();
+    await page.waitForFunction(() => document.querySelectorAll(".nuts-card.has-image-thumbnail").length === 3);
+  };
+  await openCats();
+  const rects = () => page.locator(".nuts-card[data-card-id^=cat-]").evaluateAll(nodes =>
+    nodes.map(n => ({ x: n.offsetLeft, y: n.offsetTop, w: n.offsetWidth, h: n.offsetHeight })));
+  const original = await rects();
+  await menu("nuts-arrange-issue");
+  const packed = await rects();
+  const sizes = rows => rows.map(({w,h}) => [w,h]);
+  assert.deepEqual(sizes(packed), sizes(original));
+  assert.equal(packed.length, 13);
+  const area = await group.evaluate(n => n.offsetWidth * n.offsetHeight);
+  const density = packed.reduce((sum, r) => sum + r.w * r.h, 0) / area;
+  console.log("Cat issue occupancy", density);
+  assert.ok(density >= 0.70, JSON.stringify(packed));
+  for (const [i, a] of packed.entries()) for (const b of packed.slice(i + 1)) {
+    assert.ok(a.x + a.w + 12 <= b.x || b.x + b.w + 12 <= a.x ||
+      a.y + a.h + 12 <= b.y || b.y + b.h + 12 <= a.y);
+  }
+  await page.locator("#toast button").click();
+  assert.deepEqual(await rects(), original);
+  await menu("nuts-arrange-issue");
+  assert.deepEqual(await rects(), packed);
+  await openCats();
+  assert.deepEqual(await rects(), packed);
+  await menu("nuts-arrange-issue");
+  assert.deepEqual(await rects(), packed);
+  await organize.click();
+  await expand("auto");
+  await act("now").click();
+  assert.deepEqual(await rects(), packed, "Board arrangement preserves compact issue layout");
+  assert.equal(await page.evaluate(() => window.arranges || 0), 0);
+  assert.equal(await page.evaluate(() => window.orderedBy), undefined);
+  // Two spatial piles with identical titles and a distant singleton. An Agent
+  // deliberately mixes all five in one topic and reverses order inside each pile.
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.evaluate(() => {
+    const cards = [[100,100],[341,106],[1200,200],[1448,197],[3900,3600]].map(([x,y],i) =>
+      ({ id:"idea-"+i, kind:"note", title:"灵感", excerpt:"同一个关键词，不同的想法", x, y }));
+    localStorage.setItem("nuts-issue-layout-fixture", JSON.stringify({cards, issues:[]}));
+    localStorage.setItem("nutbook.nuts.viewport:default", JSON.stringify({x:210,y:158,scale:0.35}));
+  });
+  await page.reload();
+  await page.locator("#nutsEntry").click();
+  const firstIdea = page.locator('.nuts-card[data-card-id="idea-0"]');
+  await firstIdea.waitFor();
+  await page.evaluate(() => Promise.all(document.querySelector(".app-shell").getAnimations().map(a => a.finished)));
+  const zoom = () => page.locator("#nutsZoom").textContent();
+  const arrangeNow = async (provider) => {
+    await organize.click();
+    if (!await act("now").isVisible()) await expand("auto");
+    if (provider) await choose("nutsLayoutProvider", provider);
+    await act("now").click();
+  };
+  const assertPiles = rows => {
+    for (const [a,b] of [[0,1],[2,3]]) {
+      assert.equal(rows[a].y, rows[b].y);
+      assert.equal(Math.abs(rows[a].x-rows[b].x), 244);
+    }
+    for (const [i,a] of rows.entries()) for (const [j,b] of rows.entries()) {
+      if (Math.floor(i/2) === Math.floor(j/2)) continue;
+      assert.ok(Math.abs(a.x-b.x) >= 220+64 || Math.abs(a.y-b.y) >= 116+64);
+    }
+    assert.ok(rows.every(c => !c.issue_id));
+  };
+  const start = await snapshot();
+  assert.equal(await zoom(), "35%");
+  const startRect = await firstIdea.boundingBox();
+  await arrangeNow();
+  assert.equal(await zoom(), "75%");
+  assertPiles(await snapshot());
+  const endRect = await firstIdea.boundingBox();
+  const viewport = await page.locator("#nutsBoardViewport").boundingBox();
+  assert.ok(endRect.x > viewport.x && endRect.x + endRect.width < viewport.x + viewport.width);
+  const lastRect = await page.locator('.nuts-card[data-card-id="idea-4"]').boundingBox();
+  assert.ok(lastRect.x + lastRect.width < viewport.x + viewport.width, "Show all piles when they fit");
+  assert.ok(Math.abs(startRect.y + startRect.height/2 - endRect.y - endRect.height/2) < 1);
+  await page.locator("#toast button").click();
+  assert.deepEqual(await snapshot(), start);
+  assert.equal(await zoom(), "35%");
+  await arrangeNow("WorkBuddy");
+  const sorted = await snapshot();
+  assertPiles(sorted);
+  assert.ok(sorted[1].x < sorted[0].x);
+  assert.deepEqual(await page.evaluate(() => window.orderInput.map(c => c.group)), [0,0,1,1,2]);
+  await arrangeNow();
+  assert.equal(await page.evaluate(() => window.orderCalls), 1);
+  assert.deepEqual(await snapshot(), sorted);
+  const dragIdea = async () => {
+    const rect = await firstIdea.boundingBox();
+    await page.mouse.move(rect.x + 20, rect.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(rect.x + 32, rect.y + 26, {steps: 4});
+    await page.mouse.up();
+  };
+  await dragIdea();
+  assert.notDeepEqual(await snapshot(), sorted);
+  await page.evaluate(() => { window.delayOrder = true; });
+  await arrangeNow();
+  await page.waitForFunction(() => !!window.finishOrder);
+  assert.equal(await page.evaluate(() => window.orderCalls), 2);
+  await dragIdea();
+  const moved = await snapshot();
+  await page.evaluate(() => window.finishOrder());
+  await page.clock.fastForward(500);
+  assert.deepEqual(await snapshot(), moved, "Late Agent reply must not override a manual move");
+  await arrangeNow();
+  assert.equal(await page.evaluate(() => window.orderCalls), 3);
+  // Two 12px drags at 75% zoom have pulled idea-0 clear of its original pile.
+  const split = await snapshot();
+  const input = await page.evaluate(() => window.orderInput);
+  assert.notEqual(input[0].group, input[1].group);
+  assert.equal(input[2].group, input[3].group);
+  assert.ok(Math.abs(split[0].x-split[1].x) >= 284 || Math.abs(split[0].y-split[1].y) >= 180);
+  await page.locator("#nutsZoomFit").click();
+  assert.notEqual(await zoom(), "75%");
+  // A note and its sources begin in different spatial piles. Only an explicit
+  // high-confidence topic may extract them from their unrelated neighbours.
+  await page.evaluate(() => {
+    const cards = [
+      { id:"research", kind:"note", title:"药物研发", excerpt:"实验猴供应紧张", x:847, y:309 },
+      { id:"source-image", kind:"png", title:"Image.png", size:[440,75], x:127, y:605 },
+      { id:"news", kind:"link", title:"实验猴价格上涨", url:"https://example.org/news", preview_ready:true, x:603, y:605 },
+      { id:"unrelated", kind:"note", title:"其他", excerpt:"另一个想法", x:603, y:309 },
+      { id:"another", kind:"note", title:"其他", excerpt:"另一个项目", x:847, y:605 },
+      { id:"isolated", kind:"note", title:"其他", excerpt:"独立素材", x:1700, y:800 },
+    ];
+    localStorage.setItem("nuts-issue-layout-fixture", JSON.stringify({cards, issues:[]}));
+    localStorage.setItem("nutbook.nuts.watch.default.layout", "workbuddy");
+  });
+  await page.reload();
+  await page.locator("#nutsEntry").click();
+  await page.locator(".nuts-card.has-image-thumbnail").waitFor();
+  const mixed = await snapshot();
+  await page.evaluate(() => { window.missingModel = true; });
+  await arrangeNow();
+  assert.match(await page.locator("#toast").textContent(), /WorkBuddy.*模型|WorkBuddy model/);
+  assert.deepEqual(await snapshot(), mixed);
+  await page.evaluate(() => { window.missingModel = false; });
+  await arrangeNow();
+  const related = await snapshot();
+  const geometry = await page.evaluate(() => window.orderInput);
+  assert.notEqual(geometry[0].group, geometry[1].group);
+  assert.equal(geometry[0].group, geometry[3].group);
+  assert.equal(geometry[1].group, geometry[4].group);
+  const distance = (i,j) => {
+    const a = related[i], b = related[j];
+    return Math.hypot(Math.max(0,a.x-b.x-geometry[j].width,b.x-a.x-geometry[i].width),
+      Math.max(0,a.y-b.y-geometry[j].height,b.y-a.y-geometry[i].height));
+  };
+  for (const i of [0,1,2]) {
+    assert.ok([0,1,2].some(j => j !== i && distance(i,j) <= 48));
+    for (const j of [3,4,5]) assert.ok(distance(i,j) > 48);
+  }
+  assert.ok(related.every(c => !c.issue_id));
+  await page.locator("#toast button").click();
+  assert.deepEqual(await snapshot(), mixed);
+  await arrangeNow();
+  assert.deepEqual(await snapshot(), related);
+  assert.equal(await page.evaluate(() => window.orderCalls), 1, "Exact undo and re-arrange can reuse the reply");
+  // Reading point near an edge: blank space should not displace the first rows.
+  await page.evaluate(() => {
+    const cards = Array.from({length: 80}, (_,i) => ({id: "edge-"+i, kind:"note", title:"A", excerpt:"B",
+      x:100 + i%8*500, y:100 + Math.floor(i/8)*500}));
+    localStorage.setItem("nuts-issue-layout-fixture", JSON.stringify({cards, issues:[]}));
+    localStorage.setItem("nutbook.nuts.watch.default.layout", "local");
+    localStorage.setItem("nutbook.nuts.viewport:default", JSON.stringify({x:210,y:158,scale:1}));
+  });
+  await page.reload();
+  await page.locator("#nutsEntry").click();
+  const edge = page.locator('.nuts-card[data-card-id="edge-0"]');
+  await edge.waitFor();
+  await page.evaluate(() => Promise.all(document.querySelector(".app-shell").getAnimations().map(a => a.finished)));
+  await arrangeNow();
+  const firstBox = await edge.boundingBox();
+  const bounds = await page.locator("#nutsBoardViewport").boundingBox();
+  assert.ok(firstBox.x - bounds.x < 35 && firstBox.y - bounds.y < 35);
+  assert.equal(await zoom(), "100%");
+  const all = await snapshot();
+  assert.ok(Math.max(...all.map(c => c.x)) > Math.max(...all.map(c => c.y)));
+  await arrangeNow();
+  assert.deepEqual(await snapshot(), all);
   console.log("Board organization passed: right-click, derivative, undo, timer, suggestion review, cancel and locale.");
-  console.log("NUTS issue layout passed: imported files, cancel, failed save, grouped grid and reopen");
+  console.log("NUTS issue layout passed: imported files, cancel, failed save, compact grouping and reopen");
 } finally {
   await browser.close();
 }
