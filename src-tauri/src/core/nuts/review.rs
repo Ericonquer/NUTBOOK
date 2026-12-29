@@ -17,6 +17,18 @@ pub struct Comment {
     pub color: Option<String>,
 }
 
+pub fn timeline(dir: &Path, id: &str) -> Result<Vec<(i64, Vec<Comment>)>> {
+    let db = open(dir)?;
+    let mut query = db.prepare("SELECT base_version, comments FROM nuts_review_rounds
+        WHERE issue_id=?1 ORDER BY next_version DESC").map_err(|e| e.to_string())?;
+    let rows = query.query_map([id], |row| Ok((row.get(0)?, row.get::<_, String>(1)?)))
+        .map_err(|e| e.to_string())?;
+    rows.map(|row| {
+        let (version, raw) = row.map_err(|e| e.to_string())?;
+        Ok((version, serde_json::from_str(&raw).map_err(|e| e.to_string())?))
+    }).collect()
+}
+
 pub fn history(dir: &Path, id: &str, version: i64) -> Result<Vec<Comment>> {
     let raw: Option<String> = open(dir)?
         .query_row(
@@ -144,6 +156,8 @@ mod tests {
             3
         );
         assert_eq!(history(dir, &id, 1).unwrap().len(), 1);
+        let rounds = timeline(dir, &id).unwrap();
+        assert_eq!((rounds[0].0, rounds[0].1.len()), (1, 1));
         let next = super::super::claim(dir, &id, Some("Next round".into())).unwrap();
         assert!(!next.extra.unwrap().contains("Clarify the example"));
     }

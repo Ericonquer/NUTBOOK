@@ -353,6 +353,7 @@
     s.generation++;
     s.editor?.destroy?.();
     s.root.remove();
+    s.cancelSummary?.();
     if (active === s) active = null;
   }
   function inlineHtml(html) {
@@ -834,6 +835,10 @@
     try{s.rememberLogin.checked=localStorage.getItem(`nutbook.${deliveryPlatform(s)}.rememberLogin`)==='true';}catch{}
   }
   function setPreviewMode(s,mode) {
+    if (mode !== s.mode) {
+      s.summaryRevision = (s.summaryRevision || 0) + 1;
+      s.cancelSummary?.();
+    }
     s.mode = mode;
     for (const [node, value] of [[s.wechatMode,'wechat'],[s.xMode,'x'],[s.weiboMode,'weibo']]) {
       node.setAttribute('aria-selected', String(mode === value)); node.tabIndex = mode === value ? 0 : -1;
@@ -938,34 +943,6 @@
       }, { once: true }); input.click();
     });
   }
-  function extractSummary(section, limit, title) {
-    // Full-document sentence scoring; fragments without terminal punctuation
-    // are excluded so outlines do not masquerade as a summary.
-    const blocks = [...section.querySelectorAll('p,blockquote')].filter(node => !node.parentElement.closest('blockquote'));
-    const sentences = blocks.flatMap(node => node.textContent.replace(/https?:\/\/\S+/g,'').split(/\n+/))
-      .flatMap(line => line.match(/[^。！？.!?]+[。！？.!?][”’"']?/g) || [])
-      .map(value => value.trim()).filter(value => Array.from(value).length >= 12 && !/^(大家好|你好|目录|前言|视角[：:]|思路[：:]|从.{0,24}(角度|视角).{0,8}(聊|谈)|hello|hi\b)/i.test(value));
-    const stop = new Set(['这个','那个','我们','你们','他们','一个','一些','所有','可以','需要','就是','还是','因为','所以','但是','然后','时候','自己','最后','the','and','that','this','with','from']);
-    const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh',{granularity:'word'}) : null;
-    const words = value => segmenter ? [...segmenter.segment(value.toLowerCase())].filter(part => part.isWordLike).map(part => part.segment).filter(word => Array.from(word).length > 1 && !stop.has(word)) : value.toLowerCase().match(/[a-z]{3,}|[\u4e00-\u9fff]{2}/g) || [];
-    const frequencies = new Map();
-    const sentenceWords = sentences.map(words);
-    for (const tokens of sentenceWords) for (const word of new Set(tokens)) frequencies.set(word,(frequencies.get(word) || 0) + 1);
-    const titleWords = new Set(words(title));
-    const ranked = sentences.map((value,index) => {
-      const tokens = [...new Set(sentenceWords[index])];
-      let score = tokens.reduce((sum,word) => sum + Math.log(1 + frequencies.get(word)) + (titleWords.has(word) ? 3 : 0),0) / Math.sqrt(Math.max(tokens.length,1));
-      if (/^(我|我们).{0,12}(接触|记得|参加|学习|误打误撞)/.test(value)) score *= .5;
-      return {value,index,score};
-    }).filter(item => Array.from(item.value).length <= limit).sort((a,b) => b.score - a.score || a.index - b.index);
-    if (!ranked.length) return '';
-    const selected = [ranked[0]];
-    if (limit > 44) {
-      const second = ranked.slice(1).find(item => Array.from(selected[0].value + item.value).length <= limit);
-      if (second) selected.push(second);
-    }
-    return selected.sort((a,b) => a.index - b.index).map(item => item.value).join('');
-  }
   function updateSummaryPanel(s) {
     if (!s.summaryPanel) return;
     const mode = s.mode === 'weibo' ? 'weibo' : 'wechat';
@@ -983,6 +960,7 @@
     const candidate = s.summaryCandidates?.[mode] || '';
     s.summaryInput.value = candidate || s.data.metadata?.[mode] || '';
     s.summaryInput.readOnly = Boolean(candidate);
+    s.paintSummaryAgent?.();
     s.summaryAdopt.hidden = !candidate;
     s.summaryCancel.hidden = !candidate;
     const count = Array.from(s.summaryInput.value).length;
@@ -1013,6 +991,7 @@
     });
     s.summaryInput.addEventListener('input', () => {
       if (s.summaryInput.readOnly) return;
+      s.summaryRevision = (s.summaryRevision || 0) + 1;
       const mode = s.mode === 'weibo' ? 'weibo' : 'wechat';
       s.data.metadata ||= {};
       const history = s.summaryHistory[mode] ||= {values:[s.data.metadata[mode] || ''], index:0};
@@ -1030,23 +1009,6 @@
       s.errors.textContent = '';
       if (value) s.summaryInput.focus();
     };
-    const extract = iconButton('summary',text('extract'),async () => {
-      if (s.extracting) return;
-      const mode = s.mode;
-      const markdown = flush(s);
-      s.extracting = true;
-      try {
-        const html = await s.bridge.invoke('render_formatting_markdown',{markdown});
-        if (!current(s) || s.mode !== mode || flush(s) !== markdown) return;
-        const section = inlineHtml(html);
-        const title = section.querySelector('h1')?.textContent || s.name;
-        section.querySelectorAll('h1,h2,h3,h4,h5,h6,img,pre,code,table,ul,ol').forEach(node => node.remove());
-        section.querySelectorAll('a').forEach(node => node.replaceWith(node.textContent));
-        const value = extractSummary(section, mode === 'weibo' ? 44 : 120, title);
-        if (value) propose(value); else { propose(''); s.errors.textContent = text('noCandidate'); }
-      } catch (error) { if (current(s)) s.errors.textContent = s.bridge.error(error); }
-      finally { s.extracting = false; }
-    });
     const selectionButton = iconButton('draft',text('useSelection'),() => {
       const selected = s.editor?.takeSelectedText?.() || '';
       if (selected) propose(selected); else s.errors.textContent = text('noSelection');
@@ -1068,10 +1030,79 @@
       s.summaryInput.focus();
     });
     s.summaryCancel = button(text('cancelCandidate'),() => { propose(''); s.summaryInput.focus(); });
+    const agent = window.nutbookNutsAgent;
+    const local = (zh, en) => s.bridge.language() === 'en-US' ? en : zh;
+    let selectedAgent = '';
+    const providerId = () => selectedAgent || agent?.defaultProvider?.() || '';
+    const switcher = button('', () => agent.selectProvider(switcher, value => {
+      selectedAgent = value;
+      s.paintSummaryAgent();
+    }, true));
+    switcher.setAttribute('aria-haspopup', 'menu');
+    const generate = iconButton('summary', '', () => s.summaryRun ? s.cancelSummary() : generateSummary());
+    const pair = element('div','',{class:'formatting-summary-agent'});
+    pair.append(switcher, generate);
+    const generateSummary = async () => {
+      const provider = providerId();
+      if (!provider || s.summaryRun) return;
+      const key = 'summary-' + uniqueId();
+      const mode = s.mode;
+      const revision = s.summaryRevision;
+      const markdown = flush(s);
+      const fresh = () => current(s) && !s.deliveryPanel?.open && s.mode === mode && !s.summaryComposing && !s.summaryInput.readOnly &&
+        revision === s.summaryRevision && flush(s) === markdown;
+      if (s.summaryRun || !fresh()) return;
+      s.summaryRun = key;
+      s.paintSummaryAgent();
+      s.errors.textContent = '';
+      try {
+        const html = await s.bridge.invoke('render_formatting_markdown',{markdown});
+        if (s.summaryRun !== key || !current(s)) return;
+        const section = inlineHtml(html);
+        const title = section.querySelector('h1')?.textContent || s.name;
+        section.querySelectorAll('script,style').forEach(node => node.remove());
+        for (const block of section.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,br,tr')) block.after('\n');
+        const value = await s.bridge.invoke('nuts_generate_summary', { key, provider, platform: mode, title, article: section.textContent });
+        if (s.summaryRun !== key || !current(s)) return;
+        if (!fresh()) {
+          s.status.textContent = local('内容已修改，已保留你的输入。','Content changed. Your edits were kept.');
+          return;
+        }
+        s.summaryInput.value = value;
+        s.summaryInput.dispatchEvent(new Event('input'));
+        s.status.textContent = local('已自动填入，可撤销。','Filled in. You can undo this change.');
+      } catch (error) {
+        if (current(s) && s.summaryRun === key) s.errors.textContent =
+          /AGENT_NOT_CONNECTED/.test(String(error)) ? local('Agent 未连接，请更换或重新连接。','Reconnect or choose another Agent.') :
+          /INVALID_SUMMARY|INVALID_LAYOUT/.test(String(error)) ? local('生成内容为空、格式不符或超出字数，请重试。','Invalid or too long. Try again.') : s.bridge.error(error);
+      } finally {
+        if (s.summaryRun === key) { s.summaryRun = null; s.paintSummaryAgent(); }
+      }
+    };
+    s.cancelSummary = () => {
+      if (!s.summaryRun) return;
+      const issueId = s.summaryRun;
+      s.summaryRun = null;
+      s.paintSummaryAgent();
+      void s.bridge.invoke('nuts_agent_cancel', { issueId }).catch(() => {});
+    };
+    s.paintSummaryAgent = () => {
+      const label = s.summaryRun ? local('生成中 · 取消','Generating · Cancel') : local('生成','Generate');
+      const name = agent?.providers?.find(entry => entry.value === providerId())?.label;
+      generate.disabled = !s.summaryRun && (s.summaryInput.readOnly || !name);
+      switcher.textContent = (name || local('选择 Agent','Choose Agent')) + ' ▾';
+      switcher.disabled = Boolean(s.summaryRun || s.summaryInput.readOnly);
+      generate.querySelector('path').setAttribute('d', icons[s.summaryRun ? 'close' : 'summary']);
+      generate.querySelector('.formatting-tooltip').textContent = label;
+      generate.setAttribute('aria-label', label);
+      switcher.title = local('选择 Agent','Choose Agent') + (name ? ' · ' + name : '');
+      switcher.setAttribute('aria-label',switcher.title);
+    };
     const head = element('div','',{class:'formatting-summary-head'});
-    head.append(s.summaryLabel,element('span',text('experimental'),{class:'formatting-experimental',title:text('experimentalHelp')}),s.summaryCount,extract,selectionButton,copyButton);
+    head.append(s.summaryLabel,s.summaryCount,selectionButton,copyButton);
     const actions = element('div','',{class:'formatting-summary-actions'});
     actions.append(s.summaryCancel,s.summaryAdopt);
+    if (agent?.selectProvider) head.insertBefore(pair, selectionButton);
     panel.append(head,s.summaryInput,actions);
     return panel;
   }
@@ -1129,6 +1160,12 @@
     for(const [platform,icon,key] of [['wechat','wechat','sendWechat'],['x','x','sendX'],['weibo','weibo','sendWeibo']]){
       const send=iconButton(icon,text(key),()=>{
         if(s.composing){s.status.textContent=text('compose');return;}
+        if (s.summaryRun) {
+          s.summaryOpen = true;
+          updateSummaryPanel(s);
+          s.status.textContent = bridge.language() === 'en-US' ? 'Wait for generation or cancel it first.' : '请等待生成完成，或先取消生成。';
+          return;
+        }
         setPreviewMode(s,platform);setDeliveryDialog(s,true);pollDelivery(s);
       });
       send.hidden=!bridge.wechatDelivery;send.setAttribute('aria-haspopup','dialog');send.setAttribute('aria-expanded','false');

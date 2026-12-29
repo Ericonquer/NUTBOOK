@@ -40,7 +40,7 @@ window.openNutbookNutsReview = async function ({ invoke, copy, markdownToHtml, o
   let loading = true;
   let active = true;
   let sending = false;
-  let issue = issueState;
+  let issue = issueState && { ...issueState };
   let timer;
   const editable = () => issue ? issue.status === "review" && issue.latest_version === version && !issue.archived_at : canEdit;
   const colors = window.NutbookReviewColors;
@@ -108,8 +108,8 @@ window.openNutbookNutsReview = async function ({ invoke, copy, markdownToHtml, o
     try {
       const latest = (await invoke("nuts_list")).find(entry => entry.id === issueId);
       if (!active || !latest || sending) return;
-      if (latest.status === issue?.status && latest.latest_version === issue?.latest_version && latest.archived_at === issue?.archived_at) return;
-      issue = latest;
+      if (latest.status === issue?.status && latest.latest_version === issue?.latest_version && latest.result_version === issue?.result_version && latest.archived_at === issue?.archived_at) return;
+      issue = { ...latest };
       if (!editable()) form.hidden = true;
       await loadComments();
       if (!active) return;
@@ -280,6 +280,10 @@ window.openNutbookNutsReview = async function ({ invoke, copy, markdownToHtml, o
     submit.disabled = loading || sending || !editable() || !comments.length || !form.hidden;
     palette.sync();
     renderNotice();
+    if (documentView && issue) window.renderNutsReviewActions?.({
+      issue, version, footer, list, status, submit, pending: comments.length,
+      busy: loading || sending || !form.hidden, refresh: refreshIssue
+    });
   }
 
   function edit(value, index = null, draft = "") {

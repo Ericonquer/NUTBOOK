@@ -27,7 +27,11 @@ try {
         case "nuts_scene_catalog": return { scenes: [{ id: "quick", tasks: [] }] };
         case "nuts_board_config": return { scene: "quick", rules: { name: "随手记" } };
         case "nuts_boards": return [{ id: "default", name: "随手记" }];
-        case "nuts_list": return [window.testIssue];
+        case "nuts_save_result":
+          Object.assign(window.testIssue, {result_version:args.version,status:"done"});
+          return {id:91};
+        case "nuts_review_timeline": return [[1,[{text:"核对原稿数据"}]]];
+        case "nuts_list": return [structuredClone(window.testIssue)];
         case "nuts_issue_context": return { task: { goal: "整理虚构课堂资料" }, rules: { name: "随手记", text: "", version: 1 }, materials: [
           {id: "note", kind: "note", title: "写一条微博", body: "根据这张图写一条虚构微博"},
           {id: "link", kind: "link", title: "example.invalid", body: "https://example.invalid/"},
@@ -143,6 +147,19 @@ try {
     {issueId:'agent-test',version:2,url:'assets/returned (1).png',language:'zh-CN'},
     {issueId:'agent-test',version:2,url:'asset/legacy.png',language:'zh-CN'}
   ]);
+  const pane = page.locator(".nuts-document-review-pane");
+  await pane.getByRole("button",{name:"收为成果",exact:true}).click();
+  await pane.getByRole("button",{name:"确认收为成果"}).click();
+  await pane.getByText("已收为成果 · 第 2 版").waitFor();
+  const historyLabel = pane.locator("[data-result-history] summary");
+  assert.equal(await historyLabel.evaluate(n=>getComputedStyle(n).listStyleType),"none");
+  const before = await historyLabel.evaluate(n=>getComputedStyle(n,"::before").transform);
+  assert.notEqual(before,"none");
+  await historyLabel.click();
+  assert.notEqual(await historyLabel.evaluate(n=>getComputedStyle(n,"::before").transform),before);
+  assert.equal(await pane.getByRole("button",{name:"返回议题"}).locator("svg").count(),1);
+  assert.equal(await pane.locator("footer .button-primary:visible").textContent(),"在资料库打开");
+  await pane.getByText("核对原稿数据").waitFor();
   assert.deepEqual(errors, []);
   console.log('NUTS image actions and returned image review passed: issue entry, version-specific image, narrow/wide fit, close/reopen (mock native storage).');
 } finally { await browser.close(); }

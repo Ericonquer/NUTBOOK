@@ -61,6 +61,7 @@
 .revision-row-actions { justify-content: end; }
 .document-revision-pane .button { appearance: none; border-radius: 7px; }
 .document-revision-pane .button:not(.button-primary) { background: transparent; border-color: transparent; color: var(--ink); }
+.document-revision-pane footer .button.button-secondary { background: var(--surface); border-color: var(--line); }
 .document-revision-pane .button:not(.button-primary):hover { background: var(--surface-muted); }
 .document-revision-pane .button-primary { background: var(--ink); color: var(--surface); }
 .document-revision-pane footer { flex-wrap: wrap; align-items: end; padding: 12px 16px; border-top: 1px solid var(--line); }
@@ -325,3 +326,25 @@ summary.review-icon-control::-webkit-details-marker { display: none; }
   font-weight: 650;
   cursor: pointer;
 }
+.document-revision-pane [data-result-history] { display: grid; gap: 12px; padding: 12px; list-style: none; overflow-wrap: anywhere; }
+.document-revision-pane [data-result-history] summary { cursor: pointer; color: var(--ink-soft); }
+.document-revision-pane [data-result-history] p { white-space: pre-wrap; margin: 8px 0; }
+.document-revision-pane .nuts-result-confirm { display: flex; flex-wrap: wrap; gap: 8px; justify-content: end; }
+.nuts-result-confirm label { width: 100%; display: flex; align-items: center; gap: 6px; }
+.nuts-result-confirm input { appearance: none; width: 15px; height: 15px; border: 1px solid var(--ink-soft); border-radius: 4px; }
+.nuts-result-confirm input:checked { background: var(--ink); box-shadow: inset 0 0 0 3px var(--surface); }
+.document-revision-pane [data-review-action]:focus-visible, .nuts-result-confirm input:focus-visible { outline: 2px solid var(--ink-soft); }
+
+.nuts-document-review-pane .nuts-review-feedback:has(> :empty + :empty) { display: none; }
+.document-revision-pane .nuts-review-assign { display: inline-flex; flex: none; margin-inline-start: auto; }
+.document-revision-pane .nuts-review-assign > .button:hover { transform: none; }
+.document-revision-pane .nuts-review-assign > .button:first-child { border-radius: 7px 0 0 7px; padding-inline-end: 10px; }
+.document-revision-pane .nuts-review-assign > .button:last-child {
+  display: inline-grid; place-items: center; min-width: 30px; padding-inline: 6px;
+  border-radius: 0 7px 7px 0; border-inline-start: 1px solid var(--ink-soft);
+}
+.document-revision-pane .review-icon-control[hidden] { display: none; }
+.document-revision-pane [data-result-history], .document-revision-pane .nuts-result-confirm { font-size: 13px; line-height: 1.6; }
+.document-revision-pane [data-result-history] strong { font-size: 14px; }
+.document-revision-pane [data-result-history] details { padding-top: 10px; border-top: 1px solid var(--line); }
+.document-revision-pane [data-result-history] p { padding-left: 10px; border-left: 2px solid var(--line); }

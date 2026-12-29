@@ -45,6 +45,37 @@ try{
  await management.getByRole('button',{name:'取消',exact:true}).click();
  assert.equal(await page.evaluate(()=>mockData.tags.some(t=>t.id===3)),true);
  await page.evaluate(()=>closeSettingsPanel());
+ const files = page.locator('[data-open-trigger]');
+ await files.first().click({modifiers:['Meta']});
+ await files.nth(2).click({modifiers:['Shift']});
+ assert.equal(await page.locator('[data-batch-file]:checked').count(),3);
+ await files.nth(1).click({modifiers:['Meta']});
+ assert.equal(await page.locator('[data-batch-file]:checked').count(),2);
+ await page.evaluate(async()=>{
+   const original=invoke;
+   window.restoreInvoke=()=>{invoke=original;};
+   window.sent=[];
+   invoke=async(cmd,args)=> {
+     if(cmd==='nuts_send_file'){sent.push(args);return String(args.itemId);}
+     if(cmd==='nuts_boards')return [{id:'demo',name:'Demo'}];
+     if(cmd==='nuts_board_cards')return [{x:20,y:20}];
+     return original(cmd,args);
+   };
+ });
+ const sendBoard=page.locator('[data-batch-control="send-board"]');
+ await sendBoard.click();
+ const boardOption=page.getByRole('menuitem',{name:'Demo',exact:true});
+ await boardOption.waitFor();
+ await page.keyboard.press('Escape');
+ assert(await sendBoard.evaluate(button=>document.activeElement===button));
+ await sendBoard.press('ArrowDown');
+ await boardOption.press('Enter');
+ await page.waitForFunction(()=>sent.length===2&&!appState.tagBatchBusy);
+ const sent=await page.evaluate(()=>{restoreInvoke();return window.sent;});
+ assert.notEqual(sent[0].x,sent[1].x);
+ assert(sent.every(file=>file.boardId==='demo'));
+ await page.keyboard.press('Escape');
+ assert.equal(await page.locator('[data-batch-file]').count(),0);
  // Selection is explicit. Only first two files are changed; third is never selected.
  if(await page.locator('#tagDiscoveryToggle').getAttribute('aria-expanded')==='false')await page.locator('#tagDiscoveryToggle').click();
  await page.getByRole('button',{name:'选择文件',exact:true}).click();
@@ -56,8 +87,10 @@ try{
    button.offsetHeight,getComputedStyle(button).borderTopLeftRadius
   ])
  }));
- assert.deepEqual(batchStyle,{border:'1px',radius:'8px',buttons:[[26,'6px'],[26,'6px'],[26,'6px']]});
- assert.equal(await page.locator('#tagBatchArea [data-tooltip], #tagBatchArea [title], #tagBatchArea [role="tooltip"]').count(),0);
+ assert.deepEqual(batchStyle,{border:'1px',radius:'8px',buttons:Array(4).fill([26,'6px'])});
+ assert.deepEqual(await page.locator('#tagBatchArea button').allTextContents(),['添加标签','移除标签','发送到白板 ▾','退出选择']);
+ assert.equal(await page.locator('#tagBatchArea button.button-secondary').count(),4);
+ assert.equal(await page.locator('[data-batch-control="send-board"]').getAttribute('aria-haspopup'),'menu');
  await page.locator('#tagBatchArea').getByRole('button',{name:'添加标签',exact:true}).click();
  const intentAboveCount=await page.locator('.tag-batch-summary').evaluate(node=>{
   const intent=node.querySelector('.tag-batch-intent').getBoundingClientRect();
@@ -115,6 +148,11 @@ try{
  await page.locator('#tagBatchArea').getByRole('button',{name:'退出选择',exact:true}).click();
  assert.equal(await page.locator('[data-batch-file]').count(),0);
  await page.locator('#viewModeButtonHome').click();
+ const rows = page.locator('#inspectorRows [data-inspector-item]');
+ await rows.first().click({modifiers:['Meta']});
+ await rows.nth(2).click({modifiers:['Shift']});
+ assert.equal(await page.locator('#inspectorRows [data-batch-file]:checked').count(),3);
+ await page.keyboard.press('Escape');
  await page.getByRole('button',{name:'选择文件',exact:true}).click();
  await page.locator('#inspectorRows [data-batch-file="2"]').check();
  assert.deepEqual(await page.evaluate(()=>[...appState.tagBatchSelected]),[2]);

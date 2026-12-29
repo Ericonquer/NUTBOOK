@@ -1078,14 +1078,14 @@ window.NutbookNutsBoard = function ({ invoke, copy, writeClipboardText, confirm,
     const hours = Number(readPreference(pref("hours"))) || research?.hours || 24;
     if (!panel.querySelector(".nuts-picker-menu:popover-open")) {
       layoutPicker.setOptions([{ value:"local", label:copy("程序整理", "Auto-arrange") }, ...(dutyAvailable ? dutyProviders : [])], readPreference(pref("layout")) || "local");
-      researchPicker.setOptions(dutyProviders, readPreference(pref("research")) || "codex");
+      researchPicker.setOptions(dutyProviders, readPreference(pref("research")) || window.nutbookNutsAgent?.defaultProvider?.() || "codex");
       periodPicker.render(periodMinutes());
       advicePeriod.render(adviceMinutes);
       cadence.render(hours);
-      agentPicker.setOptions(dutyProviders, assist?.provider || readPreference(pref("advice")));
+      agentPicker.setOptions(dutyProviders, assist?.provider || readPreference(pref("advice")) || window.nutbookNutsAgent?.defaultProvider?.());
       dispatchPicker.setOptions(dutyProviders, dispatch?.enabled
         ? dispatch.provider
-        : readPreference(pref("dispatch")) || dispatch?.provider);
+        : readPreference(pref("dispatch")) || dispatch?.provider || window.nutbookNutsAgent?.defaultProvider?.());
     }
     const enabled = { auto: autoEnabled(), advice: !!assist?.provider, research: !!research, dispatch: !!dispatch?.enabled };
     const summaries = {

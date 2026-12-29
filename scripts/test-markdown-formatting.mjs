@@ -34,6 +34,11 @@ try {
   await page.addScriptTag({ content: readFileSync('dist/i18n.js', 'utf8') });
   await page.addScriptTag({ content: readFileSync('dist/markdown-formatting.js', 'utf8') });
   await page.evaluate(() => {
+    window.nutbookNutsAgent = {
+      providers: [{value:'codex',label:'Codex'},{value:'workbuddy',label:'WorkBuddy'}],
+      defaultProvider: () => 'codex',
+      selectProvider: (_, select) => select('workbuddy')
+    };
     window.fixture = { saved: null, revision: null, calls: [], choice: 'continue', destroyed: 0, restored: 0, value: 'original' };
     window.bridge = {
       language: () => fixture.language || 'en-US', copyText: async value => { fixture.xText = value; }, activeId: () => 1, container: document.querySelector('#viewer'),
@@ -453,17 +458,66 @@ try {
   assert.equal(await summary.evaluate(node => node.readOnly),true);
   assert.equal(await page.locator('.markdown-format-toolbar.visible').count(),0,'selected-text transfer collapses PM selection and closes toolbar');
   await page.getByRole('button',{name:'Cancel candidate',exact:true}).click();
-  assert.equal(await page.locator('.formatting-experimental').textContent(),'Experimental');
+  assert.equal(await page.getByRole('button',{name:'Extract candidate'}).count(),0);
   await summary.fill('Manual summary.');
   await page.evaluate(() => {
-    fixture.beforeSummaryInvoke = bridge.invoke;
-    bridge.invoke = (command,args) => command === 'render_formatting_markdown'
-      ? Promise.resolve('<h1>Ignored heading</h1><p>大家好，欢迎阅读。</p><p>这是正文中的完整观点句，说明本地提取可以产生候选。</p><pre>ignore code</pre>')
-      : fixture.beforeSummaryInvoke(command,args);
+    const original = bridge.invoke;
+    bridge.invoke = async (cmd,args) => {
+      if (cmd !== 'nuts_generate_summary') return original(cmd,args);
+      fixture.summaryArgs = args;
+      return new Promise(resolve => { fixture.generate = resolve; });
+    };
   });
-  await page.getByRole('button',{name:'Extract candidate',exact:true}).click();
-  await page.waitForFunction(() => document.querySelector('.formatting-summary textarea').readOnly);
-  assert.match(await summary.inputValue(),/^这是正文/);
+  const generate = page.getByRole('button',{name:'Generate',exact:true});
+  const checkGenerationIcon = async (name, disabled = false) => {
+    const control = page.getByRole('button',{name, exact:true});
+    assert.equal(await control.isDisabled(),disabled);
+    assert.equal(await control.locator('svg path').count(),1);
+    assert.equal(await control.locator('.formatting-tooltip').textContent(),name);
+    assert.equal(await control.evaluate(button => [...button.childNodes].some(n=>n.nodeType===3 && n.textContent.trim())),false);
+    assert.equal(await control.evaluate(button => getComputedStyle(button).backgroundColor),'rgba(0, 0, 0, 0)');
+    return control.locator('svg path').getAttribute('d');
+  };
+  const originalPath = await checkGenerationIcon('Generate');
+  assert.equal(originalPath, await page.locator('.formatting-header button:has(.formatting-tooltip)').filter({hasText:'Summary / Lead'}).first().locator('svg path').getAttribute('d'));
+  await generate.focus();
+  await generate.hover();
+  assert(await generate.locator('.formatting-tooltip').isVisible());
+  await page.mouse.move(0,0);
+  await page.getByRole('button',{name:'Choose Agent · Codex'}).click();
+  await page.getByRole('button',{name:'Choose Agent · WorkBuddy'}).waitFor();
+  assert.equal(await page.evaluate(() => fixture.summaryArgs),undefined,'Picking a provider must never generate');
+  await generate.click();
+  await page.waitForFunction(() => fixture.generate);
+  await page.mouse.move(0,0);
+  assert.notEqual(await checkGenerationIcon('Generating · Cancel'),originalPath);
+  await page.evaluate(() => { fixture.generate('New lead'); fixture.generate=null; });
+  await page.waitForFunction(() => document.querySelector('.formatting-summary textarea').value === 'New lead');
+  assert.equal(await checkGenerationIcon('Generate'),originalPath);
+  assert.equal(await page.evaluate(() => fixture.summaryArgs.provider),'workbuddy');
+  assert.equal(await page.evaluate(() => fixture.summaryArgs.platform),'wechat');
+  await summary.press('Control+z');
+  assert.equal(await summary.inputValue(),'Manual summary.');
+  await generate.click();
+  await page.waitForFunction(() => fixture.generate);
+  await summary.fill('Edited while waiting');
+  await page.evaluate(() => { fixture.generate('Late lead'); fixture.generate=null; });
+  await generate.waitFor();
+  assert.equal(await summary.inputValue(),'Edited while waiting');
+  await summary.fill('Manual summary.');
+  await page.evaluate(() => { fixture.beforeSummaryInvoke=bridge.invoke; });
+  const useSelection = async () => {
+    await page.locator('.formatting-editor .ProseMirror p').first().click();
+    await page.keyboard.down('Shift');
+    for (let i=0; i<5; i++) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.up('Shift');
+    await page.waitForFunction(() => document.querySelector('.markdown-format-toolbar.visible'));
+    await page.getByRole('button',{name:'Use selected text',exact:true}).click();
+    await page.waitForFunction(() => document.querySelector('.formatting-summary textarea').readOnly);
+  };
+  await useSelection();
+  assert.ok(await summary.inputValue());
+  await checkGenerationIcon('Generate',true);
   assert.equal(await page.locator('.formatting-summary textarea').count(),1);
   const summaryActions = page.locator('.formatting-summary-actions');
   assert.equal(await summaryActions.evaluate(node => getComputedStyle(node).justifyContent),'flex-end');
@@ -473,31 +527,44 @@ try {
   await page.getByRole('button',{name:'Cancel candidate',exact:true}).click();
   assert.equal(await summary.inputValue(),'Manual summary.');
   assert.equal(await summary.getAttribute('readonly'),null);
-  await page.getByRole('button',{name:'Extract candidate',exact:true}).click();
-  await page.waitForFunction(() => document.querySelector('.formatting-summary textarea').readOnly);
+  await useSelection();
+  const selectedText = await summary.inputValue();
+  assert.ok(selectedText);
   await page.getByRole('button',{name:'Use candidate',exact:true}).click();
-  assert.match(await summary.inputValue(),/^这是正文/);
+  assert.equal(await summary.inputValue(),selectedText);
   await summary.focus();
   await page.keyboard.press('Control+z');
   assert.equal(await summary.inputValue(),'Manual summary.');
   await page.keyboard.press('Control+Shift+z');
-  assert.match(await summary.inputValue(),/^这是正文/);
+  assert.equal(await summary.inputValue(),selectedText);
   await page.getByRole('tab',{name:'Weibo Articles',exact:true}).click();
   const lead = page.getByRole('textbox',{name:'Weibo lead',exact:true});
   assert.equal(await lead.inputValue(),'');
-  await page.evaluate(() => { bridge.invoke = (command,args) => command === 'render_formatting_markdown'
-    ? Promise.resolve('<h1>开源的变化</h1><p>视角：<br>从营销广告从业者角度来聊<br>思路：</p><p>开源软件推动行业变化，使原有工具和传统工作流程都发生变化，也让更多人参与内容制作并重新考虑自己的工作方式。</p><p>开源正在改变创作工具，行业变化要求我们重新学习。</p>')
-    : fixture.beforeSummaryInvoke(command,args); });
-  await page.getByRole('button',{name:'Extract candidate',exact:true}).click();
-  await page.waitForFunction(() => document.querySelector('.formatting-summary textarea').readOnly);
-  assert.equal(await lead.inputValue(),'开源正在改变创作工具，行业变化要求我们重新学习。');
-  await page.getByRole('button',{name:'Cancel candidate',exact:true}).click();
-
+  await generate.click();
+  await page.waitForFunction(() => fixture.generate);
+  await page.getByRole('button',{name:'Generating · Cancel',exact:true}).click();
+  await page.evaluate(() => { fixture.generate('Cancelled'); fixture.generate=null; });
+  assert.equal(await lead.inputValue(),'');
+  await generate.click();
+  await page.waitForFunction(() => fixture.generate);
+  assert.equal(await page.evaluate(() => fixture.summaryArgs.platform),'weibo');
+  await page.evaluate(() => { fixture.generate('Generated lead'); fixture.generate=null; });
+  await generate.waitFor();
+  assert.equal(await lead.inputValue(),'Generated lead');
+  await lead.press('Control+z');
+  assert.equal(await lead.inputValue(),'');
+  await generate.click();
+  await page.waitForFunction(() => fixture.generate);
+  await page.getByRole('tab',{name:'WeChat',exact:true}).click();
+  await page.evaluate(() => { fixture.generate('Stale response'); fixture.generate=null; });
+  assert.equal(await summary.inputValue(),selectedText);
+  await page.getByRole('tab',{name:'Weibo Articles',exact:true}).click();
+  assert.equal(await lead.inputValue(),'');
   await lead.fill('Independent lead.');
   assert.equal(await page.evaluate(() => NutbookFormatting.save()),true);
   await page.evaluate(async () => { await NutbookFormatting.leave(1); await NutbookFormatting.open(bridge,tab); });
   await page.getByRole('button',{name:'Summary / Lead',exact:true}).click();
-  assert.match(await summary.inputValue(),/^这是正文/);
+  assert.equal(await summary.inputValue(),selectedText);
   await page.getByRole('tab',{name:'Weibo Articles',exact:true}).click();
   assert.equal(await lead.inputValue(),'Independent lead.');
   await lead.fill('x'.repeat(45));

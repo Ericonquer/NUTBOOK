@@ -431,6 +431,26 @@ pub(super) fn load_task(db: &Connection, id: &str) -> Result<Task> {
     .map_err(|e| e.to_string())
 }
 
+pub fn update_issue(dir: &Path, id: &str, expected_title: &str, expected_goal: &str, title: &str, goal: &str) -> Result<()> {
+    let (title, goal) = (title.trim(), goal.trim());
+    if title.is_empty() || title.chars().count() > 160 || title.contains(['\n', '\r', '\0']) {
+        return Err("INVALID_ISSUE_TITLE".into());
+    }
+    if !goal.is_empty() { super::validate_markdown(goal)?; }
+    let mut db = open(dir)?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(|e| e.to_string())?;
+    if load_task(&tx, id)?.goal != expected_goal || tx.execute(
+        "UPDATE issues SET title=?3 WHERE id=?1 AND title=?2 AND NOT EXISTS
+         (SELECT 1 FROM nuts_archived_issues WHERE issue_id=?1)",
+        params![id, expected_title, title],
+    ).map_err(|e| e.to_string())? != 1 {
+        return Err("ISSUE_CHANGED".into());
+    }
+    tx.execute("INSERT INTO nuts_issue_tasks(issue_id, goal) VALUES (?1, ?2)
+        ON CONFLICT(issue_id) DO UPDATE SET goal=excluded.goal", params![id, goal]).map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
 pub fn issue_context(data_dir: &Path, id: &str, language: &str) -> Result<Value> {
     let mut db = open(data_dir)?;
     let board_id: String = db.query_row("SELECT COALESCE((SELECT board_id FROM nuts_issue_boards WHERE issue_id = issues.id), 'default') FROM issues WHERE id = ?1",[id],|r|r.get(0)).map_err(|e|e.to_string())?;
@@ -534,5 +554,12 @@ mod issue_template_tests {
         let context = issue_context(data, &id, "en-US").unwrap();
         assert_eq!(context["template_label"], "Compare");
         assert_eq!(context["task"]["goal"], "Edited goal");
+        update_issue(data, &id, "Issue", "Edited goal", "New", "Revised").unwrap();
+        assert!(update_issue(data, &id, "New", "Edited goal", "Stale", "").is_err());
+        assert!(update_issue(data, &id, "New", "Revised", " ", "").is_err());
+        let updated = issue_context(data, &id, "en-US").unwrap();
+        assert_eq!(updated["template_label"], "Compare");
+        assert_eq!(updated["task"]["goal"], "Revised");
+        update_issue(data, &id, "New", "Revised", "Final", "").unwrap();
     }
 }
