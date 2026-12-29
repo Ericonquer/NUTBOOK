@@ -1,6 +1,18 @@
 window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report, setIcon, confirm, configure }) {
   const providers = ['codex', 'workbuddy'];
   const names = { codex: 'Codex', workbuddy: 'WorkBuddy' };
+  const defaultButton = document.getElementById('nutsAgentDefault');
+  const defaultKey = 'nutbook.defaultAgent';
+  function defaultProvider() {
+    const value = localStorage.getItem(defaultKey);
+    return providers.includes(value) ? value : '';
+  }
+  if (defaultButton) defaultButton.onclick = () => {
+    if (defaultProvider() === selectedAgent) localStorage.removeItem(defaultKey);
+    else localStorage.setItem(defaultKey, selectedAgent);
+    paintConnection();
+    for (const id of bindings.keys()) paint(id);
+  };
   const scheduled = new Map();
   const currentProvider = id => scheduled.get(id) || running.get(id);
   const running = new Map(), cancelling = new Set(), stages = new Map(), bindings = new Map(), checking = new Set();
@@ -64,6 +76,27 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   function paintConnection() {
     const supported = providers.includes(selectedAgent), status = statuses.get(selectedAgent), name = names[selectedAgent];
     const ownConnect = connecting === selectedAgent, connected = Boolean(status?.connected);
+    if (defaultButton) {
+      const preferred = defaultProvider();
+      const chosen = preferred === selectedAgent;
+      for (const row of document.querySelectorAll('#settingsNbskillAgentStrip [data-nbskill-agent-id]')) {
+        const marked = row.dataset.nbskillAgentId === preferred;
+        const star = row.querySelector('.default-agent-star');
+        if (marked && !star) {
+          const icon = defaultButton.querySelector('svg').cloneNode(true);
+          icon.classList.add('default-agent-star');
+          row.append(icon);
+        } else if (!marked) star?.remove();
+        row.dataset.baseLabel ||= row.getAttribute('aria-label');
+        row.dataset.tooltip = row.dataset.baseLabel + (marked ? copy('，默认 Agent', ', Default Agent') : '');
+        row.setAttribute('aria-label', row.dataset.tooltip);
+      }
+      defaultButton.hidden = !supported;
+      defaultButton.disabled = !chosen && !(connected && status?.available);
+      defaultButton.setAttribute('aria-pressed', String(chosen));
+      defaultButton.dataset.tooltip = chosen ? copy('取消默认 Agent', 'Clear default Agent') : copy('设为默认 Agent', 'Set as default Agent');
+      defaultButton.setAttribute('aria-label', defaultButton.dataset.tooltip);
+    }
     const busy = Boolean(status?.active_issue) || running.size > 0 || scheduled.size > 0 || Boolean(connecting && !ownConnect);
     const label = ownConnect ? copy('取消连接', 'Cancel connection') : connected ? copy(`断开 ${name}`, `Disconnect ${name}`) : copy(`连接 ${name}`, `Connect ${name}`);
     connect.setAttribute('aria-label', supported ? label : copy('尚未接入任务执行', 'Task execution is not supported yet'));
@@ -281,13 +314,13 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
   function paint(id) {
     const binding = bindings.get(id); if (!binding) return;
     const { button, status, issue, reassign } = binding, provider = currentProvider(id);
-    const previous = providers.includes(issue.agent_provider) ? issue.agent_provider : null;
+    const previous = providers.includes(issue.agent_provider) ? issue.agent_provider : defaultProvider();
     button.hidden = Boolean(issue.archived_at) || (issue.status !== 'open' && !provider);
     button.disabled = cancelling.has(id) || checking.has(id);
     if (provider || previous) { button.removeAttribute('aria-haspopup'); button.removeAttribute('aria-expanded'); }
     else { button.setAttribute('aria-haspopup', 'menu'); if (!button.hasAttribute('aria-expanded')) button.setAttribute('aria-expanded', 'false'); }
     if (provider) binding.reopen.hidden = true;
-    setIcon(button, provider ? 'close' : 'send', provider ? copy(`取消 ${names[provider]} 任务`, `Cancel ${names[provider]} task`) : previous ? copy(`继续交给 ${names[previous]}`, `Continue with ${names[previous]}`) : copy('派发任务', 'Assign task'));
+    setIcon(button, provider ? 'close' : 'send', provider ? copy(`取消 ${names[provider]} 任务`, `Cancel ${names[provider]} task`) : previous ? (issue.agent_provider ? copy(`继续交给 ${names[previous]}`, `Continue with ${names[previous]}`) : copy(`交给 ${names[previous]}`, `Assign to ${names[previous]}`)) : copy('派发任务', 'Assign task'));
     if (reassign) {
       reassign.hidden = button.hidden || Boolean(provider) || !previous; reassign.disabled = checking.has(id);
       reassign.setAttribute('aria-haspopup', 'menu');
@@ -369,7 +402,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
       default: return copy(`无法读取“${name}” 的正文。请更换可打开且未加密的副本，或移除后再派发。`, `Unable to read text from “${name}”. Replace it with a valid, unencrypted copy, or remove it and assign again.`);
     }
   }
-  async function dispatch(issue, provider) {
+  async function dispatch(issue, provider, feedback) {
     if (currentProvider(issue.id)) return;
     running.set(issue.id, provider); stages.set(issue.id, 'starting'); paint(issue.id); paintConnection(); report(issue.id, '');
     try {
@@ -387,13 +420,14 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
                 : detail.includes('did not complete the draft') ? copy('本轮未完成，请重新派发。', 'This run did not finish. Assign it again.') : errorText(error);
       const attachment = cancelling.has(issue.id) ? '' : attachmentError(detail);
       report(issue.id, attachment || message, attachment || detail);
+      feedback?.(attachment || message);
     } finally {
       running.delete(issue.id); cancelling.delete(issue.id); stages.delete(issue.id); paint(issue.id);
       await refreshIssues(); await refresh(provider);
     }
   }
   async function continueTask(issue) {
-    const provider = issue.agent_provider;
+    const provider = providers.includes(issue.agent_provider) ? issue.agent_provider : defaultProvider();
     if (!providers.includes(provider) || checking.has(issue.id) || currentProvider(issue.id)) return;
     checking.add(issue.id); paint(issue.id);
     report(issue.id, copy(`正在检查 ${names[provider]}…`, `Checking ${names[provider]}…`));
@@ -492,6 +526,18 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
     });
   }
   return {
+    defaultProvider,
+    showPicker,
+    dispatch,
+    async selectProvider(button, select, force = false, preferred = defaultProvider()) {
+      const available = () => button.isConnected && !button.disabled;
+      if (!force && providers.includes(preferred)) {
+        const status = await refresh(preferred);
+        if (!available()) return;
+        if (status?.available && status.connected) return select(preferred);
+      }
+      return chooseProvider(button, { available, select });
+    },
     providers: providers.map(value => ({ value, label: names[value] })),
     refresh,
     async connectedProviders() {
@@ -534,7 +580,7 @@ window.createNutsAgent = function ({ invoke, listen, copy, refreshIssues, report
           cancelling.add(issue.id); stages.set(issue.id, 'cancelling'); paint(issue.id);
           try { await invoke('nuts_agent_cancel', { issueId: issue.id }); }
           catch (error) { cancelling.delete(issue.id); report(issue.id, errorText(error)); paint(issue.id); }
-        } else if (providers.includes(issue.agent_provider)) await continueTask(issue);
+        } else if (providers.includes(issue.agent_provider) || defaultProvider()) await continueTask(issue);
         else await choose(issue, button);
       };
       if (reassign) reassign.onclick = () => choose(issue, reassign);

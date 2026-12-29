@@ -1,6 +1,38 @@
 use crate::{core::nuts, state::{AppState, NutsDropTarget}};
 
 #[tauri::command]
+pub fn nuts_review_timeline(state: tauri::State<'_, AppState>, issue_id: String) -> Result<Vec<(i64, Vec<nuts::review::Comment>)>, String> {
+    nuts::review::timeline(&state.app_data_dir, &issue_id)
+}
+
+#[tauri::command]
+pub fn nuts_update_issue(state: tauri::State<'_, AppState>, id: String, expected_title: String,
+    expected_goal: String, title: String, goal: String) -> Result<(), String> {
+    nuts::settings::update_issue(&state.app_data_dir, &id, &expected_title, &expected_goal, &title, &goal)
+}
+
+#[tauri::command]
+pub async fn nuts_generate_summary(state: tauri::State<'_, AppState>, provider: String, key: String,
+    platform: String, title: String, article: String) -> Result<String, String> {
+    let dir = state.app_data_dir.clone();
+    tauri::async_runtime::spawn_blocking(move ||
+        nuts::agent::layout::summary(&dir, &provider, &key, &platform, &title, &article)
+    ).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn nuts_send_file(app: tauri::AppHandle, board_id: String, item_id: i64,
+    x: i64, y: i64) -> Result<String, String> {
+    use crate::db::repositories::ItemRepository;
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let item = state.database.get_item_detail(item_id).map_err(|e| e.to_string())?;
+        nuts::materials::send_file(&state.app_data_dir, &board_id, std::path::Path::new(&item.summary.file_path), x, y)
+    }).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub async fn nuts_agent_models(state: tauri::State<'_, AppState>, provider: String) -> Result<Vec<nuts::agent::ModelOption>, String> {
     let dir = state.app_data_dir.clone();
     tauri::async_runtime::spawn_blocking(move || nuts::agent::models(&dir, &provider))

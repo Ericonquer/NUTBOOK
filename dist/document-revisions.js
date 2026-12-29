@@ -248,6 +248,7 @@ window.NutbookRevisions = {
     function close() {
       if (!current) return;
       const { tab, pane, picker, html } = current;
+      clearInterval(current.reviewTimer);
       current = null;
       removeEmpty(tab);
       colors.hideTooltip();
@@ -477,12 +478,16 @@ window.NutbookRevisions = {
             try {
               await host.invoke("nuts_queue_review", { issueId: issue.id, version: draft.version, comments });
               localStorage.removeItem(key(tab));
+              session.history = entries;
               await host.reviewQueued(tab);
+              session.sending = false;
+              if (current === session) paint(session);
             } catch (error) {
               session.sending = false;
               if (current === session) { paint(session); status.textContent = host.error(error); }
             }
           }, true);
+          submit.dataset.reviewSubmit = "";
           submit.style.marginInlineStart = "auto";
           submit.disabled = !entries.length || entries.some(note => note.editing);
           footer.append(submit);
@@ -500,9 +505,17 @@ window.NutbookRevisions = {
         session.picker = window.NutbookNutsPicker(root.id, label.id, option => {
           session.provider = option?.value; send.disabled = !ready || !session.provider;
         });
+        session.provider ||= window.nutbookNutsAgent?.defaultProvider?.() || "";
         session.picker.setOptions([{ value: "codex", label: "Codex", icon: "assets/agent-icons/codex.png" }, { value: "workbuddy", label: "WorkBuddy", icon: "assets/agent-icons/workbuddy.png" }], session.provider || "", text("选择 Agent", "Choose Agent"));
         send.disabled = !ready || !session.provider;
         if (!entries.length) status.textContent = session.html ? text("点击页面添加标注", "Click the page to annotate") : text("划选正文，再点浮动工具栏的批注图标", "Select text, then click the comment icon in the floating toolbar");
+      }
+      if (tab.nutsReview && !session.sending && !session.historyError) {
+        const { issue, draft } = tab.nutsReview;
+        window.renderNutsReviewActions?.({
+          issue, version: draft.version, footer, list, status, submit: locked ? null : footer.querySelector("[data-review-submit]"),
+          pending: entries.length, busy: entries.some(note => note.editing), refresh: () => session.refreshReview(true)
+        });
       }
       if (session.historyError) status.textContent = session.historyError;
       void markers(session);
@@ -594,6 +607,18 @@ window.NutbookRevisions = {
             return [[], []];
           });
           if (current !== session) return;
+          session.refreshReview = async force => {
+            if (current !== session || session.sending) return;
+            const before = tab.nutsReview.issue;
+            if (!force && !["open", "claimed"].includes(before.status)) return;
+            const latest = (await host.invoke("nuts_list")).find(entry => entry.id === issue.id);
+            if (current !== session || !latest || tab.nutsReview.issue !== before) return;
+            if (force || latest.status !== before.status || latest.latest_version !== before.latest_version || latest.archived_at !== before.archived_at) {
+              tab.nutsReview.issue = latest;
+              paint(session);
+            }
+          };
+          session.reviewTimer = setInterval(() => session.refreshReview(false).catch(() => {}), 3500);
           const latest = issues.find(entry => entry.id === issue.id);
           if (latest) tab.nutsReview.issue = latest;
           else session.historyError ||= text("议题不可用", "Issue unavailable");

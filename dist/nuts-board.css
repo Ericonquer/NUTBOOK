@@ -1,7 +1,7 @@
 /* Match the host dialog body and action typography. */
 #nutsWorkspace dialog { font-size: 13px; }
 #nutsWorkspace dialog :is(h2, .nuts-capture-heading) { font-size: 16px; font-weight: 700; }
-#nutsWorkspace :is(.nuts-capture-actions button, #quickNutSave, .nuts-new-board-actions button, .nuts-skills-action-button, #nutsDraftRule, #nutsSelection button, #nutsIssuePage button, #nutsCandidatePage .nuts-material-list button) {
+#nutsWorkspace :is(.nuts-capture-actions button, #quickNutSave, .nuts-new-board-actions button, .nuts-skills-action-button, #nutsDraftRule, #nutsSelection button, #nutsIssuePage button:not(:where(.markdown-format-toolbar button)), #nutsCandidatePage .nuts-material-list button) {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -30,8 +30,8 @@
 #nutsBoardMessage:empty, #nutsIssueMessage:empty { display: none; }
 #nutsBoardMessage { grid-row: 6; color: var(--ink-soft); margin: 0; }
 #nutsBoardArea { position: relative; grid-row: 3; min-height: 0; }
-#nutsWorkspace button:not(.button) { color: var(--ink); }
-#nutsBoardForm button, #nutsCandidateFeedback button, #nutsIssuePage button, #nutsDrawerClose {
+#nutsWorkspace button:not(.button):not(:where(.markdown-format-toolbar button)) { color: var(--ink); }
+#nutsBoardForm button, #nutsCandidateFeedback button, #nutsIssuePage button:not(:where(.markdown-format-toolbar button)), #nutsDrawerClose {
   padding: 6px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); cursor: pointer;
 }
 #nutsWorkspace button:disabled { opacity: .5; cursor: default; }
@@ -469,8 +469,8 @@
 #nutsIssuePage { background: var(--paper, #fff); }
 #nutsIssuePage:focus-visible { outline: none !important; }
 :is(#nutsIssuePage, #nutsCandidatePage) .nuts-issue-content { max-width: 900px; margin-inline: auto; padding: 0 clamp(20px, 5vw, 52px) 48px; box-sizing: border-box; }
-#nutsIssuePage button, #nutsCandidatePage :where(button.nuts-issue-file) { padding: 8px 12px; border: 0; border-radius: 8px; background: var(--surface-muted); cursor: pointer; }
-#nutsIssuePage button:hover { background: var(--surface-variant); }
+#nutsIssuePage button:not(:where(.markdown-format-toolbar button)), #nutsCandidatePage :where(button.nuts-issue-file) { padding: 8px 12px; border: 0; border-radius: 8px; background: var(--surface-muted); cursor: pointer; }
+#nutsIssuePage button:not(:where(.markdown-format-toolbar button)):hover { background: var(--surface-variant); }
 #nutsWorkspace #nutsSaveRules { color: var(--surface); background: var(--ink); }
 #nutsIssuePage { scroll-padding-top: 72px; }
 .nuts-issue-toolbar {
@@ -557,17 +557,22 @@
   display: inline-flex; align-items: center; gap: 6px;
   border: 0; border-radius: 6px; background: transparent; padding: 4px 2px; cursor: pointer;
 }
-#nutsWorkspace details:not(.nuts-draft) > summary {
+#nutsWorkspace details:not(.nuts-draft) > summary,
+.document-revision-pane [data-result-history] details > summary {
   display: flex; align-items: center; gap: 6px; list-style: none; cursor: pointer;
 }
-#nutsWorkspace details:not(.nuts-draft) > summary::-webkit-details-marker { display: none; }
-#nutsWorkspace details:not(.nuts-draft) > summary::marker { content: ""; }
-#nutsWorkspace :is(.nuts-new-board-section-toggle, details:not(.nuts-draft) > summary)::before {
+#nutsWorkspace details:not(.nuts-draft) > summary::-webkit-details-marker,
+.document-revision-pane [data-result-history] details > summary::-webkit-details-marker { display: none; }
+#nutsWorkspace details:not(.nuts-draft) > summary::marker,
+.document-revision-pane [data-result-history] details > summary::marker { content: ""; }
+#nutsWorkspace :is(.nuts-new-board-section-toggle, details:not(.nuts-draft) > summary)::before,
+.document-revision-pane [data-result-history] details > summary::before {
   content: ""; flex: none; width: 5px; height: 5px; box-sizing: content-box;
   border: solid currentColor; border-width: 0 1.5px 1.5px 0;
   transform: rotate(-45deg);
 }
-#nutsWorkspace :is(.nuts-new-board-section-toggle[aria-expanded="true"], details:not(.nuts-draft)[open] > summary)::before {
+#nutsWorkspace :is(.nuts-new-board-section-toggle[aria-expanded="true"], details:not(.nuts-draft)[open] > summary)::before,
+.document-revision-pane [data-result-history] details[open] > summary::before {
   transform: rotate(45deg);
 }
 #nutsNewBoardRulePreview {
@@ -1772,3 +1777,21 @@
 #nutsCandidatePage .nuts-suggestion-actions button:enabled:hover { opacity: .8; }
 #nutsCandidatePage .nuts-suggestion-actions button:focus-visible { outline: 2px solid var(--ink-soft); outline-offset: 2px; }
 #nutsCandidatePage .nuts-suggestion-actions button:disabled { opacity: .45; }
+
+#nutsIssuePage .nuts-context.editing-goal { display: none; }
+.nuts-edit-fields { display: grid; gap: 10px; width: 100%; min-width: 0; }
+.nuts-edit-fields small { color: var(--ink-soft); }
+.nuts-edit-fields :is(input,textarea), .library-board-name input {
+  box-sizing: border-box; width: 100%; min-width: 0; padding: 9px 12px; font: inherit;
+  color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; resize: vertical;
+}
+.nuts-edit-fields input { font-size: 20px; font-weight: 600; }
+.library-board-name { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+.library-board-name::backdrop { background: #0004; }
+.library-board-name input:focus { outline: 2px solid var(--ink-soft); }
+.library-board-name .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+
+#nutsIssuePage .nuts-agent-actions .nuts-issue-delete { margin-inline-start: 8px; }
+.library-board-menu { max-height: min(320px, 45vh); max-width: min(320px, 90vw); overflow-y: auto; }
+.library-board-menu button { overflow-wrap: anywhere; }
+.library-board-menu button:last-child { border-top: 1px solid var(--line); border-radius: 0; }

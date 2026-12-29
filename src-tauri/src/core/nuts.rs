@@ -132,6 +132,9 @@ fn open(data_dir: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS nuts_board_issue_templates (board_id TEXT PRIMARY KEY, version INTEGER NOT NULL, items TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_issue_template_labels (issue_id TEXT PRIMARY KEY, label TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_claim_rules (token TEXT PRIMARY KEY, issue_id TEXT NOT NULL, rules TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS nuts_file_sources (card_id TEXT PRIMARY KEY, path TEXT NOT NULL);
+        CREATE TRIGGER IF NOT EXISTS nuts_drop_file_source AFTER DELETE ON board_cards
+            BEGIN DELETE FROM nuts_file_sources WHERE card_id=OLD.id; END;
         CREATE TABLE IF NOT EXISTS nuts_markdown_sources (card_id TEXT PRIMARY KEY, path TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_card_boards (card_id TEXT PRIMARY KEY, board_id TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS nuts_image_scales (card_id TEXT PRIMARY KEY, percent INTEGER NOT NULL CHECK(percent BETWEEN 25 AND 150));

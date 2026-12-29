@@ -49,6 +49,8 @@ window.NutbookReviewColors = (() => {
 
   function iconControl(node, icon, label) {
     const paths = {
+      back: '<path d="m9 5-5 5 5 5M4 10h12"/>',
+      dropdown: '<path d="m5.5 8 4.5 4.5L14.5 8"/>',
       edit: '<path d="m4 13 9-9 3 3-9 9-4 1 1-4Zm7-7 3 3"/>',
       color: '<path d="M10 2.5a7.5 7.5 0 1 0 0 15h1.3a1.6 1.6 0 0 0 1.1-2.8 1 1 0 0 1 .7-1.7h2.2c1.7 0 2.2-1.1 2.2-2.6A7.5 7.5 0 0 0 10 2.5Z"/><path d="M6 8h.1M9 5.7h.1M13 6.4h.1M5.9 11.5H6"/>',
       selection: '<path d="M3 4h14M3 8h8m2 6h6m-3-3v6"/>',

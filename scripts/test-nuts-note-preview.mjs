@@ -31,7 +31,7 @@ try {
             { id: "markdown", kind: "markdown", title: "研究记录.md" },
             { id: "image", kind: "png", title: "研究图片.png" },
             { id: "link", kind: "link", title: "研究链接", body: "https://example.com/research" },
-          ],
+          ].slice(0, window.singleMaterial ? 1 : undefined),
         };
         case "nuts_open_system_material":
         case "nuts_open_markdown_material":
@@ -99,6 +99,11 @@ try {
   assert.equal(await input.evaluate(el => getComputedStyle(el).outlineStyle), "none");
   assert.equal(await page.locator("#nutsFormPanel").isVisible(), false);
   assert.equal(await input.locator("h1").innerText(), "长篇 NUT");
+  await input.locator("p").first().dblclick();
+  const pressed = reader.locator(".markdown-format-toolbar.visible button.active").first();
+  await pressed.waitFor();
+  assert.deepEqual(await pressed.evaluate(node => [getComputedStyle(node).color, getComputedStyle(node).backgroundColor]),
+    ["rgb(255, 255, 255)", "rgb(31, 31, 34)"]);
   await input.press("Control+End");
   await input.press("a");
   await input.press("ControlOrMeta+z");
@@ -153,6 +158,7 @@ try {
 
   const materialText = "研究灵感\n\n第二段完整素材";
   await page.evaluate(markdown => {
+    window.singleMaterial = true;
     window.testIssue = { id: "note-issue", title: "研究议题", board_id: "default", status: "open" };
     window.notes.push({ id: "issue-note", kind: "note", title: "研究灵感", excerpt: markdown,
       issue_id: "note-issue", issue_title: "研究议题", x: 540, y: 52 });
@@ -162,6 +168,20 @@ try {
   const material = page.locator('#nutsIssuePage [data-nuts-note-id="issue-note"]');
   const openMaterial = material.getByRole("button", { name: /打开灵感全文/ });
   const editMaterial = material.getByRole("button", { name: "编辑灵感" });
+  await editMaterial.waitFor();
+  assert.equal(await page.locator("#nutsIssuePage .nuts-material-list > *").count(), 1);
+  for (const control of [editMaterial, material.getByRole("button", {name:"移除素材"})]) {
+    await control.hover();
+    assert.deepEqual(await control.evaluate(button => {
+      const row = button.closest(".nuts-issue-note");
+      return [getComputedStyle(button,"::after").visibility, getComputedStyle(row).clipPath,
+        getComputedStyle(row.parentElement).clipPath];
+    }), ["visible","none","none"]);
+  }
+  await page.evaluate(() => { window.singleMaterial = false; });
+  await page.locator("#nutsEntry").click();
+  await page.locator(".tab-chip").filter({ hasText: "研究议题" }).click();
+  await page.locator("#nutsIssuePage .nuts-material-link-row").first().waitFor();
   await openMaterial.click();
   assert.equal(await reader.isVisible(), false);
   assert.equal(await openMaterial.getAttribute("data-tooltip"), null);

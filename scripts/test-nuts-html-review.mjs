@@ -30,7 +30,12 @@ try {
         case "nuts_board_link":
         case "nuts_paste_image":
         case "nuts_add_issue_file": window.materialCalls.push([cmd, args.issueId]); return "card";
-        case "nuts_list": return [{ ...issue, latest_version: window.latestVersion ?? 1 }];
+        case "nuts_update_issue": window.editRequest = args; issue.title = args.title; return;
+        case "nuts_agent_status": return {available:true, connected:true};
+        case "nuts_agent_dispatch": window.assigned = args; issue.status = "claimed"; return 2;
+        case "nuts_queue_review": window.round = args; issue.status = "open"; return;
+        case "nuts_review_history": return window.round?.comments || [];
+        case "nuts_list": return [{ ...issue, status:window.latestVersion ? "review" : issue.status, latest_version: window.latestVersion ?? 1 }];
         case "nuts_issue_context": return { task: { goal: issue.title }, rules: { name: "随手记", text: "", version: 1 }, materials: [] };
         case "nuts_drafts": return [{ version: 1, runtime_id: -1, markdown: "<p>课堂观察</p>" }];
         case "list_items": return { items: [], total: 0 };
@@ -44,6 +49,22 @@ try {
   await page.locator("#nutsManageIssues").click();
   await page.locator('[data-nuts-issue="sample"]').click();
   await page.locator("#nutsIssues [data-material-board]").waitFor();
+  const editIssue = page.locator("#nutsIssues [data-edit-issue]");
+  await editIssue.click();
+  const title = page.locator(".nuts-edit-fields input");
+  await title.fill("放弃");
+  await page.evaluate(() => loadNutsIssues());
+  assert.equal(await title.inputValue(), "放弃");
+  assert(await title.isVisible());
+  assert(await editIssue.evaluate(button => button.parentElement.lastElementChild.matches(".nuts-issue-delete")));
+  await title.press("Escape");
+  assert.equal(await page.evaluate(() => window.editRequest), undefined);
+  await editIssue.click();
+  await title.fill("更新课堂观察");
+  await page.locator(".nuts-edit-fields textarea").fill("核实数据");
+  await editIssue.click();
+  await title.waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.editRequest.goal), "核实数据");
   await page.evaluate(() => {
     const row = document.querySelector("#nutsIssues article");
     window.pasteIssue = (target, text, files = []) => {
@@ -106,17 +127,26 @@ try {
   const action = name => pane.getByRole("button", { name, exact: true });
   const send = action("提交并开放修订");
   assert(await send.isDisabled());
+  assert(await action("收为成果").evaluate(el => {
+    const style = getComputedStyle(el);
+    return style.borderTopStyle === "solid" && parseFloat(style.borderTopWidth) >= 1 &&
+      style.borderTopColor !== "rgba(0, 0, 0, 0)" && style.borderTopColor !== style.backgroundColor;
+  }), "Save as result must have a visible outline before hover");
+  await action("收为成果").click();
+  await action("确认收为成果").waitFor();
+  await action("取消").click();
   await action("整篇意见").click();
   const actions = pane.locator(".revision-row-actions");
   assert.deepEqual(await actions.locator("button").allTextContents(), ["取消", "保存标注"]);
-  assert.equal(await send.textContent(), "提交并开放修订");
+  for (const control of [send, action("收为成果")]) {
+    assert.equal(await control.textContent(), control === send ? "提交并开放修订" : "收为成果");
+    assert.equal(await control.locator("svg").count(), 0);
+  }
   const save = action("保存标注");
   assert(await save.isDisabled());
   assert.equal(await action("取消").getAttribute("class"), "button");
-  for (const control of [save, send]) {
-    assert.equal(await control.getAttribute("class"), "button button-primary");
-    assert.equal(await control.locator("svg").count(), 0);
-  }
+  assert.equal(await save.getAttribute("class"), "button button-primary");
+  assert.equal(await save.locator("svg").count(), 0);
   for (const width of [1100, 720, 1440]) {
     await page.setViewportSize({ width, height: 800 });
     for (const control of [save, send]) {
@@ -157,6 +187,24 @@ try {
   await overlay.locator("#pinnedActions button").click();
   await relay("revision-annotations");
   await pane.getByText("核对图表").waitFor();
+  await page.evaluate(() => localStorage.setItem("nutbook.defaultAgent","codex"));
+  await send.click();
+  const main = action("交给 Codex");
+  const arrow = action("选择其他 Agent");
+  assert.equal(await main.textContent(),"交给 Codex");
+  await arrow.click();
+  await page.locator('.nuts-agent-picker[role="menu"]').waitFor();
+  await page.keyboard.press("Escape");
+  assert(await arrow.evaluate(el => document.activeElement === el));
+  // Hovering the toggle must not lift one half of the split button.
+  await arrow.evaluate(el => Promise.allSettled(el.getAnimations().map(a => a.finished)));
+  const bounds = await main.boundingBox();
+  const arrowBounds = await arrow.boundingBox();
+  assert.equal(bounds.y, arrowBounds.y);
+  assert(Math.abs(bounds.x + bounds.width - arrowBounds.x) < 1);
+  await main.click();
+  await page.waitForFunction(() => window.assigned);
+  assert.deepEqual(await page.evaluate(() => window.assigned), {issueId:"sample",provider:"codex",language:"zh-CN"});
   await page.locator("[data-home-tab]").click();
   await pane.waitFor({ state: "detached" });
   // Another version arrived while this review was in the background.
@@ -166,6 +214,7 @@ try {
   assert(await action("整篇意见").isDisabled(), "An earlier draft should reopen read-only");
   assert.equal(await send.count(), 0);
   await page.getByText("当前版本仅供查看", { exact: true }).waitFor();
+  await action("打开新版").waitFor();
   assert.deepEqual(errors, []);
   console.log("NUTS HTML review sidebar and right-aligned text actions passed with mocked IPC");
 } finally {

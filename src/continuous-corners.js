@@ -106,7 +106,7 @@
   // WebKit must leave popovers, tab joins and keyboard focus outside the
   // painted box. Only clip the content of leaf surfaces, never their parent.
   const safe = ':where(:not(:focus-visible,[data-tooltip],.tab-chip,.nuts-board-tab,.topbar-search-field)' +
-    ':not(:has([role=tooltip],[class*=tooltip],.tip,[role=menu],dialog)))';
+    ':not(:has([role=tooltip],[class*=tooltip],.tip,[role=menu],dialog,.nuts-issue-icon-button[data-tooltip])))';
   for (const sheet of hosts[host]) {
     for (const [selector, radius, stroke, background, media] of sheets[sheet]) {
       // border-shape forces a solid stroke even on dashed placeholders.

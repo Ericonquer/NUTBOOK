@@ -62,8 +62,8 @@ const DEFAULT: &str = "default";
 
 #[derive(Serialize)]
 pub struct Board {
-    id: String,
-    name: String,
+    pub(crate) id: String,
+    pub(crate) name: String,
 }
 
 pub fn boards(data_dir: &Path) -> Result<Vec<Board>> {
@@ -488,6 +488,13 @@ pub(crate) fn add_card(
     issue_id: Option<&str>,
     markdown_source: Option<&str>,
 ) -> Result<String> {
+    add_sourced_card(data_dir, board_id, title, markdown, kind, position, issue_id, markdown_source, None)
+}
+
+pub(super) fn add_sourced_card(
+    data_dir: &Path, board_id: &str, title: &str, markdown: &str, kind: &str,
+    position: Option<(i64, i64)>, issue_id: Option<&str>, markdown_source: Option<&str>, file_source: Option<&str>,
+) -> Result<String> {
     validate_markdown(markdown)?;
     let id = Uuid::new_v4().to_string();
     let mut db = open(data_dir)?;
@@ -511,6 +518,16 @@ pub(crate) fn add_card(
         params![id, board_id],
     )
     .map_err(|e| e.to_string())?;
+    if let Some(path) = file_source {
+        let duplicate: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM board_cards c JOIN nuts_card_boards b ON b.card_id=c.id
+             LEFT JOIN nuts_file_sources f ON f.card_id=c.id LEFT JOIN nuts_markdown_sources m ON m.card_id=c.id
+             WHERE b.board_id=?1 AND (f.path=?2 OR m.path=?2 OR (c.kind='library' AND c.markdown=?2)))",
+            params![board_id, path], |row| row.get(0),
+        ).map_err(|e| e.to_string())?;
+        if duplicate { return Err("ALREADY_ON_BOARD".into()); }
+        tx.execute("INSERT INTO nuts_file_sources VALUES (?1, ?2)", params![id, path]).map_err(|e| e.to_string())?;
+    }
     if let Some(path) = markdown_source {
         tx.execute("INSERT INTO nuts_markdown_sources VALUES (?1, ?2)", params![id, path])
             .map_err(|error| error.to_string())?;

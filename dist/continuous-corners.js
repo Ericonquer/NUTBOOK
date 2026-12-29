@@ -107,7 +107,7 @@
   // WebKit must leave popovers, tab joins and keyboard focus outside the
   // painted box. Only clip the content of leaf surfaces, never their parent.
   const safe = ':where(:not(:focus-visible,[data-tooltip],.tab-chip,.nuts-board-tab,.topbar-search-field)' +
-    ':not(:has([role=tooltip],[class*=tooltip],.tip,[role=menu],dialog)))';
+    ':not(:has([role=tooltip],[class*=tooltip],.tip,[role=menu],dialog,.nuts-issue-icon-button[data-tooltip])))';
   for (const sheet of hosts[host]) {
     for (const [selector, radius, stroke, background, media] of sheets[sheet]) {
       // border-shape forces a solid stroke even on dashed placeholders.
@@ -488,7 +488,7 @@
 
 ],
 "nuts-board.css": [
-  ["#nutsBoardForm button, #nutsCandidateFeedback button, #nutsIssuePage button, #nutsDrawerClose",7,"var(--line)"],
+  ["#nutsBoardForm button, #nutsCandidateFeedback button, #nutsIssuePage button:not(:where(.markdown-format-toolbar button)), #nutsDrawerClose",7,"var(--line)"],
   ["#nutsBoardViewport",[12,12,12,8],"var(--line)"],
   ["#nutsBoard .nuts-card",9,"var(--line)"],
   [".nuts-material-icon",6,"var(--line)"],
@@ -527,7 +527,7 @@
   [":is(#nutsWorkspace, #nutsDesign) .nuts-picker-trigger",7,"var(--line)"],
   [".nuts-picker-menu",8,"var(--line)"],
   [":is(#nutsWorkspace, #nutsDesign) .nuts-picker-menu [role=\"option\"]",3],
-  ["#nutsIssuePage button, #nutsCandidatePage :where(button.nuts-issue-file)",8],
+  ["#nutsIssuePage button:not(:where(.markdown-format-toolbar button)), #nutsCandidatePage :where(button.nuts-issue-file)",8],
   [".nuts-issue-note",8],
   [":is(#nutsIssuePage, #nutsCandidatePage) .nuts-issue-file",8],
   [".nuts-reference-search input",8,"var(--line)"],
@@ -590,7 +590,9 @@
   ["#nutsOrganizePanel .nuts-period-input",7,"var(--ink-soft)"],
   ["#nutsOrganizePanel .nuts-watch-settings",12],
   ["#nutsWorkspace #nutsResearchBrief",8,"var(--line)"],
-  ["#nutsCandidatePage .nuts-suggestion-actions .nuts-skills-action-button",0]
+  ["#nutsCandidatePage .nuts-suggestion-actions .nuts-skills-action-button",0],
+  [".nuts-edit-fields :is(input,textarea), .library-board-name input",8,"var(--line)"],
+  [".library-board-menu button:last-child",0]
 ],
 "settings-file-management.css": [
   ["#settingsLibrariesSection .source-manager-table",12,"var(--line)"],
@@ -632,7 +634,8 @@
   [":root .formatting-runtime-actions button",8,"var(--border,#ddd)"],
   [".formatting-runtime-agent-preview",8],
   [":root .formatting-runtime-manual>button",8,"var(--border,#ddd)"],
-  [":root .formatting-runtime-method-content button",8,"var(--border,#ddd)"]
+  [":root .formatting-runtime-method-content button",8,"var(--border,#ddd)"],
+  [":root .formatting-summary-agent button:first-child",6,"var(--line,#ddd)"]
 ],
 "document-revisions.css": [
   [":root .document-revision-pane .review-comment-card",8,"var(--line)"],
@@ -649,7 +652,10 @@
   [":root .review-color-swatches button",0,"#54545466"],
   [".review-number",10],
   [".review-icon-control",5],
-  [".markdown-review-card .nuts-review-marker",5]
+  [".markdown-review-card .nuts-review-marker",5],
+  [":root .nuts-result-confirm input",4,"var(--ink-soft)"],
+  [".document-revision-pane .nuts-review-assign > .button:first-child",[0,0,7,7]],
+  [".document-revision-pane .nuts-review-assign > .button:last-child",[7,7,0,0]]
 ],
 "index.html#10": [
   [":root .native-presentation-panel",20,"var(--line)"],

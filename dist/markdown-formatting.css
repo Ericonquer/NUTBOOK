@@ -95,3 +95,11 @@
   background: rgba(17, 17, 19, 0.12);
   backdrop-filter: blur(10px);
 }
+.formatting-summary-head { flex-wrap: wrap; }
+.formatting-summary-agent { display: inline-flex; align-items: center; gap: 6px; }
+.formatting-summary-agent button:first-child {
+  border: 1px solid var(--line,#ddd); padding: 4px 7px; font: inherit; background: transparent; color: inherit; border-radius: 6px;
+}
+.formatting-summary-agent button:first-child:not(:disabled):hover { background: var(--surface-muted); }
+.formatting-summary-agent button:focus-visible,
+.formatting-summary textarea:focus { outline: 2px solid var(--ink-soft, #76767c); outline-offset: 1px; }

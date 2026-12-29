@@ -47,11 +47,13 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
     };
     match kind {
         "file" => {
+            add("multi-select", label("多选", "Select Multiple"), true)?;
             add("open", label("打开", "Open"), true)?;
             add("favorite", if favorite.unwrap_or(false) { label("取消收藏", "Remove from Favorites") } else { label("收藏", "Add to Favorites") }, true)?;
             add("copy-path", label("复制路径", "Copy Path"), true)?;
             add("reveal", label("在文件管理器中显示", "Show in File Manager"), true)?;
         }
+        "selected-files" => add("choose-board", label("发送到白板…", "Send to Board…"), true)?,
         "tab" => add("close-tab", label("关闭标签页", "Close Tab"), true)?,
         "nuts-board" | "nuts-board-card" | "nuts-board-image-card" | "nuts-board-note-card" => {
             if kind == "nuts-board-note-card" {
@@ -146,6 +148,21 @@ pub async fn show_context_menu(app: tauri::AppHandle, webview: tauri::Webview, k
             menu.append(&PredefinedMenuItem::select_all(&app, Some(label("全选", "Select All"))).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
             add("find", label("正文搜索", "Find in Document"), true)?;
         }
+    }
+    if kind == "file" {
+        let state = app.state::<crate::state::AppState>();
+        let boards = crate::core::nuts::board::boards(&state.app_data_dir).unwrap_or_default();
+        let submenu = tauri::menu::Submenu::new(&app, label("发送到白板", "Send to Board"), true)
+            .map_err(|e| e.to_string())?;
+        for (action, name) in boards.into_iter().map(|b| (format!("board-{}", b.id), b.name))
+            .chain(std::iter::once(("board-new".into(), label("＋ 新建白板", "+ New Board").into()))) {
+            let item = MenuItem::with_id(&app, format!("context:{token}:{action}"), name.replace('&', "&&"), true, None::<&str>)
+                .map_err(|e| e.to_string())?;
+            submenu.append(&item)
+                .map_err(|e| e.to_string())?;
+            actions.push(action);
+        }
+        menu.append(&submenu).map_err(|e| e.to_string())?;
     }
     *app.state::<ContextState>().0.lock().map_err(|_| "Menu state unavailable")? = Some(PendingMenu {
         menu: menu.clone(), owner: webview.label().into(), token, actions,

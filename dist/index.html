@@ -7432,6 +7432,8 @@
       #settingsAgentsSection .nbskill-agent-button img { filter:none; opacity:1; }
       #settingsAgentsSection .nbskill-agent-button.selected { background:var(--surface); box-shadow:inset 0 0 0 1px var(--line); color:var(--ink); }
       .agent-settings-heading { display:flex; align-items:center; gap:12px; min-height:28px; padding-bottom:14px; }
+      #settingsNbskillAgentStrip .default-agent-star { width: 14px; height: 14px; flex: none; fill: currentColor; color: var(--ink-soft); }
+      #nutsAgentDefault[aria-pressed=true] svg { fill: currentColor; }
       .agent-settings-heading h3 { margin:0; font-size:14px; }
       .agent-settings-heading > span { color:var(--ink-soft); font-size:12px; }
       .agent-settings-heading .nbskill-enhancement-hint { margin-left:auto; }
@@ -9577,7 +9579,7 @@
             <div class="agent-settings-layout">
               <div id="settingsNbskillAgentStrip" class="nbskill-agent-strip" role="radiogroup" aria-label="Agent"></div>
               <div class="agent-settings-detail settings-subsection-card">
-                <header class="agent-settings-heading"><h3 id="settingsAgentName" class="settings-section-title"></h3><span id="settingsAgentDetection"></span><button id="settingsNbskillEnhancementHint" class="nbskill-enhancement-hint" type="button" aria-label="Agent 集成接入" data-tooltip="Agent 集成接入">?</button></header>
+                <header class="agent-settings-heading"><h3 id="settingsAgentName" class="settings-section-title"></h3><span id="settingsAgentDetection"></span><button id="nutsAgentDefault" class="nbskill-icon-button" type="button" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m10 2 2.4 5.2 5.6.6-4.2 3.9 1.2 5.6-5-2.8-5 2.8 1.2-5.6-4.2-3.9 5.6-.6Z"/></svg></button><button id="settingsNbskillEnhancementHint" class="nbskill-enhancement-hint" type="button" aria-label="Agent 集成接入" data-tooltip="Agent 集成接入">?</button></header>
                 <div class="agent-capability-row"><div><h4 data-i18n-key="settings.skills">产物接入</h4><p id="settingsAgentArtifactStatus" role="status"></p></div><div class="agent-direct-actions">
                   <button id="settingsRefreshNbskillStatusButton" class="nbskill-icon-button" type="button" aria-label="启用 Agent 集成" data-tooltip="启用 Agent 集成"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m8 6 2-2a4 4 0 0 1 6 6l-2 2M6 8l-2 2a4 4 0 0 0 6 6l2-2M7 13l6-6"/></svg></button>
                   <button id="settingsCopyNbskillPromptButton" class="nbskill-icon-button nbskill-icon-button--repair" type="button" aria-label="修复 Agent 集成" data-tooltip="修复 Agent 集成"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14.6 4.4a4.6 4.6 0 0 0-5.9 5.9l-4.8 4.8a2.2 2.2 0 1 0 3.1 3.1l4.8-4.8a4.6 4.6 0 0 0 5.9-5.9l-3.2 3.2-3.4-3.4z"/><circle cx="5.5" cy="16.5" r=".65"/></svg></button>
@@ -18602,7 +18604,7 @@
             for (const other of getOpenTabs()) {
               if (other.nutsReview?.issue.id === issue.id) other.nutsReview.issue = issue;
             }
-            if (getActiveTab() === tab) await activateNutsTab(issue);
+            await loadNutsIssues();
           },
           feedback(tab, message) {
             if (tab.preview?.fileType === "markdown") showToast(message);
@@ -19322,7 +19324,7 @@
           state.providers = providers;
           let saved = state.provider;
           try { saved ||= localStorage.getItem(layoutProviderKey); } catch {}
-          picker.setOptions(providers, saved, providers.length ? "" : nutsCopy("未连接", "Not connected"));
+          picker.setOptions(providers, saved || nutsAgent.defaultProvider(), providers.length ? "" : nutsCopy("未连接", "Not connected"));
           state.paint();
         };
         if (state.providers) populate(state.providers);
@@ -23080,7 +23082,7 @@
         els.itemList.querySelectorAll("[data-open-trigger]").forEach((node) => {
           node.addEventListener("click", async (event) => {
             if (event.target.closest("[data-card-tag], [data-card-tags], .card-tags-panel, .batch-file-check")) return;
-            if(appState.tagBatchMode){toggleBatchFile(Number(node.dataset.openTrigger));return;}
+            if (appState.tagBatchMode || event.metaKey || event.ctrlKey || event.shiftKey) { selectLibraryFile(Number(node.dataset.openTrigger), event); return; }
             // §3.3/验收16：用户手动打开资料库条目属于手动导航，先取消未裁决提示。
             cancelExternalOpenPromptForNavigation();
             try {
@@ -27429,8 +27431,42 @@
         if(!appState.tagBatchMode||isItemPathMissing(item))return '';
         return `<label class="batch-file-check"><input type="checkbox" data-batch-file="${item.id}" aria-label="${escapeAttribute((appState.language==='en-US'?'Select ':'选择文件 ')+item.fileName)}" ${appState.tagBatchSelected.has(item.id)?'checked':''} ${appState.tagBatchBusy?'disabled':''}></label>`;
       }
+      let batchAnchor = null;
+      document.addEventListener("click", event => {
+        const check = event.target.closest("[data-batch-file]");
+        if (!check || !event.shiftKey || check.disabled) return;
+        event.preventDefault();
+        selectLibraryFile(Number(check.dataset.batchFile), event);
+      }, true);
+      function selectLibraryFile(id, event) {
+        if (appState.tagBatchBusy) return;
+        const items = appState.homeLayout === "inspector" ? inspectorSortedItems() : appState.items;
+        const index = items.findIndex(item => item.id === id);
+        if (index < 0 || isItemPathMissing(items[index])) return;
+        const start = appState.tagBatchMode ? items.findIndex(item => item.id === batchAnchor) : -1;
+        appState.tagBatchMode = true;
+        if (event.shiftKey && start >= 0) {
+          for (const item of items.slice(Math.min(start, index), Math.max(start, index) + 1)) {
+            if (!isItemPathMissing(item)) appState.tagBatchSelected.add(item.id);
+          }
+          appState.lastItemsFingerprint = appState.inspector.listFingerprint = "";
+          renderItems();
+        } else toggleBatchFile(id);
+      }
+
+      window.addEventListener("keydown", event => {
+        if (event.key !== "Escape" || !appState.tagBatchMode || appState.tagBatchBusy ||
+            event.isComposing || event.defaultPrevented || document.querySelector("dialog[open], .open [aria-modal=true], .nuts-agent-picker") ||
+            event.target.closest?.("input:not([type=checkbox]),textarea,[contenteditable=true]")) return;
+        const exit = document.querySelector('[data-batch-control="exit"], [data-batch-control="cancel"]');
+        if (exit?.getClientRects().length) {
+          event.preventDefault(); event.stopImmediatePropagation(); exit.click();
+        }
+      }, true);
+
       function toggleBatchFile(id) {
         if(appState.tagBatchBusy)return;
+        batchAnchor = id;
         if(appState.tagBatchSelected.has(id))appState.tagBatchSelected.delete(id);else appState.tagBatchSelected.add(id);
         appState.lastItemsFingerprint='';appState.inspector.listFingerprint='';renderItems();
       }
@@ -27564,10 +27600,19 @@
             renderTagBatch();
             root.querySelector('.tag-batch-chip:not(:disabled), [data-batch-control="cancel"]')?.focus();
           };
-          action(controls, 'add', addLabel, () => openPicker('add'), { disabled: !count, primary: true });
+          action(controls, 'add', addLabel, () => openPicker('add'), { disabled: !count });
           action(controls, 'remove', removeLabel, () => openPicker('remove'), { disabled: !count });
+          const send = action(controls, 'send-board', en ? 'Send to board ▾' : '发送到白板 ▾', () => {
+            void chooseBatchBoard(send);
+          }, { disabled: !count });
+          send.title = send.dataset.tooltip = send.getAttribute('aria-label');
+          send.setAttribute('aria-haspopup', 'menu');
+          send.onkeydown = event => {
+            if (event.key === 'ArrowDown') { event.preventDefault(); send.click(); }
+          };
           action(controls, 'exit', en ? 'Done' : '退出选择', () => {
             appState.tagBatchMode = false;
+            batchAnchor = null;
             selected.clear();
             appState.lastItemsFingerprint = '';
             appState.inspector.listFingerprint = '';
@@ -28574,6 +28619,147 @@
           }
         };
       }
+
+      // The review pane stays beside native HTML content, including while confirming adoption.
+      window.renderNutsReviewActions = ({ issue, version, footer, list, status, submit, pending, busy, refresh }) => {
+        footer.querySelectorAll("[data-review-action]").forEach(node => node.remove());
+        list.querySelector("[data-result-history]")?.remove();
+        const issueId = issue.id;
+        const active = () => footer.isConnected && getActiveTab()?.nutsReview?.issue.id === issueId &&
+          getActiveTab()?.nutsReview?.draft.version === version;
+        const make = (icon, label, click) => {
+          const control = document.createElement("button");
+          control.type = "button";
+          if (icon) {
+            window.NutbookReviewColors.iconControl(control, icon, label);
+            control.dataset.reviewTooltipPlacement = "above";
+          } else {
+            control.className = "button";
+            control.textContent = label;
+          }
+          control.dataset.reviewAction = "";
+          control.onclick = click;
+          return control;
+        };
+        const report = error => { if (active()) status.textContent = normalizeError(error); };
+        if (issue.status === "review" && !issue.archived_at && submit && !submit.hidden) {
+          const adopt = make(null, nutsCopy("收为成果", "Save as result"), async () => {
+            adopt.disabled = true;
+            try {
+              const section = issue.output_format === "html" ? null : await invoke("nuts_result_references", { issueId, version });
+              if (!adopt.isConnected) return;
+              const confirm = document.createElement("div");
+              confirm.dataset.reviewAction = "";
+              confirm.className = "nuts-result-confirm";
+              const question = document.createElement("span");
+              question.style.width = "100%";
+              confirm.append(question);
+              question.textContent = nutsCopy(`将第 ${version} 版收为成果并加入资料库？`, `Save version ${version} as the result in your library?`)
+                + (pending ? nutsCopy(" 未提交的意见仅保留在本机，不派发修订。", " Unsubmitted notes stay on this device. No revision will be sent.") : "");
+              const keep = document.createElement("input");
+              if (section) {
+                const label = document.createElement("label");
+                keep.type = "checkbox";
+                label.append(keep, nutsCopy("保留参考资料", "Keep references"));
+                confirm.append(label);
+              }
+              const cancel = make(null, nutsCopy("取消", "Cancel"), () => {
+                confirm.remove(); adopt.hidden = submit.hidden = adopt.disabled = false; adopt.focus();
+              });
+              const save = make(null, nutsCopy("确认收为成果", "Confirm save"), async () => {
+                save.disabled = cancel.disabled = true;
+                try {
+                  await invoke("nuts_save_result", { issueId, version, keepReferences: keep.checked });
+                  for (const tab of getOpenTabs()) {
+                    if (tab.nutsReview?.issue.id === issueId) tab.nutsReview.issue = { ...issue, status: "done", result_version: version };
+                  }
+                  await refresh();
+                  await refreshLibrariesAfterFilesystemSync();
+                } catch (error) { report(error); save.disabled = cancel.disabled = false; }
+              });
+              save.classList.add("button-primary");
+              confirm.onkeydown = event => {
+                if (event.key === "Escape") { event.stopPropagation(); event.preventDefault(); cancel.click(); }
+              };
+              confirm.append(cancel, save);
+              adopt.hidden = submit.hidden = true;
+              footer.append(confirm);
+              cancel.focus();
+            } catch (error) { report(error); adopt.disabled = false; }
+          });
+          adopt.classList.add("button-secondary");
+          adopt.disabled = busy;
+          submit.before(adopt);
+        }
+        if (issue.status === "open" && !issue.archived_at && issue.latest_version === version) {
+          const provider = issue.agent_provider || nutsAgent.defaultProvider();
+          const name = nutsAgent.providers.find(p => p.value === provider)?.label || "Agent";
+          status.textContent = issue.output_format === "html" ? nutsCopy("已开放修订，等待领取", "Revision open for claim") : "";
+          const assign = async (button, force) => nutsAgent.selectProvider(button, async selected => {
+            if (!active() || !button.isConnected || nutsAgent.isRunning(issueId)) return;
+            main.disabled = more.disabled = true;
+            status.textContent = nutsCopy("正在派发…", "Assigning…");
+            let failure;
+            try {
+              await nutsAgent.dispatch(issue, selected, message => { failure = message; });
+              await refresh();
+              if (failure) report(failure);
+            }
+            catch (error) { report(error); }
+            finally { main.disabled = more.disabled = false; }
+          }, force, provider);
+          const main = make(null, nutsCopy(`交给 ${name}`, `Assign to ${name}`), () => assign(main, false));
+          const more = make("dropdown", nutsCopy("选择其他 Agent", "Choose another Agent"), () => assign(more, true));
+          main.classList.add("button-primary");
+          more.className = "button button-primary";
+          more.setAttribute("aria-haspopup", "menu");
+          const group = document.createElement("div");
+          group.dataset.reviewAction = "";
+          group.className = "nuts-review-assign";
+          group.append(main, more);
+          footer.append(make("back", nutsCopy("返回议题", "Back to issue"), () => activateNutsTab(issue)), group);
+        }
+        if (issue.status === "claimed") status.textContent = nutsCopy("Agent 已领取，正在修订", "Claimed. Revision in progress.");
+        if (issue.latest_version > version && issue.output_format === "html") {
+          footer.append(make(null, nutsCopy("打开新版", "Open latest"), () => openNutsReviewVersion(issueId, issue.latest_version)));
+        }
+        if (issue.result_version !== version || issue.status !== "done") return;
+        const history = document.createElement(list.tagName === "OL" ? "li" : "div");
+        history.dataset.resultHistory = "";
+        const title = document.createElement("strong");
+        title.textContent = nutsCopy(`已收为成果 · 第 ${version} 版`, `Saved result · v${version}`);
+        history.append(title);
+        list.prepend(history);
+        status.textContent = pending ? nutsCopy("本机有未提交的意见", "Local notes were not submitted") : "";
+        const library = make(null, nutsCopy("在资料库打开", "Open in library"), async () => {
+            try {
+              const result = normalizeItemSummary(await invoke("nuts_save_result", { issueId, version }));
+              if (!active()) return;
+              if (!appState.items.some(entry => entry.id === result.id)) appState.items.push(result);
+              await openItem(result.id);
+              await loadItems();
+            } catch (error) { report(error); }
+        });
+        library.classList.add("button-primary");
+        library.style.marginInlineStart = "auto";
+        footer.append(make("back", nutsCopy("返回议题", "Back to issue"), () => activateNutsTab(issue)), library);
+        void invoke("nuts_review_timeline", { issueId }).then(rounds => {
+          if (!history.isConnected) return;
+          for (const [number, comments] of rounds) {
+            const row = document.createElement("details");
+            const label = document.createElement("summary");
+            label.textContent = nutsCopy(`第 ${number} 版 · ${comments.length} 条意见`, `v${number} · ${comments.length} comments`);
+            row.append(label);
+            for (const comment of comments) {
+              const body = document.createElement("p");
+              body.textContent = comment.text;
+              row.append(body);
+            }
+            if (number !== version) row.append(make(null, nutsCopy("打开此版", "Open version"), () => openNutsReviewVersion(issueId, number)));
+            history.append(row);
+          }
+        }).catch(report);
+      };
 
       async function openNutsResult(issueId, version, feedback, keepReferences) {
         const epoch = nutsEpoch;
@@ -29675,6 +29861,91 @@
         input.focus({ preventScroll: true });
       }
 
+      function bindIssueEditor(row, issue, context, summary, pane, actions) {
+        let edit = actions.querySelector("[data-edit-issue]");
+        if (!edit) {
+          edit = document.createElement("button");
+          edit.type = "button";
+          edit.dataset.editIssue = "";
+          actions.insertBefore(edit, actions.querySelector(".nuts-issue-delete"));
+        }
+        if (row.querySelector(".nuts-edit-fields")) return;
+        edit.hidden = Boolean(issue.archived_at);
+        const label = nutsCopy("编辑标题和目标", "Edit title and goal");
+        setNutsIssueIcon(edit, "revise", label);
+        edit.onclick = () => {
+          const fields = document.createElement("div");
+          fields.className = "nuts-edit-fields";
+          const title = document.createElement("input");
+          const goal = document.createElement("textarea");
+          const hint = document.createElement("small");
+          hint.setAttribute("role", "status");
+          title.value = issue.title;
+          goal.value = context.task.goal || "";
+          title.placeholder = nutsCopy("议题标题", "Issue title");
+          goal.placeholder = nutsCopy("本次目标", "Goal");
+          for (const input of [title, goal]) input.setAttribute("aria-label", input.placeholder);
+          goal.rows = 4;
+          hint.textContent = issue.status === "claimed"
+            ? nutsCopy("当前任务保持原目标，修改从下次领取生效。", "Changes take effect on the next claim.")
+            : nutsCopy("⌘ / Ctrl + Enter 保存，Esc 取消", "⌘ / Ctrl + Enter to save, Esc to cancel");
+          fields.append(title, goal, hint);
+          summary.after(fields);
+          summary.hidden = true;
+          pane.classList.add("editing-goal");
+          setNutsIssueIcon(edit, "saveNote", nutsCopy("保存修改（Esc 取消）", "Save changes (Esc to cancel)"));
+          const finish = () => {
+            fields.remove();
+            summary.hidden = false;
+            pane.classList.remove("editing-goal");
+            edit.disabled = false;
+            edit.onkeydown = null;
+            setNutsIssueIcon(edit, "revise", label);
+            edit.focus({ preventScroll: true });
+            bindIssueEditor(row, issue, context, summary, pane, actions);
+          };
+          edit.onclick = async () => {
+            if (edit.disabled) return;
+            const value = title.value.trim();
+            if (!value || [...value].length > 160) {
+              hint.textContent = nutsCopy("请输入 1 到 160 字的标题", "Enter a title of 1–160 characters");
+              title.focus(); return;
+            }
+            edit.disabled = title.readOnly = goal.readOnly = true;
+            try {
+              await invoke("nuts_update_issue", { id: issue.id, expectedTitle: issue.title,
+                expectedGoal: context.task.goal || "", title: value, goal: goal.value.trim() });
+              issue.title = summary.textContent = value;
+              context.task.goal = goal.value.trim();
+              for (const tab of getOpenTabs()) {
+                if (tab.nutsIssueId !== issue.id) continue;
+                const version = tab.nutsReview?.draft.version;
+                if (tab.nutsReview) tab.nutsReview.issue.title = value;
+                if (version || tab.preview.fileType === "nuts-issue") tab.item.fileName = version
+                  ? nutsCopy(`${value} · 第 ${version} 版`, `${value} · v${version}`) : value;
+              }
+              finish();
+              renderTabs();
+              await loadNutsIssues();
+            } catch (error) {
+              edit.disabled = title.readOnly = goal.readOnly = false;
+              hint.textContent = String(error).includes("ISSUE_CHANGED")
+                ? nutsCopy("议题已更改，请复制修改后按 Esc 重新编辑。", "Issue changed. Copy your edits and press Esc to reload.") : normalizeError(error);
+            }
+          };
+          const keys = event => {
+            if (event.isComposing || event.keyCode === 229 || edit.disabled) return;
+            if (event.key === "Escape") { finish(); void loadNutsIssues(); }
+            else if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) edit.click();
+            else return;
+            event.preventDefault(); event.stopPropagation();
+          };
+          fields.onkeydown = keys;
+          edit.onkeydown = event => { if (fields.isConnected) keys(event); };
+          title.focus(); title.select();
+        };
+      }
+
       async function loadNutsIssues() {
         const epoch = nutsEpoch;
         if (nutsRefreshRequest === epoch) return;
@@ -29864,11 +30135,13 @@
             const back = toolbar.querySelector(".nuts-issue-back");
             const actions = toolbar.querySelector(".nuts-agent-actions");
             if (nutsMessage.parentElement !== toolbar) toolbar.insertBefore(nutsMessage, actions);
-            const [statusLine, reopen, reviewAction, archiveAction, workbuddyAction, reassignAction, deleteIssue] = actions.children;
+            const [statusLine, reopen, reviewAction, archiveAction, workbuddyAction, reassignAction] = actions.children;
+            const deleteIssue = actions.querySelector(".nuts-issue-delete");
             const [rulesPane, metadata] = footer.children;
             const [metadataTitle, identifier] = metadata.children;
             const [agentTitle, versions] = agentPane.children;
-            const [summary, claimHint] = header.children;
+            const summary = header.querySelector("h1");
+            const claimHint = header.querySelector(".nuts-claim-hint");
             const [claimHintText, claimCopy] = claimHint.children;
             const boardName = nutsBoard.nameFor(issue.board_id || "default");
             setNutsIssueIcon(back, "back", boardName ? nutsCopy(`回到「${boardName}」`, `Back to ${boardName}`)
@@ -29959,12 +30232,13 @@
               invoke("nuts_issue_context", { issueId: issue.id, language: nutsCopy("zh-CN", "en-US") }),
             ]);
             if (epoch !== nutsEpoch) return;
+            bindIssueEditor(row, issue, context, summary, contextPane, actions);
             let derive = actions.querySelector("[data-derive-issue]");
             if (!derive) {
               derive = document.createElement("button");
               derive.type = "button";
               derive.dataset.deriveIssue = "";
-              actions.append(derive);
+              actions.insertBefore(derive, deleteIssue);
             }
             setNutsIssueIcon(derive, "derive", nutsCopy("衍生议题", "Create a related issue"));
             derive.onclick = () => openDesign(issue, drafts);
@@ -30606,6 +30880,107 @@
         };
       }
 
+      async function chooseBatchBoard(button) {
+        if (!button || button.disabled) return;
+        const files = appState.items.filter(item => appState.tagBatchSelected.has(item.id));
+        const available = () => appState.tagBatchMode && !appState.tagBatchBusy && button.isConnected;
+        await nutsAgent.showPicker(button, nutsCopy("发送到白板", "Send to board"), available, async (menu, close, closed) => {
+          menu.classList.add("library-board-menu");
+          try {
+            const boards = await invoke("nuts_boards", { language: appState.language });
+            if (closed() || !available()) return close();
+            for (const { id, name } of [...boards, { id: "new", name: nutsCopy("＋ 新建白板", "+ New board") }]) {
+              const option = document.createElement("button");
+              option.type = "button";
+              option.setAttribute("role", "menuitem");
+              option.textContent = option.title = name;
+              option.onclick = () => {
+                close(true);
+                if (available()) void sendLibraryFiles(files, id);
+              };
+              menu.append(option);
+            }
+          } catch (error) { close(true); showToast(normalizeError(error)); }
+        });
+      }
+
+      function newLibraryBoardName() {
+        return new Promise(resolve => {
+          const dialog = document.createElement("dialog");
+          dialog.className = "confirm-card library-board-name";
+          const title = nutsCopy("新建白板", "New board");
+          dialog.setAttribute("aria-label", title);
+          dialog.innerHTML = `<form method="dialog"><h3>${title}</h3>
+            <input autofocus required maxlength="80" aria-label="${nutsCopy("白板名称", "Board name")}">
+            <div class="confirm-actions"><button class="button button-secondary" formnovalidate value="cancel">${nutsCopy("取消","Cancel")}</button>
+            <button class="button button-primary" value="create">${nutsCopy("创建并发送","Create and send")}</button></div></form>`;
+          dialog.onclose = () => {
+            resolve(dialog.returnValue === "create" ? dialog.querySelector("input").value.trim() : "");
+            dialog.remove();
+          };
+          const field = dialog.querySelector("input");
+          const create = dialog.querySelector('[value="create"]');
+          create.disabled = true;
+          field.oninput = () => { create.disabled = !field.value.trim(); };
+          field.onkeydown = event => {
+            if (event.key === "Enter" && !event.isComposing) { event.preventDefault(); create.click(); }
+          };
+          document.body.append(dialog);
+          dialog.showModal();
+        });
+      }
+
+      async function sendLibraryFiles(files, boardId) {
+        if (appState.tagBatchBusy || !files.length) return;
+        appState.tagBatchBusy = true;
+        renderTagBatch();
+        try {
+          const language = nutsCopy("zh-CN", "en-US");
+          let name;
+          if (boardId === "new") {
+            name = await newLibraryBoardName();
+            if (!name) return;
+            boardId = await invoke("nuts_create_board", { name, scene: "quick", language });
+          } else {
+            name = (await invoke("nuts_boards", { language })).find(b => b.id === boardId)?.name;
+            if (!name) throw new Error(nutsCopy("找不到白板", "Board not found"));
+          }
+          const cards = await invoke("nuts_board_cards", { boardId });
+          const left = cards.reduce((x, card) => Math.max(x, card.x + (card.image_scale ? 440 * card.image_scale / 100 + 12 : 452) + 80), 32);
+          let added = 0, skipped = 0, first;
+          const errors = [];
+          for (const [index, item] of files.entries()) {
+            if (files.length > 1) {
+              const count = document.querySelector("#tagBatchArea .tag-batch-count");
+              if (count) count.textContent = nutsCopy(`正在发送 ${index + 1}/${files.length}`, `Sending ${index + 1}/${files.length}`);
+            }
+            try {
+              const id = await invoke("nuts_send_file", { boardId, itemId: item.id,
+                x: Math.ceil(left) + added % 4 * 280, y: 52 + Math.floor(added / 4) * 300 });
+              first ||= id;
+              added++;
+            } catch (error) {
+              if (String(error).includes("ALREADY_ON_BOARD")) skipped++;
+              else errors.push(item.fileName + " · " + normalizeError(error));
+            }
+          }
+          const message = nutsCopy(`已发送 ${added} 个文件到「${name}」`, `Sent ${added} files to ${name}`)
+            + (skipped ? nutsCopy(`，跳过 ${skipped} 个重复文件`, `, skipped ${skipped} duplicates`) : "")
+            + (errors.length ? nutsCopy(`，${errors.length} 个失败`, `, ${errors.length} failed`) + " · " + errors[0] : "");
+          showToast(message, { duration: errors.length ? 8000 : 4200, action: {
+            label: nutsCopy("查看白板", "View board"), run: async () => {
+              try {
+                await activateNutsTab();
+                if (getActiveTab()?.id !== nutsBoardId) return;
+                await nutsBoard.switchBoard(boardId);
+                if (first) await nutsBoard.locate(first, boardId);
+              } catch (error) { showToast(normalizeError(error)); }
+            }
+          } });
+        } catch (error) { showToast(normalizeError(error)); }
+        finally { appState.tagBatchBusy = false; renderTagBatch(); }
+      }
+
       window.__NUTBOOK_CONTEXT_PROVIDER__ = (target, event) => {
         const active = getActiveTab();
         if (active?.id === nutsBoardId && target.closest("#nutsBoardViewport")) {
@@ -30624,10 +30999,13 @@
         const activeTabId = appState.activeTabId;
         const reader = els.viewerBody?.contains(target);
         return {
-          kind: editable ? "edit" : item ? "file" : chip ? "tab" : reader ? "read" : "app",
+          kind: item && appState.tagBatchMode && appState.tagBatchSelected.has(item.id) ? "selected-files" : editable ? "edit" : item ? "file" : chip ? "tab" : reader ? "read" : "app",
           language: appState.language,
           favorite: Boolean(item?.isFavorite),
           async run(action) {
+            if (action === "multi-select" && item) return selectLibraryFile(item.id, {});
+            if (action === "choose-board") return chooseBatchBoard(document.querySelector('[data-batch-control="send-board"]'));
+            if (action.startsWith("board-") && item) return sendLibraryFiles([item], action.slice(6));
             if (action === "open" && item) return openItem(item.id);
             if (action === "favorite" && item) return toggleFavorite(item.id);
             if (action === "copy-path" && item) return writeClipboardText(item.filePath);
@@ -31751,7 +32129,7 @@
           const row = event.target.closest(".inspector-row");
           if (!row) return;
           if(event.target.closest(".batch-file-check"))return;
-          if(appState.tagBatchMode){toggleBatchFile(Number(row.dataset.inspectorItem));return;}
+          if (appState.tagBatchMode || event.metaKey || event.ctrlKey || event.shiftKey) { selectLibraryFile(Number(row.dataset.inspectorItem), event); return; }
           selectInspectorItem(Number(row.dataset.inspectorItem));
         });
         els.inspectorRows?.addEventListener("dblclick", (event) => {

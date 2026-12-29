@@ -93,6 +93,10 @@ pub fn import_for_issue(
     import_material(data_dir, board_id, path, (0, 0), Some(issue_id))
 }
 
+pub fn send_file(dir: &Path, board: &str, path: &Path, x: i64, y: i64) -> Result<String> {
+    import_sourced(dir, board, path, (x, y), None, Some(path.to_str().ok_or("Invalid path")?))
+}
+
 fn import_material(
     data_dir: &Path,
     board_id: &str,
@@ -100,6 +104,11 @@ fn import_material(
     position: (i64, i64),
     issue_id: Option<&str>,
 ) -> Result<String> {
+    import_sourced(data_dir, board_id, path, position, issue_id, None)
+}
+
+fn import_sourced(data_dir: &Path, board_id: &str, path: &Path, position: (i64, i64),
+    issue_id: Option<&str>, file_source: Option<&str>) -> Result<String> {
     let ext = path
         .extension()
         .and_then(|ext| ext.to_str())
@@ -112,7 +121,7 @@ fn import_material(
         .ok_or("Invalid file name")?;
     if matches!(ext.as_str(), "md" | "markdown") {
         let absolute_path = std::path::absolute(path).map_err(|error| error.to_string())?;
-        return board::add_card(
+        return board::add_sourced_card(
             data_dir,
             board_id,
             title,
@@ -120,7 +129,7 @@ fn import_material(
             "markdown",
             Some(position),
             issue_id,
-            absolute_path.to_str(),
+            absolute_path.to_str(), file_source,
         );
     }
     let source = fs::File::open(path).map_err(|e| e.to_string())?;
@@ -149,8 +158,8 @@ fn import_material(
     staged.as_file().sync_all().map_err(|e| e.to_string())?;
     let (_, saved) = staged.keep().map_err(|e| e.to_string())?;
     let content = format!("Local attachment ({ext}): `{}`", saved.display());
-    match board::add_card(
-        data_dir, board_id, title, &content, &ext, Some(position), issue_id, None,
+    match board::add_sourced_card(
+        data_dir, board_id, title, &content, &ext, Some(position), issue_id, None, file_source,
     ) {
         Ok(id) => Ok(id),
         Err(error) => {
@@ -326,6 +335,24 @@ mod tests {
         assert_eq!(issue_image.to_rgba8().get_pixel(0, 0).0, [5, 80, 200, 90]);
         assert!(clipboard_image(dir, "other", &attached, Some(&issue)).is_err());
         assert!(clipboard_image(dir, "default", &standalone, Some(&issue)).is_err());
+    }
+
+    #[test]
+    fn library_send_deduplicates_per_board_and_allows_readding_deleted_cards() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let other = board::create_board(dir, "Other", "quick", "en-US").unwrap();
+        for name in ["a.md", "a.html"] {
+            let source = dir.join(name);
+            fs::write(&source, "# Title").unwrap();
+            let id = send_file(dir, "default", &source, 0, 0).unwrap();
+            assert_eq!(send_file(dir, "default", &source, 10, 10).unwrap_err(), "ALREADY_ON_BOARD");
+            send_file(dir, &other, &source, 10, 10).unwrap();
+            board::remove(dir, "default", &[id], None).unwrap();
+            send_file(dir, "default", &source, 0, 0).unwrap();
+            assert_eq!(fs::read_to_string(&source).unwrap(), "# Title");
+        }
+        assert_eq!(board::list(dir, "default").unwrap().len(), 2);
     }
 
     #[test]
